@@ -18,6 +18,8 @@
        redirect.addFlashAttribute("flashArgs", new Object[] { formattedDate });    // optional
      Attributes: flashSuccess | flashError | flashInfo (title key), flashDetail (body key),
      flashArgs (Object[] for {0}, {1}... in both keys).
+
+  3) banner(type, title, body): same look, no dismiss button (see below).
 */-->
 <div th:fragment="flash(type, title, body)" class="flash" th:classappend="${'flash--' + type}"
      th:attr="role=${type == 'error'} ? 'alert' : 'status'" data-flash
@@ -34,7 +36,21 @@
 	</button>
 </div>
 
-<div th:fragment="messages" class="flash-stack"
+<!--/* 3) Permanent banner: the same look without the dismiss button, for a rule the page must keep
+       visible (assisted reporting: "Human review required", the AI reason of a draft).
+       role="note": it is page content, not a message about the last action. */-->
+<div th:fragment="banner(type, title, body)" class="flash flash--banner" th:classappend="${'flash--' + type}" role="note"
+     th:with="iconName=${type == 'success' ? 'check' : (type == 'error' ? 'alert' : 'info')}">
+	<span class="flash__icon" aria-hidden="true">
+		<svg th:replace="~{fragments/icon :: icon(${iconName})}"></svg>
+	</span>
+	<div class="flash__text">
+		<strong class="flash__title" th:text="${title}">Human review required</strong>
+		<span class="flash__body" th:if="${body != null}" th:text="${body}">SiteLog Assist only proposes details.</span>
+	</div>
+</div>
+
+<div th:fragment="messages"class="flash-stack"
      th:if="${flashSuccess != null or flashError != null or flashInfo != null}"
      th:with="detail=${flashDetail != null ? #messages.msgWithParams(flashDetail, flashArgs) : null}">
 	<th:block th:if="${flashSuccess != null}">

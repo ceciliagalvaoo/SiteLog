@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<!--/*
+  Assisted reporting: shift note -> AI incident draft -> supervisor review.
+  Figma (docs/prototype.pdf): 22 idle, 23 loading, 24 populated draft, 25 needs manual input,
+  26 assistant unavailable. Two columns (step 1 the note, step 2 the draft), the "Human review
+  required" banner on top and the amber "Needs supervisor signature" notice above the actions.
+
+  Two states of one page:
+  1) Idle - GET /assisted-reporting[?siteId=] -> POST /assisted-reporting ("Analyse note")
+     Model: shiftNoteForm (ShiftNoteForm: siteId, shiftNote), sites (List<DraftSiteOption>: id,
+            code, name - the SITE_MANAGER's own sites; empty for other roles: no form, link to the
+            drafts), usage (AiUsageToday: used, limit, remaining(), exhausted()).
+     Errors: siteId (validation.aiDraft.site.required), shiftNote (validation.aiDraft.shiftNote.
+            required / .tooLong, from the service). Cap reached: redirect here with flashError
+            aiDraft.flash.limitReached({limit}); when usage.exhausted() the submit is disabled and
+            a warning notice says so.
+     Loading (Figma 23): the form carries data-loading-form and data-loading-target="ai-panel";
+            app.js disables [data-loading-button], sets aria-busy="true" on it and on #ai-panel:
+            CSS swaps the button label to "Analysing note..." and the panel to the spinner and
+            skeleton lines. Without JavaScript the form submits normally and the server answers
+            when the model did (at most about 2 x sitelog AI timeout).
+  2) Draft - GET /assisted-reporting/drafts/{id}
+     Model: draft (IncidentDraftView: id, siteId, siteCode, siteName, shiftNote, severity,
+            category, affectedCrewNames, affectedCrews (List<CrewOption>), immediateAction,
+            rationale, status, manualInputReason, createdByName, createdAt, reviewedByName,
+            reviewedAt, incidentId; open(), providerFailed(), manualInputMessageKey()),
+            contextTitle, manualFormAllowed (Boolean: provider failed and the caller manages the
+            draft's site -> link to /sites/{siteId}/incidents/new).
+     States of the right panel:
+       - provider unavailable (Figma 26, draft.providerFailed()): red state with the reason and
+         the manual form link; the supervisor gets the reason as an error flash and the (empty)
+         review form to fill in by hand;
+       - needs manual input (Figma 25, other reasons): info flash with the reason; the fields the
+         model did not give are marked "The assistant could not extract this field";
+       - pending review (Figma 24): the AI suggestion box (lavender, "AI suggestion" + rationale);
+       - decided: ACCEPTED (success notice + link to the incident) / REJECTED (neutral notice).
+     Review panel - only for a SAFETY_SUPERVISOR on an open draft (reviewForm present):
+            reviewForm (DraftReviewForm), crews (List<CrewOption>), dailyLogs (List<DailyLogOption>),
+            severities, categories.
+            Field names: severity, category, affectedCrewIds (checkboxes), immediateAction, title,
+            occurredAt (datetime-local yyyy-MM-ddTHH:mm, sites' zone), description, dailyLogId,
+            rootCause, witnesses, medicalTreatment, authorityNotified (true/false radios).
+            Buttons (one row, Figma 24: Reject | Edit | Sign and create incident):
+                     "Reject" -> form="draft-reject-form": POST /assisted-reporting/drafts/{id}/reject
+                     (a separate form after the review form; HTML forms cannot be nested);
+                     "Save draft" -> POST /assisted-reporting/drafts/{id};
+                     "Sign and create incident" -> formaction POST /assisted-reporting/drafts/{id}/accept
+                     (success: redirect to /incidents/{incidentId}, flash aiDraft.flash.accepted).
+            AR2: the "Investigation" section is the incident form's one: always present, amber and
+            required for HIGH / CRITICAL (field errors validation.incident.<field>.required);
+            [data-severity-select] / [data-investigation] reuse the incident form's app.js behaviour.
+*/-->
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security"
+      th:replace="~{layout :: layout(~{::title}, ~{::#content}, 'assist')}">
+<head><title th:text="#{aiDraft.page.title} + ' · ' + #{app.name}">Shift note to incident draft · SiteLog</title></head>
+<body>
+<div id="content" class="stack" th:with="hasDraft=${draft != null}">
+	<nav class="breadcrumbs" th:aria-label="#{nav.label}">
+		<a th:href="${#authorization.expression('hasRole(''SITE_MANAGER'')')} ? @{/assisted-reporting} : @{/assisted-reporting/drafts}"
+		   th:text="#{nav.assistedReporting}">Assisted reporting</a>
+		<th:block th:if="${hasDraft}">
+			<span class="breadcrumbs__sep" aria-hidden="true">/</span>
+			<a th:href="@{/assisted-reporting/drafts}" th:text="#{aiDraft.list.title}">Incident drafts</a>
+			<span class="breadcrumbs__sep" aria-hidden="true">/</span>
+			<span aria-current="page" th:text="#{aiDraft.draft.crumb(${draft.id})}">Draft #12</span>
+		</th:block>
+		<th:block th:unless="${hasDraft}">
+			<span class="breadcrumbs__sep" aria-hidden="true">/</span>
+			<span aria-current="page" th:text="#{aiDraft.list.newNote}">New shift note</span>
+		</th:block>
+	</nav>
+
+	<div class="page-header">
+		<div class="page-header__text">
+			<p class="eyebrow" th:text="#{aiDraft.eyebrow}">AI-assisted reporting</p>
+			<h1 th:text="#{aiDraft.page.heading}">Shift note to incident draft</h1>
+			<p class="lead" th:text="#{aiDraft.page.lead}">Write what happened in your own words. The AI proposes a structured draft; a safety supervisor reviews and signs it before it becomes an incident.</p>
+		</div>
+		<div class="page-header__actions">
+			<a class="btn btn--secondary" th:href="@{/assisted-reporting/drafts}" th:text="#{aiDraft.list.title}">Incident drafts</a>
+			<a class="btn btn--primary" th:if="${hasDraft}" sec:authorize="hasRole('SITE_MANAGER')"
+			   th:href="@{/assisted-reporting(siteId=${draft.siteId})}">
+				<svg th:replace="~{fragments/icon :: icon('plus')}"></svg>
+				<span th:text="#{aiDraft.list.newNote}">New shift note</span>
+			</a>
+		</div>
+	</div>
+
+	<!--/* Figma: "Human review required" - permanent here (no dismiss): the rule must stay visible */-->
+	<div th:replace="~{fragments/flash :: banner('info', #{aiDraft.humanReview.title}, #{aiDraft.humanReview.body})}"></div>
+
+	<div class="ai-layout">
+		<!--/* ============================== step 1: the shift note */-->
+		<section class="card ai-note" aria-labelledby="ai-note-title">
+			<div class="step-header">
+				<span class="step-header__number" aria-hidden="true">1</span>
+				<div class="card__header">
+					<h2 id="ai-note-title" th:text="${hasDraft} ? #{aiDraft.note.title} : #{aiDraft.step.note.title}">Add a shift note</h2>
+					<p class="card__subtitle" th:text="${hasDraft} ? #{aiDraft.step.note.recorded} : #{aiDraft.step.note.subtitle}">Write or paste the note exactly as it was recorded on site.</p>
+				</div>
+			</div>
+
+			<th:block th:unless="${hasDraft}">
+				<div class="ai-note__others" th:if="${#lists.isEmpty(sites)}">
+					<p class="text-muted" th:text="#{aiDraft.note.onlyManagers}">Shift notes are written by the site manager of a site. You can read and review the drafts.</p>
+					<p><a class="btn btn--secondary" th:href="@{/assisted-reporting/drafts}" th:text="#{aiDraft.list.title}">Incident drafts</a></p>
+				</div>
+
+				<form th:unless="${#lists.isEmpty(sites)}" class="form ai-note__form" th:object="${shiftNoteForm}" novalidate method="post"
+				      th:action="@{/assisted-reporting}" data-loading-form data-loading-target="ai-panel">
+					<div class="field" th:classappend="${#fields.hasErrors('siteId')} ? 'field--error'">
+						<label class="field__label" for="siteId"><span th:text="#{incident.field.site}">Site</span><span class="field__req" aria-hidden="true">*</span></label>
+						<select class="control" th:field="*{siteId}"
+						        th:attr="aria-invalid=${#fields.hasErrors('siteId')} ? 'true', aria-describedby=${#fields.hasErrors('siteId')} ? 'siteId-error'">
+							<option value="" th:text="#{aiDraft.note.site.empty}">Select a site</option>
+							<option th:each="s : ${sites}" th:value="${s.id}" th:text="${s.code} + ' · ' + ${s.name}">ZG-01 · Residential Complex Lanište</option>
+						</select>
+						<p class="field__error" id="siteId-error" th:if="${#fields.hasErrors('siteId')}" th:errors="*{siteId}">Select a site</p>
+					</div>
+					<div class="field" th:classappend="${#fields.hasErrors('shiftNote')} ? 'field--error'">
+						<label class="field__label" for="shiftNote"><span th:text="#{aiDraft.field.freeText}">Free-text shift note</span><span class="field__req" aria-hidden="true">*</span></label>
+						<textarea class="control ai-note__textarea" rows="12" th:field="*{shiftNote}" th:placeholder="#{aiDraft.note.placeholder}"
+						          th:attr="aria-invalid=${#fields.hasErrors('shiftNote')} ? 'true', aria-describedby=${#fields.hasErrors('shiftNote')} ? 'shiftNote-error shiftNote-hint' : 'shiftNote-hint'"></textarea>
+						<p class="field__hint" id="shiftNote-hint" th:text="#{aiDraft.note.hint}">English or Croatian. Name the crews involved and what was done immediately.</p>
+						<p class="field__error" id="shiftNote-error" th:if="${#fields.hasErrors('shiftNote')}" th:errors="*{shiftNote}">Shift note is required</p>
+					</div>
+
+					<p class="ai-usage" th:unless="${usage.exhausted()}">
+						<span class="ai-usage__bar" aria-hidden="true"><span th:style="'width:' + ${usage.limit() == 0 ? 0 : usage.remaining() * 100 / usage.limit()} + '%'"></span></span>
+						<span th:text="#{aiDraft.usage(${usage.remaining()}, ${usage.limit()})}">17 of 20 AI drafts left today</span>
+					</p>
+
+					<div class="notice notice--warning" role="status" th:if="${usage.exhausted()}">
+						<span class="notice__icon" aria-hidden="true"><svg th:replace="~{fragments/icon :: icon('alert')}"></svg></span>
+						<div class="notice__text">
+							<strong th:text="#{aiDraft.usage.exhausted.title}">Daily AI limit reached</strong>
+							<p th:text="#{aiDraft.usage.exhausted(${usage.limit()})}">All 20 AI drafts of today are used. Use the manual incident form or try again tomorrow.</p>
+						</div>
+					</div>
+
+					<div class="ai-note__foot">
+						<div class="ai-note__meta">
+							<p class="ai-note__privacy" th:text="#{aiDraft.note.privacy}">The note is sent to the AI provider for analysis. Write only what the safety record needs.</p>
+						</div>
+						<button type="submit" class="btn btn--primary" data-loading-button th:disabled="${usage.exhausted()}">
+							<span class="spinner" aria-hidden="true"></span>
+							<span class="btn__idle" th:text="#{aiDraft.note.submit}">Analyse note</span>
+							<span class="btn__busy" th:text="#{aiDraft.note.analysing}">Analysing note…</span>
+						</button>
+					</div>
+				</form>
+			</th:block>
+
+			<th:block th:if="${hasDraft}">
+				<p class="ai-note__byline" th:text="#{aiDraft.note.meta(${draft.siteCode}, ${draft.siteName}, ${draft.createdByName}, ${#temporals.format(draft.createdAt, #messages.msg('format.datetime'))})}">ZG-01 · Residential Complex Lanište · Marko Kovačević · 28 Oct 2026, 15:20</p>
+				<blockquote class="ai-note__text" th:text="${draft.shiftNote}">Pallet of blocks tipped while the forklift was lowering it...</blockquote>
+			</th:block>
+		</section>
+
+		<!--/* ============================== step 2: the draft */-->
+		<section class="card ai-panel" id="ai-panel" aria-labelledby="ai-draft-title">
+			<div class="step-header">
+				<span class="step-header__number" aria-hidden="true">2</span>
+				<div class="card__header">
+					<div class="ai-panel__title">
+						<h2 id="ai-draft-title" th:text="#{aiDraft.step.draft.title}">Review incident draft</h2>
+						<span th:if="${hasDraft}" th:remove="tag"><span th:replace="~{fragments/chip :: status('draft', ${draft.status})}"></span></span>
+					</div>
+					<p class="card__subtitle" th:text="#{aiDraft.step.draft.subtitle}">A safety supervisor confirms every suggested field before signing.</p>
+				</div>
+			</div>
+
+			<!--/* idle (Figma 22) and loading (Figma 23): CSS shows one of the two from #ai-panel[aria-busy] */-->
+			<th:block th:unless="${hasDraft}">
+				<div class="ai-state ai-state--idle">
+					<span class="ai-state__icon" aria-hidden="true"><svg th:replace="~{fragments/icon :: icon('assist')}"></svg></span>
+					<h3 th:text="#{aiDraft.draft.empty.title}">No analysis yet</h3>
+					<p class="text-muted" th:text="#{aiDraft.draft.empty.body}">Write a shift note and choose "Analyse note". The proposed incident appears here.</p>
+				</div>
+				<div class="ai-state ai-state--loading" role="status" aria-live="polite">
+					<span class="ai-state__spinner" aria-hidden="true"></span>
+					<h3 th:text="#{aiDraft.note.analysing}">Analysing note…</h3>
+					<p class="text-muted" th:text="#{aiDraft.loading.body}">Identifying severity, category, affected crews and immediate action…</p>
+					<p class="text-muted ai-loading" th:text="#{aiDraft.note.loading}">Analysing the note. This can take a few seconds.</p>
+					<span class="ai-skeleton" aria-hidden="true"><span></span><span></span><span></span></span>
+				</div>
+			</th:block>
+
+			<th:block th:if="${hasDraft}" th:with="isReviewer=${reviewForm != null}">
+				<!--/* decided */-->
+				<div th:if="${draft.status.name() == 'ACCEPTED'}" class="notice notice--success">
+					<span class="notice__icon" aria-hidden="true"><svg th:replace="~{fragments/icon :: icon('check')}"></svg></span>
+					<div class="notice__text">
+						<strong th:text="#{aiDraft.decided.accepted.title}">Incident created</strong>
+						<p th:text="#{aiDraft.decided.accepted(${draft.reviewedByName}, ${#temporals.format(draft.reviewedAt, #messages.msg('format.datetime'))})}">Signed by Ana Horvat on 29 Oct 2026, 12:00. The incident has been created.</p>
+					</div>
+					<a class="btn btn--secondary btn--sm" th:if="${draft.incidentId != null}"
+					   th:href="@{/incidents/{id}(id=${draft.incidentId})}" th:text="#{aiDraft.decided.openIncident}">Open the incident</a>
+				</div>
+				<div th:if="${draft.status.name() == 'REJECTED'}" class="notice notice--neutral">
+					<span class="notice__icon" aria-hidden="true"><svg th:replace="~{fragments/icon :: icon('close')}"></svg></span>
+					<div class="notice__text">
+						<strong th:text="#{aiDraft.decided.rejected.title}">Draft rejected</strong>
+						<p th:text="#{aiDraft.decided.rejected(${draft.reviewedByName}, ${#temporals.format(draft.reviewedAt, #messages.msg('format.datetime'))})}">Rejected by Ana Horvat on 29 Oct 2026, 12:00.</p>
+					</div>
+				</div>
+
+				<!--/* assistant unavailable (Figma 26): no proposal at all */-->
+				<th:block th:if="${draft.open() and draft.providerFailed()}">
+					<div class="ai-state ai-state--error" th:unless="${isReviewer}">
+						<span class="ai-state__icon" aria-hidden="true"><svg th:replace="~{fragments/icon :: icon('alert')}"></svg></span>
+						<h3 th:text="#{aiDraft.unavailable.title}">AI service unavailable</h3>
+						<p th:text="#{${draft.manualInputMessageKey()}}">The AI service did not answer in time. Fill in the draft manually.</p>
+						<p class="text-muted" th:text="#{aiDraft.unavailable.body}">Continue without assisted reporting so the safety record is not delayed.</p>
+						<a class="ai-state__link" th:if="${manualFormAllowed}" th:href="@{/sites/{id}/incidents/new(id=${draft.siteId})}">
+							<span th:text="#{aiDraft.unavailable.manualForm}">Open the manual incident form</span>
+							<svg th:replace="~{fragments/icon :: iconSm('chevron-right')}"></svg>
+						</a>
+						<p class="text-muted" th:text="#{aiDraft.draft.waiting}">Waiting for a safety supervisor to review it.</p>
+					</div>
+					<th:block th:if="${isReviewer}">
+						<div th:replace="~{fragments/flash :: banner('error', #{aiDraft.unavailable.title}, #{${draft.manualInputMessageKey()}})}"></div>
+					</th:block>
+				</th:block>
+
+				<!--/* needs manual input (Figma 25): the model answered, but not with a usable proposal */-->
+				<th:block th:if="${draft.open() and draft.manualInputMessageKey() != null and !draft.providerFailed()}">
+					<div th:replace="~{fragments/flash :: banner('info', #{aiDraft.manual.title}, #{${draft.manualInputMessageKey()}})}"></div>
+				</th:block>
+
+				<!--/* read-only AI suggestion (everyone except a supervisor reviewing an open draft) */-->
+				<section class="ai-suggestion" th:unless="${isReviewer or (draft.open() and draft.providerFailed())}"
+				         aria-labelledby="ai-suggestion-title">
+					<div class="ai-suggestion__head">
+						<span class="ai-suggestion__icon" aria-hidden="true"><svg th:replace="~{fragments/icon :: icon('assist')}"></svg></span>
+						<div>
+							<h3 id="ai-suggestion-title" class="ai-suggestion__title" th:text="${draft.open()} ? #{aiDraft.suggestion.title} : #{aiDraft.suggestion.decided}">AI suggestion</h3>
+							<p class="ai-suggestion__hint" th:if="${draft.open()}" th:text="#{aiDraft.suggestion.hint}">Proposed by SiteLog Assist from the note. Not an incident until a safety supervisor signs it.</p>
+						</div>
+					</div>
+					<dl class="facts facts--grid facts--caps ai-suggestion__facts">
+						<div>
+							<dt th:text="#{aiDraft.field.proposedSeverity}">Proposed severity</dt>
+							<dd th:if="${draft.severity != null}"><span th:replace="~{fragments/chip :: status('severity', ${draft.severity})}"></span></dd>
+							<dd th:if="${draft.severity == null}" class="is-missing" th:text="#{aiDraft.field.missing}">Not proposed</dd>
+						</div>
+						<div>
+							<dt th:text="#{incident.field.category}">Category</dt>
+							<dd th:classappend="${draft.category == null} ? 'is-missing'"
+							    th:text="${draft.category != null} ? #{${'incident.category.' + draft.category}} : #{aiDraft.field.missing}">Struck by object</dd>
+						</div>
+						<div class="ai-suggestion__wide">
+							<dt th:text="#{incident.field.affectedCrews}">Affected crews</dt>
+							<dd>
+								<ul class="tag-list" th:unless="${#lists.isEmpty(draft.affectedCrewNames)}">
+									<li class="tag tag--crew" th:each="crew : ${draft.affectedCrewNames}" th:text="${crew}">Babić Concrete</li>
+								</ul>
+								<span class="text-muted" th:if="${#lists.isEmpty(draft.affectedCrewNames)}" th:text="#{aiDraft.field.noCrews}">No crew named</span>
+							</dd>
+						</div>
+						<div class="ai-suggestion__wide">
+							<dt th:text="#{aiDraft.field.immediateAction}">Immediate action</dt>
+							<dd class="prose" th:classappend="${draft.immediateAction == null} ? 'is-missing'"
+							    th:text="${draft.immediateAction} ?: #{aiDraft.field.missing}">Area closed and pallet restacked.</dd>
+						</div>
+					</dl>
+					<div class="ai-rationale" th:if="${draft.rationale != null}">
+						<strong th:text="#{aiDraft.field.rationale}">Why the AI proposed this</strong>
+						<p th:text="${draft.rationale}">Falling blocks near workers, nobody hurt.</p>
+					</div>
+				</section>
+
+				<th:block th:if="${draft.open() and !isReviewer}">
+					<div class="notice notice--signature">
+						<div class="notice__text">
+							<strong th:text="#{aiDraft.banner.title}">Needs supervisor signature</strong>
+							<p th:text="#{aiDraft.banner.body}">AI output must be reviewed by a responsible person. Nothing becomes an incident until a safety supervisor signs it.</p>
+						</div>
+					</div>
+					<p class="text-muted" th:text="#{aiDraft.draft.waiting}" th:unless="${draft.providerFailed()}">Waiting for a safety supervisor to review it.</p>
+				</th:block>
+
+				<!--/* ============================== supervisor review panel (Figma 24 / 25) */-->
+				<th:block th:if="${isReviewer}">
+					<form id="draft-review-form" class="form ai-review" th:object="${reviewForm}" novalidate method="post"
+					      th:action="@{/assisted-reporting/drafts/{id}(id=${draft.id})}"
+					      th:with="highSeverity=${reviewForm.requiresExtendedFields()}">
+						<th:block th:if="${#fields.hasErrors('*')}">
+							<div th:replace="~{fragments/flash :: flash('error', #{aiDraft.review.error.title}, #{aiDraft.review.error.body})}"></div>
+						</th:block>
+
+						<!--/* what the model proposed: lavender box, each value editable */-->
+						<fieldset class="ai-suggestion ai-suggestion--form">
+							<legend class="ai-suggestion__head">
+								<span class="ai-suggestion__icon" aria-hidden="true"><svg th:replace="~{fragments/icon :: icon('assist')}"></svg></span>
+								<span>
+									<span class="ai-suggestion__title" th:text="#{aiDraft.suggestion.title}">AI suggestion</span>
+									<span class="ai-suggestion__hint" th:text="#{aiDraft.suggestion.reviewHint}">Check and correct every value. You are responsible for what you sign.</span>
+								</span>
+							</legend>
+							<div class="ai-rationale" th:if="${draft.rationale != null}">
+								<strong th:text="#{aiDraft.field.rationale}">Why the AI proposed this</strong>
+								<p th:text="${draft.rationale}">Fall with injury.</p>
+							</div>
+							<div class="form-grid form-grid--2">
+								<div class="field">
+									<span class="field__label" th:text="#{incident.field.site}">Site</span>
+									<p class="control control--readonly" th:text="${draft.siteCode} + ' · ' + ${draft.siteName}">ZG-01 · Residential Complex Lanište</p>
+								</div>
+								<div data-severity-select>
+									<div th:replace="~{fragments/input :: enumSelectField('severity', #{aiDraft.field.proposedSeverity}, ${severities}, 'status.severity', #{incident.field.severity.empty}, true)}"></div>
+									<p class="ai-missing" th:if="${draft.severity == null}" th:text="#{aiDraft.field.notExtracted}">The assistant could not extract this field</p>
+								</div>
+								<div>
+									<div th:replace="~{fragments/input :: enumSelectField('category', #{incident.field.category}, ${categories}, 'incident.category', #{incident.field.category.empty}, true)}"></div>
+									<p class="ai-missing" th:if="${draft.category == null}" th:text="#{aiDraft.field.notExtracted}">The assistant could not extract this field</p>
+								</div>
+							</div>
+							<fieldset class="field" th:classappend="${#fields.hasErrors('affectedCrewIds')} ? 'field--error'">
+								<legend class="field__label" th:text="#{incident.field.affectedCrews}">Affected crews</legend>
+								<div class="crew-picks" th:unless="${#lists.isEmpty(crews)}">
+									<label class="crew-pick" th:each="crew : ${crews}">
+										<input type="checkbox" th:field="*{affectedCrewIds}" th:value="${crew.id}">
+										<span th:text="${crew.name}">Kovač Formwork</span>
+									</label>
+								</div>
+								<p class="field__hint" th:if="${#lists.isEmpty(crews)}" th:text="#{incident.field.affectedCrews.none}">No active crews.</p>
+								<p class="field__error" th:if="${#fields.hasErrors('affectedCrewIds')}" th:errors="*{affectedCrewIds}">Choose active crews only</p>
+							</fieldset>
+							<div>
+								<div th:replace="~{fragments/input :: textareaField('immediateAction', #{aiDraft.field.immediateAction}, null, true)}"></div>
+								<p class="ai-missing" th:if="${draft.immediateAction == null}" th:text="#{aiDraft.field.notExtracted}">The assistant could not extract this field</p>
+							</div>
+						</fieldset>
+
+						<!--/* the incident the signature creates: pre-filled from the note, checked by the supervisor */-->
+						<section class="ai-review__section" aria-labelledby="draft-incident-title">
+							<div class="card__header">
+								<h3 id="draft-incident-title" th:text="#{aiDraft.review.incident}">Incident to create</h3>
+								<p class="card__subtitle" th:text="#{aiDraft.review.incident.hint}">Pre-filled from the note. Check the title, the time and the description.</p>
+							</div>
+							<div class="form-grid form-grid--2">
+								<div th:replace="~{fragments/input :: textField('title', #{incident.field.title}, 'text', null, true)}"></div>
+								<div th:replace="~{fragments/input :: textField('occurredAt', #{incident.field.occurredAt}, 'datetime-local', null, true)}"></div>
+							</div>
+							<div th:replace="~{fragments/input :: textareaField('description', #{incident.field.description}, null, true)}"></div>
+							<div class="field" th:classappend="${#fields.hasErrors('dailyLogId')} ? 'field--error'">
+								<label class="field__label" for="dailyLogId">
+									<span th:text="#{incident.field.dailyLog}">Linked daily log</span>
+									<span th:text="#{common.optional}">(optional)</span>
+								</label>
+								<select class="control" th:field="*{dailyLogId}"
+								        th:attr="aria-invalid=${#fields.hasErrors('dailyLogId')} ? 'true', aria-describedby=${#fields.hasErrors('dailyLogId')} ? 'dailyLogId-error'">
+									<option value="" th:text="#{incident.field.dailyLog.none}">No daily log</option>
+									<option th:each="log : ${dailyLogs}" th:value="${log.id}"
+									        th:text="${#temporals.format(log.logDate, #messages.msg('format.date'))} + ' · ' + #{${'status.log.' + log.status}}">29 Oct 2026 · Draft</option>
+								</select>
+								<p class="field__error" id="dailyLogId-error" th:if="${#fields.hasErrors('dailyLogId')}" th:errors="*{dailyLogId}">Choose a daily log of this site</p>
+							</div>
+						</section>
+
+						<!--/* AR2: the incident form's investigation section (pp. 17-18) */-->
+						<section class="card investigation" data-investigation aria-labelledby="draft-investigation-title"
+						         th:classappend="${highSeverity} ? 'investigation--required'">
+							<div class="investigation__head">
+								<span class="notice__icon" aria-hidden="true"><svg th:replace="~{fragments/icon :: icon('alert')}"></svg></span>
+								<div>
+									<h3 id="draft-investigation-title" class="investigation__title">
+										<span class="investigation__text--required" th:text="#{incident.form.investigation.required}">Investigation required</span>
+										<span class="investigation__text--optional" th:text="#{incident.form.card.severity}">Investigation</span>
+									</h3>
+									<p class="investigation__hint">
+										<span class="investigation__text--required" th:text="#{incident.form.investigation.required.hint}">High and Critical incidents need these details and a safety supervisor sign-off.</span>
+										<span class="investigation__text--optional" th:text="#{incident.form.investigation.optional.hint}">Optional for Low and Medium incidents. Required when the severity is High or Critical.</span>
+									</p>
+								</div>
+							</div>
+							<div class="investigation__body">
+								<div class="field" th:classappend="${#fields.hasErrors('rootCause')} ? 'field--error'">
+									<label class="field__label" for="rootCause"><span th:text="#{incident.field.rootCause}">Root cause</span><span class="field__req" aria-hidden="true">*</span></label>
+									<textarea class="control" rows="3" th:field="*{rootCause}" th:placeholder="#{incident.field.rootCause.placeholder}"
+									          th:attr="aria-invalid=${#fields.hasErrors('rootCause')} ? 'true', aria-describedby=${#fields.hasErrors('rootCause')} ? 'rootCause-error'"></textarea>
+									<p class="field__error" id="rootCause-error" th:if="${#fields.hasErrors('rootCause')}" th:errors="*{rootCause}">Root cause is required</p>
+								</div>
+								<div class="form-grid form-grid--2">
+									<div class="field" th:classappend="${#fields.hasErrors('witnesses')} ? 'field--error'">
+										<label class="field__label" for="witnesses"><span th:text="#{incident.field.witnesses}">Witnesses</span><span class="field__req" aria-hidden="true">*</span></label>
+										<input class="control" type="text" th:field="*{witnesses}" th:placeholder="#{incident.field.witnesses.placeholder}"
+										       th:attr="aria-invalid=${#fields.hasErrors('witnesses')} ? 'true', aria-describedby=${#fields.hasErrors('witnesses')} ? 'witnesses-error'">
+										<p class="field__error" id="witnesses-error" th:if="${#fields.hasErrors('witnesses')}" th:errors="*{witnesses}">Enter witnesses or "None"</p>
+									</div>
+									<div class="field" th:classappend="${#fields.hasErrors('medicalTreatment')} ? 'field--error'">
+										<label class="field__label" for="medicalTreatment"><span th:text="#{incident.field.medicalTreatment}">Medical treatment</span><span class="field__req" aria-hidden="true">*</span></label>
+										<input class="control" type="text" th:field="*{medicalTreatment}" th:placeholder="#{incident.field.medicalTreatment.placeholder}"
+										       th:attr="aria-invalid=${#fields.hasErrors('medicalTreatment')} ? 'true', aria-describedby=${#fields.hasErrors('medicalTreatment')} ? 'medicalTreatment-error'">
+										<p class="field__error" id="medicalTreatment-error" th:if="${#fields.hasErrors('medicalTreatment')}" th:errors="*{medicalTreatment}">Enter treatment or "None"</p>
+									</div>
+								</div>
+								<fieldset class="field" th:classappend="${#fields.hasErrors('authorityNotified')} ? 'field--error'"
+								          th:attr="aria-describedby=${#fields.hasErrors('authorityNotified')} ? 'authorityNotified-error'">
+									<legend class="field__label"><span th:text="#{incident.field.authorityNotified.question}">Authority notified?</span><span class="field__req" aria-hidden="true">*</span></legend>
+									<div class="segmented">
+										<input class="segmented__input" type="radio" th:field="*{authorityNotified}" value="true">
+										<label class="segmented__option" th:for="${#ids.prev('authorityNotified')}" th:text="#{common.yes}">Yes</label>
+										<input class="segmented__input" type="radio" th:field="*{authorityNotified}" value="false">
+										<label class="segmented__option" th:for="${#ids.prev('authorityNotified')}" th:text="#{common.no}">No</label>
+									</div>
+									<p class="field__error" id="authorityNotified-error" th:if="${#fields.hasErrors('authorityNotified')}" th:errors="*{authorityNotified}">Select Yes or No</p>
+								</fieldset>
+							</div>
+						</section>
+
+						<div class="notice notice--signature">
+							<div class="notice__text">
+								<strong th:text="#{aiDraft.banner.title}">Needs supervisor signature</strong>
+								<p th:text="#{aiDraft.banner.body}">AI output must be reviewed by a responsible person. Nothing becomes an incident until a safety supervisor signs it.</p>
+							</div>
+						</div>
+
+						<div class="form-actions ai-actions">
+							<button type="submit" class="btn btn--secondary btn--ghost-danger" form="draft-reject-form"
+							        th:text="#{aiDraft.review.reject}">Reject</button>
+							<button type="submit" class="btn btn--secondary" th:text="#{aiDraft.review.save}">Save draft</button>
+							<button type="submit" class="btn btn--primary"
+							        th:formaction="@{/assisted-reporting/drafts/{id}/accept(id=${draft.id})}"
+							        th:text="#{aiDraft.review.accept}">Sign and create incident</button>
+						</div>
+					</form>
+					<form id="draft-reject-form" class="visually-hidden" method="post"
+					      th:action="@{/assisted-reporting/drafts/{id}/reject(id=${draft.id})}"></form>
+				</th:block>
+			</th:block>
+		</section>
+	</div>
+</div>
+</body>
+</html>

@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<!--/*
+  AI incident drafts (review queue). No own Figma frame: built from the incidents list (p. 15)
+  and the assisted reporting chips (Figma 22-26 family) - see docs/design-rationale.md.
+  Route: GET /assisted-reporting/drafts?status=&siteId=&page=&sort=createdAt,desc
+         (no status = the open drafts: PENDING_REVIEW and NEEDS_MANUAL_INPUT).
+  Model: page (Page<IncidentDraftListItem>: id, siteId, siteCode, shiftNoteExcerpt, severity,
+         category, status, manualInputReason, createdByName, createdAt ZonedDateTime),
+         status (selected IncidentDraftStatus or null), siteId (Long or null),
+         statuses (IncidentDraftStatus[]).
+  Each row links to GET /assisted-reporting/drafts/{id} (the whole row is the link). Severity /
+  category may be null (NEEDS_MANUAL_INPUT): shown as "Not proposed". Chips: status('draft', ...),
+  status('severity', ...). Every signed-in user reads the list (the menu entry of the safety
+  supervisor, inspector and admin); the SITE_MANAGER also gets "New shift note".
+*/-->
+<html xmlns:th="http://www.thymeleaf.org"
+      xmlns:sec="http://www.thymeleaf.org/extras/spring-security"
+      th:replace="~{layout :: layout(~{::title}, ~{::#content}, 'assist')}">
+<head><title th:text="#{aiDraft.list.title} + ' · ' + #{app.name}">Incident drafts · SiteLog</title></head>
+<body>
+<div id="content" class="stack"
+     th:with="filtered=${status != null},
+              canWrite=${#authorization.expression('hasRole(''SITE_MANAGER'')')}">
+	<nav class="breadcrumbs" th:aria-label="#{nav.label}">
+		<a th:href="${#authorization.expression('hasRole(''SITE_MANAGER'')')} ? @{/assisted-reporting} : @{/assisted-reporting/drafts}"
+		   th:text="#{nav.assistedReporting}">Assisted reporting</a>
+		<span class="breadcrumbs__sep" aria-hidden="true">/</span>
+		<span aria-current="page" th:text="#{aiDraft.list.title}">Incident drafts</span>
+	</nav>
+
+	<div class="page-header">
+		<div class="page-header__text">
+			<p class="eyebrow" th:text="#{aiDraft.eyebrow}">AI-assisted reporting</p>
+			<h1 th:text="#{aiDraft.list.title}">Incident drafts</h1>
+			<p class="lead" th:text="#{aiDraft.list.lead}">Drafts proposed from shift notes. None of them is an incident until a safety supervisor signs it.</p>
+		</div>
+		<div class="page-header__actions" th:if="${canWrite}">
+			<a class="btn btn--primary" th:href="@{/assisted-reporting}">
+				<svg th:replace="~{fragments/icon :: icon('plus')}"></svg>
+				<span th:text="#{aiDraft.list.newNote}">New shift note</span>
+			</a>
+		</div>
+	</div>
+
+	<form class="filter-bar" method="get" th:action="@{/assisted-reporting/drafts}" role="search" th:aria-label="#{aiDraft.list.filter}">
+		<input type="hidden" name="siteId" th:if="${siteId != null}" th:value="${siteId}">
+		<label class="field">
+			<span class="field__label" th:text="#{aiDraft.field.status}">Status</span>
+			<select class="control" name="status">
+				<option value="" th:text="#{aiDraft.list.openOnly}">Open (to review)</option>
+				<option th:each="s : ${statuses}" th:value="${s}" th:selected="${s == status}"
+				        th:text="#{${'status.draft.' + s}}">AI draft</option>
+			</select>
+		</label>
+		<div class="filter-bar__actions">
+			<button type="submit" class="btn btn--secondary" th:text="#{incident.filter.apply}">Filter</button>
+			<a class="btn btn--ghost" th:if="${filtered}" th:href="@{/assisted-reporting/drafts}" th:text="#{common.clearFilter}">Clear filter</a>
+		</div>
+		<p class="text-muted" th:text="#{aiDraft.list.count(${page.totalElements})}">3 drafts</p>
+	</form>
+
+	<div class="card" th:if="${page.empty}">
+		<div th:replace="~{fragments/table-row :: emptyState(
+		         #{aiDraft.list.empty},
+		         ${filtered} ? #{aiDraft.list.empty.filtered} : #{aiDraft.list.empty.body},
+		         ${canWrite} ? #{aiDraft.list.newNote} : null,
+		         @{/assisted-reporting})}"></div>
+	</div>
+
+	<div class="table-wrap" th:unless="${page.empty}">
+		<table class="table table--stack table--drafts">
+			<caption class="visually-hidden" th:text="#{aiDraft.list.title}">Incident drafts</caption>
+			<thead th:replace="~{fragments/table-row :: header(${ {'aiDraft.field.shiftNote', 'aiDraft.field.createdAt', 'aiDraft.field.proposedSeverity', 'incident.field.category', 'aiDraft.field.status', ''} })}"></thead>
+			<tbody>
+			<tr th:each="d : ${page}">
+				<td class="cell--title" th:attr="data-label=#{aiDraft.field.shiftNote}">
+					<span class="cell-title">
+						<a th:href="@{/assisted-reporting/drafts/{id}(id=${d.id})}" th:text="${d.shiftNoteExcerpt}">Worker slipped on the wet stairs…</a>
+						<span class="cell-title__sub" th:text="#{aiDraft.list.sub(${d.siteCode}, ${d.createdByName})}">ZG-01 · by Marko Kovačević</span>
+					</span>
+				</td>
+				<td th:replace="~{fragments/table-row :: cell(#{aiDraft.field.createdAt}, ${#temporals.format(d.createdAt, #messages.msg('format.datetime'))}, null)}"></td>
+				<td th:attr="data-label=#{aiDraft.field.proposedSeverity}">
+					<th:block th:if="${d.severity != null}"><span th:replace="~{fragments/chip :: status('severity', ${d.severity})}"></span></th:block>
+					<span class="text-muted" th:if="${d.severity == null}" th:text="#{aiDraft.field.missing}">Not proposed</span>
+				</td>
+				<td th:attr="data-label=#{incident.field.category}" th:classappend="${d.category == null} ? 'text-muted'"
+				    th:text="${d.category != null} ? #{${'incident.category.' + d.category}} : #{aiDraft.field.missing}">Struck by object</td>
+				<td th:replace="~{fragments/table-row :: chipCell(#{aiDraft.field.status}, 'draft', ${d.status})}"></td>
+				<td class="cell--chevron" aria-hidden="true"><svg th:replace="~{fragments/icon :: iconSm('chevron-right')}"></svg></td>
+			</tr>
+			</tbody>
+		</table>
+	</div>
+
+	<nav th:replace="~{fragments/pagination :: pager(${page}, '/assisted-reporting/drafts?status=' + (${status} ?: '') + '&siteId=' + (${siteId} ?: ''))}"></nav>
+</div>
+</body>
+</html>

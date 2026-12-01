@@ -8,6 +8,10 @@
  *  - incident form: choosing High / Critical marks the investigation section as required at once
  *            ([data-severity-select] around the select, [data-investigation] on the section); the
  *            server renders the same state from the submitted severity and validates the rule (AR2)
+ *  - loading: form[data-loading-form] disables its [data-loading-button] on submit and sets
+ *            aria-busy="true" on it (spinner + "Analysing note..." label in CSS) and on the element
+ *            named by data-loading-target (the AI panel shows its loading state); prevents a double
+ *            AI request. Coming back with the browser's Back button resets both.
  */
 (function () {
 	'use strict';
@@ -59,6 +63,26 @@
 		}
 	});
 
+	document.addEventListener('submit', function (event) {
+		var form = event.target.closest('form[data-loading-form]');
+		if (!form) {
+			return;
+		}
+		var targetId = form.getAttribute('data-loading-target');
+		var target = targetId ? document.getElementById(targetId) : null;
+		if (target) {
+			target.setAttribute('aria-busy', 'true');
+		}
+		var button = form.querySelector('[data-loading-button]');
+		if (button) {
+			button.setAttribute('aria-busy', 'true');
+			// disabled after the submit event, so the browser still sends the form
+			window.setTimeout(function () {
+				button.disabled = true;
+			}, 0);
+		}
+	});
+
 	document.addEventListener('keydown', function (event) {
 		if (event.key === 'Escape') {
 			document.querySelectorAll('details.bell[open], details.user-menu[open]').forEach(function (menu) {
@@ -69,6 +93,20 @@
 				}
 			});
 		}
+	});
+
+	// a page restored from the back/forward cache keeps the busy state of the last submit
+	window.addEventListener('pageshow', function (event) {
+		if (!event.persisted) {
+			return;
+		}
+		document.querySelectorAll('form[data-loading-form] [data-loading-button][aria-busy="true"]').forEach(function (button) {
+			button.removeAttribute('aria-busy');
+			button.disabled = false;
+		});
+		document.querySelectorAll('[aria-busy="true"]').forEach(function (element) {
+			element.removeAttribute('aria-busy');
+		});
 	});
 
 	document.addEventListener('DOMContentLoaded', function () {

@@ -73,7 +73,7 @@ public record IncidentResponse(
 
 	}
 
-	static IncidentResponse of(IncidentDetails incident) {
+	public static IncidentResponse of(IncidentDetails incident) {
 		return new IncidentResponse(incident.id(), incident.siteId(), incident.siteCode(), incident.siteName(),
 				incident.dailyLogId(), incident.dailyLogDate(), incident.occurredAt().toOffsetDateTime(),
 				incident.title(), incident.description(), incident.severity(), incident.category(), incident.status(),

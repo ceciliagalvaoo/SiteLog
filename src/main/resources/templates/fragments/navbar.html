@@ -12,7 +12,9 @@
     contextTitle      - String shown in the top bar / mobile header (current site name)
 
   Roles are read with sec:authorize: hasRole('ADMIN') shows the Admin group, hasRole('SAFETY_SUPERVISOR')
-  the "Reopen requests" queue (sidebar and, as a fifth tab, the mobile tab bar). Hiding a link is
+  the "Reopen requests" queue (sidebar and, as a fifth tab, the mobile tab bar). "Assisted reporting"
+  opens the shift note form for a SITE_MANAGER (who writes notes) and the incident drafts list
+  (review queue) for every other role. Hiding a link is
   only cosmetic - the URL rules and @PreAuthorize on the services are the real protection.
 */-->
 
@@ -52,7 +54,8 @@
 				</a>
 			</li>
 			<li>
-				<a class="nav-link" th:href="@{/assisted-reporting}" href="/assisted-reporting" th:aria-current="${active == 'assist'} ? 'page'">
+				<a class="nav-link" href="/assisted-reporting" th:aria-current="${active == 'assist'} ? 'page'"
+				   th:href="${#authorization.expression('hasRole(''SITE_MANAGER'')')} ? @{/assisted-reporting} : @{/assisted-reporting/drafts}">
 					<svg th:replace="~{fragments/icon :: icon('assist')}"></svg>
 					<span th:text="#{nav.assistedReporting}">Assisted reporting</span>
 				</a>
@@ -166,7 +169,8 @@
 		<svg th:replace="~{fragments/icon :: icon('reopen')}"></svg>
 		<span th:text="#{nav.reopen.short}">Reopen</span>
 	</a>
-	<a th:href="@{/assisted-reporting}" href="/assisted-reporting" th:aria-current="${active == 'assist'} ? 'page'">
+	<a href="/assisted-reporting" th:aria-current="${active == 'assist'} ? 'page'"
+	   th:href="${#authorization.expression('hasRole(''SITE_MANAGER'')')} ? @{/assisted-reporting} : @{/assisted-reporting/drafts}">
 		<svg th:replace="~{fragments/icon :: icon('assist')}"></svg>
 		<span th:text="#{nav.assist.short}">Assist</span>
 	</a>

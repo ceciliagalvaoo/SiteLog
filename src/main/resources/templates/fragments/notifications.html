@@ -12,7 +12,8 @@
     notifications - List of the latest unread notifications (max. ~10), newest first; each item has
                       id        Long
                       type      NotificationType (or its name): CORRECTIVE_ACTION_OVERDUE,
-                                DAILY_LOG_UNSIGNED, REOPEN_REQUESTED, HIGH_SEVERITY_INCIDENT
+                                DAILY_LOG_UNSIGNED, REOPEN_REQUESTED, HIGH_SEVERITY_INCIDENT,
+                                AI_DRAFT_CREATED (V10: a shift note became an AI draft to review)
                       body      String (free-text body of rows created before V7)
                       bodyKey   String message key of the body (V7+), rendered with bodyArgsArray()
                       link      String, app-relative URL of the record (may be null)
@@ -48,8 +49,9 @@
 			    th:with="type=${'' + n.type},
 			             tone=${type == 'CORRECTIVE_ACTION_OVERDUE' ? 'overdue'
 			                  : (type == 'DAILY_LOG_UNSIGNED' ? 'unsigned'
-			                  : (type == 'REOPEN_REQUESTED' ? 'reopen' : 'severity'))},
-			             iconName=${type == 'DAILY_LOG_UNSIGNED' ? 'clock' : (type == 'REOPEN_REQUESTED' ? 'lock' : 'incidents')}">
+			                  : ((type == 'REOPEN_REQUESTED' or type == 'AI_DRAFT_CREATED') ? 'reopen' : 'severity'))},
+			             iconName=${type == 'DAILY_LOG_UNSIGNED' ? 'clock' : (type == 'REOPEN_REQUESTED' ? 'lock'
+			                  : (type == 'AI_DRAFT_CREATED' ? 'assist' : 'incidents'))}">
 				<span class="notice-icon" aria-hidden="true" th:classappend="${'notice-icon--' + tone}">
 					<svg th:replace="~{fragments/icon :: iconSm(${iconName})}"></svg>
 				</span>

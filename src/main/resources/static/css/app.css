@@ -892,7 +892,8 @@ a.btn-icon:hover { border-color: var(--color-border-strong); color: var(--color-
 .investigation:not(.investigation--required) .investigation__text--required,
 .investigation:not(.investigation--required) .field__req { display: none; }
 
-/* affected crews: checkboxes drawn as chips, a selected crew gets the "x" (p. 18) */
+/* affected crews: checkboxes drawn as chips, a selected crew gets the "x" (p. 18). "~" and not "+":
+   th:field writes a hidden "_affectedCrewIds" input between the checkbox and its label text */
 .crew-picks { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2); border: 1px solid var(--color-border-strong); border-radius: var(--radius); background: var(--color-field); }
 .crew-pick { position: relative; }
 .crew-pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
@@ -901,9 +902,9 @@ a.btn-icon:hover { border-color: var(--color-border-strong); color: var(--color-
 	border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface);
 	font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--color-text-muted); cursor: pointer;
 }
-.crew-pick input:checked + span { background: var(--chip-teal-bg); border-color: var(--chip-teal-bd); color: var(--chip-teal-fg); }
-.crew-pick input:checked + span::after { content: "\00d7"; font-weight: var(--weight-bold); }
-.crew-pick input:focus-visible + span { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.crew-pick input:checked ~ span { background: var(--chip-teal-bg); border-color: var(--chip-teal-bd); color: var(--chip-teal-fg); }
+.crew-pick input:checked ~ span::after { content: "\00d7"; font-weight: var(--weight-bold); }
+.crew-pick input:focus-visible ~ span { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 
 /* corrective action form: the Figma modal (p. 20) as its own page */
 .modal-page { width: min(560px, 100%); align-self: center; gap: var(--space-4); }
@@ -1068,3 +1069,118 @@ a.btn-icon:hover { border-color: var(--color-border-strong); color: var(--color-
 @media (prefers-reduced-motion: reduce) {
 	* { transition: none !important; }
 }
+
+/* ---------------------------------------------------------------- assisted reporting (M3-09, Figma 22-26)
+ * Two columns: step 1 the note, step 2 the draft. Everything the model proposed sits in the lavender
+ * "AI suggestion" box (the chip colour of "AI draft"), so a suggestion never looks like a signed record. */
+.flash--banner { align-items: center; }
+.ai-layout { display: grid; gap: var(--space-5); grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; }
+.ai-layout > .card { min-height: 520px; }
+.ai-panel__title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+
+/* step 1 */
+.ai-note__form { gap: var(--space-4); flex: 1; }
+.ai-note__textarea { min-height: 260px; }
+.ai-note__foot { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-3); margin-top: auto; }
+.ai-note__meta { display: flex; flex-direction: column; gap: var(--space-1); flex: 1 1 200px; min-width: 0; }
+.ai-note__privacy { font-size: var(--text-xs); color: var(--color-text-muted); }
+.ai-note__byline { font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--color-text-label); }
+.ai-note__text {
+	margin: 0; padding: var(--space-3) var(--space-4); min-height: 200px;
+	border: 1px solid var(--color-border-strong); border-radius: var(--radius); background: var(--color-field);
+	color: var(--color-text-field); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.ai-note__others { display: flex; flex-direction: column; gap: var(--space-3); }
+
+/* daily usage: "17 of 20 AI drafts left today" with a small bar */
+.ai-usage { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--text-sm); color: var(--color-text-muted); }
+.ai-usage__bar { display: inline-block; width: 64px; height: 6px; flex: none; border-radius: var(--radius-pill); background: var(--color-field-disabled); overflow: hidden; }
+.ai-usage__bar > span { display: block; height: 100%; background: var(--chip-lavender-fg); }
+
+/* step 2 states: idle (22), loading (23), unavailable (26) */
+.ai-state { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); margin: auto 0; padding: var(--space-7) var(--space-4); text-align: center; }
+.ai-state h3 { font-size: var(--text-md); font-weight: var(--weight-semibold); color: var(--color-text); }
+.ai-state p { max-width: 380px; font-size: var(--text-sm); }
+.ai-state__icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: var(--radius-lg); background: var(--chip-lavender-bg); color: var(--chip-lavender-fg); }
+.ai-state--error .ai-state__icon { border-radius: 50%; background: var(--color-danger); color: #FFFFFF; }
+.ai-state--error > p:first-of-type { color: var(--color-text-body); }
+.ai-state__link { display: inline-flex; align-items: center; gap: var(--space-1); margin-top: var(--space-2); color: var(--color-accent-text); font-size: var(--text-md); font-weight: var(--weight-bold); text-decoration: none; }
+.ai-state__link:hover { text-decoration: underline; }
+.ai-state--loading { display: none; }
+.ai-panel[aria-busy="true"] .ai-state--idle { display: none; }
+.ai-panel[aria-busy="true"] .ai-state--loading { display: flex; }
+.ai-state__spinner { width: 44px; height: 44px; border: 3px solid var(--chip-lavender-bd); border-top-color: var(--chip-lavender-fg); border-radius: 50%; animation: ai-spin 0.9s linear infinite; }
+.ai-skeleton { display: flex; flex-direction: column; gap: var(--space-2); width: min(300px, 100%); margin-top: var(--space-3); }
+.ai-skeleton span { height: 8px; border-radius: var(--radius-pill); background: var(--color-field-disabled); }
+.ai-skeleton span:nth-child(2) { width: 80%; }
+.ai-skeleton span:nth-child(3) { width: 55%; }
+
+/* the AI suggestion box (read-only and in the review form) */
+.ai-suggestion {
+	display: flex; flex-direction: column; gap: var(--space-4); margin: 0; min-width: 0;
+	padding: var(--space-4); border: 1px solid var(--chip-lavender-bd); border-left-width: 4px; border-radius: var(--radius);
+	background: #FBFAFF;
+}
+.ai-suggestion__head { display: flex; align-items: flex-start; gap: var(--space-3); padding: 0; }
+fieldset.ai-suggestion > legend.ai-suggestion__head { float: left; width: 100%; margin-bottom: var(--space-1); }
+fieldset.ai-suggestion > legend + * { clear: both; }
+.ai-suggestion__head > span:last-child, .ai-suggestion__head > div { display: flex; flex-direction: column; gap: 2px; }
+.ai-suggestion__icon { display: grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: var(--radius-sm); background: var(--chip-lavender-bg); color: var(--chip-lavender-fg); }
+.ai-suggestion__icon .icon { width: 16px; height: 16px; }
+.ai-suggestion__title { font-size: var(--text-base); font-weight: var(--weight-bold); color: var(--chip-lavender-fg); }
+.ai-suggestion__hint { font-size: var(--text-xs); color: var(--color-text-muted); }
+.ai-suggestion__facts > div { padding-bottom: var(--space-3); border-bottom: 1px solid var(--chip-lavender-bd); }
+.ai-suggestion__wide { grid-column: 1 / -1; }
+.ai-suggestion__facts > div:last-child { border-bottom: 0; padding-bottom: 0; }
+.ai-rationale { padding: var(--space-3); border-radius: var(--radius-sm); background: var(--chip-lavender-bg); color: var(--color-text-body); font-size: var(--text-sm); }
+.ai-rationale strong { display: block; margin-bottom: 2px; color: var(--chip-lavender-fg); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.06em; }
+.ai-missing { margin-top: var(--space-1); font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--color-error); }
+.tag--crew { background: var(--chip-teal-bg); color: var(--chip-teal-fg); border: 1px solid var(--chip-teal-bd); }
+
+/* review form */
+.ai-review { gap: var(--space-4); }
+.ai-review__section { display: flex; flex-direction: column; gap: var(--space-4); padding-top: var(--space-2); }
+.ai-review .investigation { box-shadow: none; }
+
+/* notices of the draft: signature (24), accepted, rejected */
+.notice--signature { border: 0; border-left: 4px solid #D97706; border-radius: var(--radius-sm); background: #FFF8EC; color: var(--color-text-body); }
+.notice--signature strong { color: #8A4B0F; }
+.notice--signature p { color: var(--color-text-muted); }
+.notice--success { border-color: var(--flash-success-bd); background: var(--flash-success-bg); color: var(--flash-success-fg); align-items: center; flex-wrap: wrap; }
+.notice--success .notice__icon { background: var(--flash-success-icon); }
+.notice--neutral { border-color: var(--chip-grey-bd); background: var(--chip-grey-bg); color: var(--chip-grey-fg); }
+.notice--neutral .notice__icon { background: var(--chip-grey-fg); }
+.ai-actions { padding-top: var(--space-1); }
+
+/* drafts list: the whole row is the link (as the incidents list) */
+.table--drafts tr { position: relative; }
+.table--drafts .cell-title a::after { content: ""; position: absolute; inset: 0; }
+.table--drafts .cell-title a { overflow-wrap: anywhere; }
+
+/* loading: app.js sets aria-busy on the submit button and on #ai-panel; without JS the form just submits */
+.spinner { display: none; width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent;
+	border-radius: 50%; animation: ai-spin 0.8s linear infinite; }
+.btn[aria-busy="true"] .spinner { display: inline-block; }
+.btn__busy, .btn[aria-busy="true"] .btn__idle { display: none; }
+.btn[aria-busy="true"] .btn__busy { display: inline; }
+@keyframes ai-spin { to { transform: rotate(360deg); } }
+
+/* desktop: the note stays in view while the supervisor checks each suggested field against it */
+@media (min-width: 1025px) {
+	.ai-layout > .ai-note { position: sticky; top: var(--space-4); max-height: calc(100vh - 2 * var(--space-4)); overflow-y: auto; }
+}
+@media (max-width: 1024px) {
+	.ai-layout { grid-template-columns: 1fr; }
+	.ai-layout > .card { min-height: 0; }
+	.ai-note__textarea { min-height: 180px; }
+}
+@media (max-width: 640px) {
+	.ai-state { padding: var(--space-6) var(--space-2); }
+	.ai-suggestion { padding: var(--space-3); }
+	.ai-note__foot .btn { width: 100%; }
+	/* primary action on top, full width (Figma 14: one column) */
+	.ai-actions { flex-direction: column-reverse; }
+	.ai-actions .btn { width: 100%; }
+	.table--drafts td.cell--chevron { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .spinner, .ai-state__spinner { animation: none; } }

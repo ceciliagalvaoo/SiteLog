@@ -116,6 +116,30 @@ public final class ApiDocs {
 			 "detail":"This reopen request has already been decided.",
 			 "instance":"/api/v1/daily-logs/42/reopen-requests/7/approve","code":"reopen.flash.alreadyDecided"}""";
 
+	public static final String TOO_MANY_AI_REQUESTS = """
+			{"type":"about:blank","title":"Too Many Requests","status":429,
+			 "detail":"You have used all 20 AI drafts for today. Use the manual incident form or try again tomorrow.",
+			 "instance":"/api/v1/incident-drafts","code":"aiDraft.flash.limitReached"}""";
+
+	public static final String UNPROCESSABLE_SHIFT_NOTE = """
+			{"type":"about:blank","title":"Unprocessable Content","status":422,
+			 "detail":"Shift note is required","instance":"/api/v1/incident-drafts",
+			 "code":"validation.aiDraft.shiftNote.required",
+			 "errors":[{"field":"shiftNote","code":"validation.aiDraft.shiftNote.required",
+			            "message":"Shift note is required"}]}""";
+
+	public static final String CONFLICT_DRAFT_DECIDED = """
+			{"type":"about:blank","title":"Conflict","status":409,
+			 "detail":"This draft has already been accepted or rejected.",
+			 "instance":"/api/v1/incident-drafts/7/accept","code":"aiDraft.flash.alreadyDecided"}""";
+
+	public static final String UNPROCESSABLE_DRAFT_SEVERITY = """
+			{"type":"about:blank","title":"Unprocessable Content","status":422,
+			 "detail":"High and Critical incidents need root cause, witnesses, medical treatment and authority notification.",
+			 "instance":"/api/v1/incident-drafts/7/accept","code":"incident.flash.missingFields",
+			 "errors":[{"field":"rootCause","code":"validation.incident.rootCause.required","message":"Root cause is required"},
+			           {"field":"witnesses","code":"validation.incident.witnesses.required","message":"Enter witnesses or \\"None\\""}]}""";
+
 	private ApiDocs() {
 	}
 

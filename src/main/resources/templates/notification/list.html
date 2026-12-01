@@ -36,8 +36,9 @@
 		    th:with="type=${'' + n.type},
 		             tone=${type == 'CORRECTIVE_ACTION_OVERDUE' ? 'overdue'
 		                  : (type == 'DAILY_LOG_UNSIGNED' ? 'unsigned'
-		                  : (type == 'REOPEN_REQUESTED' ? 'reopen' : 'severity'))},
-		             iconName=${type == 'DAILY_LOG_UNSIGNED' ? 'clock' : (type == 'REOPEN_REQUESTED' ? 'lock' : 'incidents')}">
+		                  : ((type == 'REOPEN_REQUESTED' or type == 'AI_DRAFT_CREATED') ? 'reopen' : 'severity'))},
+		             iconName=${type == 'DAILY_LOG_UNSIGNED' ? 'clock' : (type == 'REOPEN_REQUESTED' ? 'lock'
+		                  : (type == 'AI_DRAFT_CREATED' ? 'assist' : 'incidents'))}">
 			<span class="notice-icon" aria-hidden="true" th:classappend="${'notice-icon--' + tone}">
 				<svg th:replace="~{fragments/icon :: iconSm(${iconName})}"></svg>
 			</span>
