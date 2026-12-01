@@ -45,7 +45,9 @@ import hr.algebra.sitelog.TestcontainersConfiguration;
  * the real {@code AppUserDetailsService}); the Admin-only pages and actions run as the seed admin,
  * the corrective action form and the reopen decision as the seed safety supervisor. The incident,
  * reopen and history screens (M3-06) are checked in the same way, plus their states: High severity
- * with the required investigation, missing AR2 fields, reopen pending / reopened.
+ * with the required investigation, missing AR2 fields, reopen pending / reopened. The assisted
+ * reporting screens (M3-09, Figma 22-26) add their states: idle with the loading state, pending
+ * review, needs manual input, provider unavailable, accepted, the AR2 rule on signing, the list.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest
@@ -252,6 +254,167 @@ class ScreenRenderingTests {
 			.andExpect(content().string(containsString("id=\"reopen-modal\"")))
 			.andExpect(content().string(containsString("data-open-on-load=\"true\"")))
 			.andExpect(content().string(containsString("Request to reopen log")));
+	}
+
+	// ------------------------------------------------------------------ M3-09: assisted reporting (Figma 22-26)
+
+	static final String SPLIT_MANAGER = "manager.split@sitelog.test";
+
+	private long draftId(String siteCode) {
+		return id("select d.id from incident_draft d join site s on s.id = d.site_id where s.code = '" + siteCode + "'");
+	}
+
+	/** The ST-01 seed draft as the provider would have left it: no answer at all (Figma 26). */
+	private long providerFailedDraft() {
+		long draft = draftId("ST-01");
+		jdbc.update("update incident_draft set manual_input_reason = 'TIMEOUT' where id = ?", draft);
+		return draft;
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "en", "hr" })
+	void assistedReportingScreensRenderInBothLanguages(String lang) throws Exception {
+		long accepted = draftId("ZG-01");
+		long pending = draftId("ZG-02");
+		long manual = draftId("ST-01");
+		for (String page : List.of("/assisted-reporting", "/assisted-reporting?siteId=" + siteId("ZG-01"),
+				"/assisted-reporting/drafts", "/assisted-reporting/drafts?status=ACCEPTED",
+				"/assisted-reporting/drafts?status=REJECTED", "/assisted-reporting/drafts/" + accepted,
+				"/assisted-reporting/drafts/" + pending)) {
+			assertRendersWithoutMissingKeys(page, lang, MANAGER);
+		}
+		for (String page : List.of("/assisted-reporting", "/assisted-reporting/drafts",
+				"/assisted-reporting/drafts/" + accepted, "/assisted-reporting/drafts/" + pending,
+				"/assisted-reporting/drafts/" + manual)) {
+			assertRendersWithoutMissingKeys(page, lang, SUPERVISOR);
+		}
+		long failed = providerFailedDraft();
+		assertRendersWithoutMissingKeys("/assisted-reporting/drafts/" + failed, lang, SPLIT_MANAGER);
+		assertRendersWithoutMissingKeys("/assisted-reporting/drafts/" + failed, lang, SUPERVISOR);
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "en", "hr" })
+	void shiftNoteIdleStateFollowsThePrototype(String lang) throws Exception {
+		boolean en = "en".equals(lang);
+		mvc.perform(get("/assisted-reporting").cookie(new Cookie("lang", lang)))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString(en ? "Shift note to incident draft" : "Od bilješke smjene do nacrta incidenta")))
+			.andExpect(content().string(containsString(en ? "Human review required" : "Potreban pregled odgovorne osobe")))
+			.andExpect(content().string(containsString(en ? "Add a shift note" : "Dodajte bilješku smjene")))
+			.andExpect(content().string(containsString(en ? "Review incident draft" : "Pregled nacrta incidenta")))
+			.andExpect(content().string(containsString(en ? "No analysis yet" : "Još nema analize")))
+			.andExpect(content().string(containsString(en ? "AI drafts left today" : "Preostalo AI nacrta danas")))
+			// loading state (Figma 23) is in the page, shown by app.js through aria-busy
+			.andExpect(content().string(containsString("data-loading-target=\"ai-panel\"")))
+			.andExpect(content().string(containsString("ai-state--loading")))
+			.andExpect(content().string(containsString(en ? "Analysing note…" : "Analiza bilješke…")))
+			.andExpect(content().string(containsString("name=\"shiftNote\"")))
+			.andExpect(content().string(containsString("name=\"_csrf\"")));
+	}
+
+	@Test
+	void emptyShiftNoteKeepsTheFormWithTheFieldErrors() throws Exception {
+		mvc.perform(post("/assisted-reporting").with(csrf()).param("siteId", "").param("shiftNote", ""))
+			.andExpect(status().isOk())
+			.andExpect(view().name("ai/shift-note"))
+			.andExpect(content().string(containsString("siteId-error")))
+			.andExpect(content().string(containsString("field--error")));
+	}
+
+	@Test
+	void pendingDraftShowsTheAiSuggestionAsNotYetAnIncident() throws Exception {
+		mvc.perform(get("/assisted-reporting/drafts/{id}", draftId("ZG-02")))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("AI suggestion")))
+			.andExpect(content().string(containsString("It is not an incident until a safety supervisor signs it.")))
+			.andExpect(content().string(containsString("Needs supervisor signature")))
+			.andExpect(content().string(containsString("chip--draft-pending_review")))
+			.andExpect(content().string(containsString("chip--severity-medium")))
+			.andExpect(content().string(containsString("Babić Concrete")))
+			.andExpect(content().string(containsString("Area closed and pallet restacked.")))
+			.andExpect(content().string(containsString("Waiting for a safety supervisor")));
+	}
+
+	@Test
+	@WithUserDetails(SUPERVISOR)
+	void needsManualInputMarksTheFieldsTheModelDidNotGive() throws Exception {
+		mvc.perform(get("/assisted-reporting/drafts/{id}", draftId("ST-01")))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("Needs manual input")))
+			.andExpect(content().string(containsString("The AI could not fill in every field.")))
+			.andExpect(content().string(containsString("The assistant could not extract this field")))
+			.andExpect(content().string(containsString("data-investigation")))
+			.andExpect(content().string(not(containsString("investigation--required"))));
+	}
+
+	@Test
+	@WithUserDetails(SPLIT_MANAGER)
+	void providerUnavailableOffersTheManualIncidentForm() throws Exception {
+		long draft = providerFailedDraft();
+		mvc.perform(get("/assisted-reporting/drafts/{id}", draft))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("ai-state--error")))
+			.andExpect(content().string(containsString("AI service unavailable")))
+			.andExpect(content().string(containsString("The AI service did not answer in time.")))
+			.andExpect(content().string(containsString("href=\"/sites/" + siteId("ST-01") + "/incidents/new\"")))
+			.andExpect(content().string(not(containsString("AI suggestion"))));
+	}
+
+	@Test
+	@WithUserDetails(SUPERVISOR)
+	void providerUnavailableLetsTheSupervisorFillInTheDraft() throws Exception {
+		long draft = providerFailedDraft();
+		mvc.perform(get("/assisted-reporting/drafts/{id}", draft))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("AI service unavailable")))
+			.andExpect(content().string(containsString("id=\"draft-review-form\"")))
+			// the supervisor manages no site: no manual form link
+			.andExpect(content().string(not(containsString("/incidents/new\""))));
+	}
+
+	@Test
+	@WithUserDetails(SUPERVISOR)
+	void signingAHighDraftWithoutInvestigationShowsTheIncidentFormRule() throws Exception {
+		long draft = draftId("ZG-02");
+		mvc.perform(post("/assisted-reporting/drafts/{id}/accept", draft).with(csrf())
+				.param("severity", "HIGH").param("category", "STRUCK_BY_OBJECT")
+				.param("immediateAction", "Area closed.").param("title", "Blocks fell from a pallet")
+				.param("occurredAt", "2026-10-28T15:00").param("description", "Pallet tipped."))
+			.andExpect(status().isOk())
+			.andExpect(view().name("ai/shift-note"))
+			.andExpect(content().string(containsString("The draft could not be signed")))
+			.andExpect(content().string(containsString("investigation--required")))
+			.andExpect(content().string(containsString("Investigation required")))
+			.andExpect(content().string(containsString("Root cause is required")))
+			.andExpect(content().string(containsString("Select Yes or No")));
+		assertThat(jdbc.queryForObject("select status from incident_draft where id = ?", String.class, draft))
+			.isEqualTo("PENDING_REVIEW");
+	}
+
+	@Test
+	void acceptedDraftLinksToItsIncident() throws Exception {
+		long incident = incidentId("Worker slipped on wet stairs");
+		mvc.perform(get("/assisted-reporting/drafts/{id}", draftId("ZG-01")))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("Incident created")))
+			.andExpect(content().string(containsString("href=\"/incidents/" + incident + "\"")))
+			.andExpect(content().string(containsString("chip--draft-accepted")))
+			.andExpect(content().string(not(containsString("Needs supervisor signature"))));
+	}
+
+	@Test
+	void draftListShowsTheOpenDraftsAndTheEmptyFilterState() throws Exception {
+		mvc.perform(get("/assisted-reporting/drafts"))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("table--drafts")))
+			.andExpect(content().string(containsString("Pallet of blocks tipped")))
+			.andExpect(content().string(containsString("Something happened near the hoist")))
+			.andExpect(content().string(not(containsString("electricians slipped"))));
+		mvc.perform(get("/assisted-reporting/drafts").param("status", "REJECTED"))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("No drafts to show.")))
+			.andExpect(content().string(containsString("No draft has this status.")));
 	}
 
 	@ParameterizedTest

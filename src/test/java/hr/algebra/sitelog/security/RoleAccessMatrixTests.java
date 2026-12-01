@@ -29,6 +29,7 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.context.transaction.AfterTransaction;
 import org.springframework.transaction.annotation.Transactional;
 
 import hr.algebra.sitelog.TestcontainersConfiguration;
@@ -76,8 +77,15 @@ class RoleAccessMatrixTests {
 
 	/** Seed ids, looked up once per case (the ids depend on the sequence, never hard-coded). */
 	record Ids(long zg01, long st01, long zgDraftLog, long zgDraftLogVersion, long zg02,
-			long managerZg, long inspector, long crew, Incidents incidents, Reopens reopens) {
+			long managerZg, long inspector, long crew, Incidents incidents, Reopens reopens, Drafts drafts) {
 	}
+
+	/** V4 seed AI drafts: the PENDING_REVIEW one on ZG-02 and the NEEDS_MANUAL_INPUT one on ST-01. */
+	record Drafts(long zgPending, long stManual) {
+	}
+
+	/** Shift note text of the matrix POST, so {@link #removeCommittedShiftNoteDrafts()} finds its rows. */
+	static final String MATRIX_NOTE = "Matrix shift note: worker slipped on the wet stairs, no injury.";
 
 	/**
 	 * Seed incidents used by the M3-06 rows: a LOW REPORTED one on ZG-01, the HIGH UNDER_REVIEW one
@@ -103,7 +111,26 @@ class RoleAccessMatrixTests {
 				id("select id from site where code = 'ZG-02'"),
 				id("select id from app_user where email = '" + MANAGER_ZG + "'"),
 				id("select id from app_user where email = '" + INSPECTOR + "'"),
-				id("select min(id) from crew where active"), seedIncidents(), seedReopens());
+				id("select min(id) from crew where active"), seedIncidents(), seedReopens(),
+				new Drafts(id("select d.id from incident_draft d join site s on s.id = d.site_id "
+						+ "where s.code = 'ZG-02' and d.status = 'PENDING_REVIEW'"),
+						id("select d.id from incident_draft d join site s on s.id = d.site_id "
+								+ "where s.code = 'ST-01' and d.status = 'NEEDS_MANUAL_INPUT'")));
+	}
+
+	/**
+	 * "Analyse note" deliberately runs outside any transaction (no connection is held during the
+	 * model call), so the matrix's rolled-back transaction does not cover it: the draft, its
+	 * notifications and the AI usage counter are committed. They are removed here, after the
+	 * test transaction ended, so no other test sees them.
+	 */
+	@AfterTransaction
+	void removeCommittedShiftNoteDrafts() {
+		jdbc.update("delete from notification where link in (select '/assisted-reporting/drafts/' || id "
+				+ "from incident_draft where shift_note = ?)", MATRIX_NOTE);
+		jdbc.update("delete from incident_draft where shift_note = ?", MATRIX_NOTE);
+		jdbc.update("delete from ai_request_usage where user_id = (select id from app_user where email = ?)",
+				MANAGER_ZG);
 	}
 
 	private Incidents seedIncidents() {
@@ -156,6 +183,10 @@ class RoleAccessMatrixTests {
 		/** The queue is the supervisor's work list only (decided 24/11). */
 		REOPEN_QUEUE(GET, Set.of(SUPERVISOR), ids -> get("/reopen-requests")),
 		DAILY_LOG_HISTORY(GET, EVERYONE, ids -> get("/daily-logs/{id}/history", ids.reopens().zgSignedLog())),
+		/** Assisted reporting (M3-09): everyone sees the page and the drafts; only a manager gets the form. */
+		ASSISTED_REPORTING(GET, EVERYONE, ids -> get("/assisted-reporting")),
+		AI_DRAFT_LIST(GET, EVERYONE, ids -> get("/assisted-reporting/drafts")),
+		AI_DRAFT_DETAIL(GET, EVERYONE, ids -> get("/assisted-reporting/drafts/{id}", ids.drafts().zgPending())),
 
 		// ---------------------------------------------------------------- actions (POST + CSRF)
 		SITE_CREATE(POST, Set.of(ADMIN), ids -> post("/sites")
@@ -195,7 +226,19 @@ class RoleAccessMatrixTests {
 		REOPEN_APPROVE(POST, Set.of(SUPERVISOR), ids -> post("/daily-logs/{id}/reopen-requests/{r}/approve",
 				ids.reopens().stPendingLog(), ids.reopens().stPendingRequest())),
 		REOPEN_REJECT(POST, Set.of(SUPERVISOR), ids -> post("/daily-logs/{id}/reopen-requests/{r}/reject",
-				ids.reopens().stPendingLog(), ids.reopens().stPendingRequest()).param("reason", "Matrix rejection"));
+				ids.reopens().stPendingLog(), ids.reopens().stPendingRequest()).param("reason", "Matrix rejection")),
+		/** A shift note only on one's own site: manager.split@ (ST-01) gets 403 on ZG-01, like everybody else. */
+		AI_SHIFT_NOTE(POST, Set.of(MANAGER_ZG), ids -> post("/assisted-reporting")
+			.param("siteId", String.valueOf(ids.zg01())).param("shiftNote", MATRIX_NOTE)),
+		/** The review of an AI draft is the safety supervisor's only - even the site's own manager gets 403. */
+		AI_DRAFT_SAVE(POST, Set.of(SUPERVISOR), ids -> post("/assisted-reporting/drafts/{id}", ids.drafts().stManual())
+			.param("severity", "LOW").param("category", "MACHINERY").param("immediateAction", "Hoist area closed.")),
+		AI_DRAFT_REJECT(POST, Set.of(SUPERVISOR), ids -> post("/assisted-reporting/drafts/{id}/reject",
+				ids.drafts().zgPending())),
+		AI_DRAFT_ACCEPT(POST, Set.of(SUPERVISOR), ids -> post("/assisted-reporting/drafts/{id}/accept",
+				ids.drafts().zgPending()).param("severity", "MEDIUM").param("category", "STRUCK_BY_OBJECT")
+			.param("immediateAction", "Area closed and pallet restacked.").param("title", "Matrix draft incident")
+			.param("occurredAt", "2026-10-28T15:00").param("description", "Pallet of blocks tipped."));
 
 		final HttpMethod method;
 
@@ -269,7 +312,10 @@ class RoleAccessMatrixTests {
 		DAILY_LOG_ROW_ACTION_EDIT(Set.of(MANAGER_ZG), ids -> dailyLogForm(post("/daily-logs/{id}", ids.zgDraftLog()), ids)
 			.param("version", String.valueOf(ids.zgDraftLogVersion())).param("action", "addEntry")),
 		CREW_CREATE_INVALID(Set.of(ADMIN), ids -> post("/crews").param("name", "").param("company", "")
-			.param("trade", ""));
+			.param("trade", "")),
+		/** Signing a draft with missing fields re-renders the review panel - for the supervisor only (403 first). */
+		AI_DRAFT_ACCEPT_INVALID(Set.of(SUPERVISOR), ids -> post("/assisted-reporting/drafts/{id}/accept",
+				ids.drafts().zgPending()).param("severity", "HIGH"));
 
 		final Set<String> allowed;
 

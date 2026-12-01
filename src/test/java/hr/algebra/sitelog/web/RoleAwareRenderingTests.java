@@ -275,6 +275,75 @@ class RoleAwareRenderingTests {
 		}
 	}
 
+	// ------------------------------------------------------------------ assisted reporting (M3-09)
+
+	private long draftId(String siteCode) {
+		return id("select d.id from incident_draft d join site s on s.id = d.site_id where s.code = ?", siteCode);
+	}
+
+	@Test
+	void assistedReportingLinkOpensTheShiftNoteForManagersAndTheDraftsForEveryoneElse() throws Exception {
+		assertThat(html("/sites", MANAGER)).contains("href=\"/assisted-reporting\"")
+			.doesNotContain("href=\"/assisted-reporting/drafts\"");
+		for (String email : new String[] { SUPERVISOR, INSPECTOR, ADMIN }) {
+			assertThat(html("/sites", email)).as(email)
+				.contains("href=\"/assisted-reporting/drafts\"")
+				.doesNotContain("href=\"/assisted-reporting\"");
+		}
+	}
+
+	@Test
+	void onlyTheSiteManagerWritesShiftNotes() throws Exception {
+		assertThat(html("/assisted-reporting", MANAGER)).contains("data-loading-form", "name=\"shiftNote\"");
+		assertThat(html("/assisted-reporting/drafts", MANAGER)).contains("New shift note");
+		for (String email : new String[] { SUPERVISOR, INSPECTOR, ADMIN }) {
+			assertThat(html("/assisted-reporting", email)).as(email)
+				.contains("Shift notes are written by the site manager")
+				.doesNotContain("data-loading-form", "name=\"shiftNote\"");
+			assertThat(html("/assisted-reporting/drafts", email)).as(email).doesNotContain("New shift note");
+		}
+	}
+
+	@Test
+	void onlyTheSupervisorGetsTheReviewPanelOfAnOpenDraft() throws Exception {
+		long pending = draftId("ZG-02");
+		String accept = "action=\"/assisted-reporting/drafts/" + pending + "/accept\"";
+		String reject = "action=\"/assisted-reporting/drafts/" + pending + "/reject\"";
+		assertThat(html("/assisted-reporting/drafts/" + pending, SUPERVISOR))
+			.contains("id=\"draft-review-form\"", "formaction=\"/assisted-reporting/drafts/" + pending + "/accept\"",
+					reject, "form=\"draft-reject-form\"", "Save draft", "Sign and create incident",
+					"data-severity-select", "data-investigation", "Needs supervisor signature");
+
+		// the author (site manager), the inspector (read only) and the admin see the suggestion only
+		for (String email : new String[] { MANAGER, INSPECTOR, ADMIN }) {
+			assertThat(html("/assisted-reporting/drafts/" + pending, email)).as(email)
+				.contains("AI suggestion", "Needs supervisor signature", "Waiting for a safety supervisor")
+				.doesNotContain("draft-review-form", accept, reject, "/accept", "Save draft",
+						"Sign and create incident", "draft-reject-form");
+		}
+	}
+
+	@Test
+	void aDecidedDraftHasNoReviewPanelEvenForTheSupervisor() throws Exception {
+		long accepted = draftId("ZG-01");
+		assertThat(html("/assisted-reporting/drafts/" + accepted, SUPERVISOR))
+			.contains("Incident created", "Reviewed proposal")
+			.doesNotContain("draft-review-form", "/accept", "/reject", "Needs supervisor signature");
+	}
+
+	@Test
+	void theManualFormLinkIsOnlyForTheManagerOfTheDraftsSite() throws Exception {
+		long draft = draftId("ST-01");
+		jdbc.update("update incident_draft set manual_input_reason = 'PROVIDER_UNAVAILABLE' where id = ?", draft);
+		String manualForm = "href=\"/sites/" + siteId("ST-01") + "/incidents/new\"";
+		assertThat(html("/assisted-reporting/drafts/" + draft, OTHER_MANAGER)).contains(manualForm, "AI service unavailable");
+		for (String email : new String[] { MANAGER, INSPECTOR }) {
+			assertThat(html("/assisted-reporting/drafts/" + draft, email)).as(email)
+				.contains("AI service unavailable")
+				.doesNotContain(manualForm, "draft-review-form");
+		}
+	}
+
 	// ------------------------------------------------------------------ crews
 
 	@Test
