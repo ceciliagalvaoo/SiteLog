@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.servlet.ModelAndView;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
+import hr.algebra.sitelog.ai.service.AiRequestLimitExceededException;
 import hr.algebra.sitelog.common.exception.DeletionNotAllowedException;
 import hr.algebra.sitelog.common.exception.DomainException;
 import hr.algebra.sitelog.common.exception.InvalidTransitionException;
@@ -82,7 +83,7 @@ public class WebExceptionHandler {
 	}
 
 	@ExceptionHandler({ InvalidTransitionException.class, DeletionNotAllowedException.class,
-			MissingSeverityFieldsException.class })
+			MissingSeverityFieldsException.class, AiRequestLimitExceededException.class })
 	public String businessRule(DomainException ex, HttpServletRequest request,
 			RedirectAttributes redirect) {
 		Flash.error(redirect, ex.getMessageKey(), ex.getArgs());

@@ -28,6 +28,7 @@ import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
+import hr.algebra.sitelog.ai.service.AiRequestLimitExceededException;
 import hr.algebra.sitelog.api.common.InvalidPageRequestException;
 import hr.algebra.sitelog.common.exception.DeletionNotAllowedException;
 import hr.algebra.sitelog.common.exception.DomainException;
@@ -60,6 +61,7 @@ import jakarta.validation.ConstraintViolation;
  * <tr><td>422</td><td>well-formed request refused by a business rule on one field (duplicate
  * code, future date, inactive crew...) or, for a HIGH / CRITICAL incident, by the AR2 rule on
  * its extra fields (every missing field in {@code errors})</td></tr>
+ * <tr><td>429</td><td>AI request cap: no AI draft left today for this user</td></tr>
  * <tr><td>500</td><td>anything else, without internals in the body</td></tr>
  * </table>
  *
@@ -173,6 +175,15 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 			DeletionNotAllowedException.class })
 	public ResponseEntity<Object> conflict(DomainException ex) {
 		return domainProblem(HttpStatus.CONFLICT, ex);
+	}
+
+	/**
+	 * AI request cap: the user has used every AI draft of the day. The client may retry tomorrow
+	 * or report the incident with the normal (manual) endpoint.
+	 */
+	@ExceptionHandler(AiRequestLimitExceededException.class)
+	public ResponseEntity<Object> aiRequestLimit(AiRequestLimitExceededException ex) {
+		return domainProblem(HttpStatus.TOO_MANY_REQUESTS, ex);
 	}
 
 	/**
