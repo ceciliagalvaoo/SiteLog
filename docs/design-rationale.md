@@ -341,7 +341,8 @@ per screen, is the Figma frame → template table in the README.
 | 15 | Incidents list | `incident/list.html` |
 | 16–18 | Report incident – Low, High, High with errors | `incident/form.html` |
 | 19–21 | Incident detail, corrective action modal, with errors | `incident/detail.html`, `correctiveaction/form.html` |
-| 22–26 | Assisted reporting – idle, loading, populated, manual input, unavailable | `ai/shift-note.html` |
+| 22–26 | Assisted reporting – idle, loading, populated, manual input, unavailable | `ai/shift-note.html` (see [Assisted reporting](#assisted-reporting-frames-2226)) |
+| — | Incident drafts (review queue, no frame) | `ai/drafts.html` |
 | 27, 33 | Compliance report (global and site tab) | `report/compliance.html` |
 | 28 | Sites list | `site/list.html` |
 | 29, 31, 31b | Site detail – overview, daily logs (with data and empty) | `site/detail.html` |
@@ -352,6 +353,31 @@ per screen, is the Figma frame → template table in the README.
 | 40–42 | Crews list, form, form error | `crew/list.html`, `crew/form.html` |
 | 43–44 | Notifications panel, empty | `fragments/notifications` |
 | 45 | Component set | `fragments/*`, `static/css/app.css`, `static/img/icons.svg` |
+
+## Assisted reporting (frames 22–26)
+
+The AI screen keeps the frames' structure: the *Human review required* banner, step 1 (the note)
+on the left, step 2 (the draft) on the right, the amber *Needs supervisor signature* notice above
+*Reject · Save draft · Sign and create incident*. What the model proposed is drawn in its own
+lavender **AI suggestion** box (the colour of the *AI draft* chip) with the model's rationale, so a
+suggestion never looks like a signed record; the incident fields the signature creates (title,
+time, description, daily log) and the investigation sit outside the box in the normal form style.
+
+| Frame (PDF page) | Template | Deviation from the frame and reason |
+|---|---|---|
+| 22 Shift note – idle | `ai/shift-note.html` (`GET /assisted-reporting`) | Adds the **Site** select to step 1: a note belongs to one of the manager's sites, and the draft is created before any review. The line "Your note is processed securely within this workspace" is replaced by the daily AI usage ("17 of 20 AI drafts left today", with a bar) and an honest privacy line (the note *is* sent to the AI provider). When the daily cap is used up, an amber notice explains it and *Analyse note* is disabled. The *×* on the banner is removed: the review rule must stay visible. Other roles see the page without the form and a link to the drafts. |
+| 23 Shift note – loading | `ai/shift-note.html` + `static/js/app.js` | Same spinner, *Analysing note…* text and skeleton lines. They are in the page from the start and shown when `app.js` sets `aria-busy` on the button and the panel (`data-loading-form`, `data-loading-target`); the button is disabled so the note is not analysed twice. Without JavaScript the form simply submits and the server answers when the model did. |
+| 24 AI draft review – populated | `ai/shift-note.html` (`GET /assisted-reporting/drafts/{id}`) | A draft has its own URL (it is stored before review, it is the link in the supervisor's notification). Step 1 shows the note read-only, as written. The editable panel is rendered **only for the Safety Supervisor** on an open draft; the author, the inspector and the admin see the same values read-only plus "Waiting for a safety supervisor to review it". *Edit* became *Save draft* (the fields are always editable). The panel adds what the signature needs: *Incident to create* (title and description pre-filled from the note, time = when the note was written, optional daily log) and the incident form's **Investigation** section, required (amber) for High / Critical as in frames 17–18. *Site* is read-only: a draft cannot move to another site. *Reject* is a separate form (`form="draft-reject-form"`) shown in the same button row. On desktop the note stays in view (sticky) while the supervisor checks each field against it. |
+| 25 AI draft review – needs manual input | `ai/shift-note.html` | Same "The assistant could not extract this field" under each field the model did not give (severity, category, immediate action), plus an info banner with the reason (incomplete answer, unknown crew, no incident found…). *Sign and create incident* is **not** disabled: the server validates the whole form at once and shows every missing field, which also works without JavaScript. |
+| 26 Assistant unavailable – manual fallback | `ai/shift-note.html` | Same red state, reason (unavailable, rate limited, timeout) and *Open the manual incident form →*, the link only for the manager of the draft's site (the only role that may report an incident there). The draft is still stored as *Needs input*: the supervisor sees the reason as an error banner and the empty review form to fill in from the note. |
+| — Accepted / rejected draft (no frame) | `ai/shift-note.html` | Success notice "Incident created" with the reviewer, time and *Open the incident*; neutral notice for a rejected draft. The values stay read-only under *Reviewed proposal*. No review panel for anyone. |
+| — Incident drafts (no frame) | `ai/drafts.html` (`GET /assisted-reporting/drafts`) | Built from the incidents list (frame 15): excerpt of the note with site and author, written, proposed severity, category, status chips; the whole row is the link; open drafts by default with a status filter; empty state; cards below 640 px. *Assisted reporting* in the menu opens it for every role except the Site Manager (who gets the shift note form): it is the supervisor's review queue. |
+
+Contrast of the new pairs (WCAG AA, same method as above): AI suggestion title `#5E4BAA` on
+`#FBFAFF` 6.60:1 and rationale label on `#F2EFFF` 6.06:1; hint `#54625D` on `#FBFAFF` 6.16:1;
+"could not extract" `#991B1B` on `#FBFAFF` 8.00:1; signature notice title `#8A4B0F` on `#FFF8EC`
+6.43:1 and text `#54625D` 6.06:1. The amber left border (`#D97706`, 3.19:1) is a non-text
+element (3:1 required).
 
 ## Clickable flow
 

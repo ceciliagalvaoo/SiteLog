@@ -22,13 +22,6 @@ of Java Applications Using Programming Frameworks*, Algebra Bernays University, 
 
 ## What it does
 
-> Status: M3 in progress (weeks 9 and 10 done). Login with four roles, user administration,
-> sites, crews, daily logs (work entries, crew rows, sign-off, lock, audited reopen with revision
-> history), incidents with the severity workflow and corrective actions, and notifications work
-> on screens and through the REST API; the application is deployed. The AI feature (week 11),
-> the compliance report and the scheduled jobs (M4) are not built yet. The
-> [project status](#project-status) table says what is implemented.
-
 **Aggregate:** `Site → DailyLog → WorkEntry → Crew` (crews assigned to a work entry through
 `CrewAssignment`, which carries hours, worker count and task) and `Site → Incident →
 CorrectiveAction`. Full CRUD on screens and through the REST API.
@@ -62,16 +55,17 @@ Domain model, roles and state machines: [`docs/architecture/domain-model.md`](do
 |---|---|---|---|
 | M1 | week 4 (delivered week 5, 2026-11-01) | Domain model, ADR-0001, empty project running with PostgreSQL in Docker, CI, low-fi wireframes, hosting and AI provider chosen | Done |
 | M2 | week 8 (2026-11-22) | Architecture and database design, migrations + seed, parent-child CRUD on screens, hi-fi prototype and component set | Implemented; checkpoint 2026-11-22 |
-| M3 | week 11 (2026-12-13) | Security with all roles, REST API + OpenAPI, audited reopen and severity workflow, AI feature behind a port with stub + evaluation cases, first deployment | In progress. Week 9 done: login, roles and method-level authorization, user administration and password change, production profile, Dockerfile, Render Blueprint, app + database in Docker Compose, first deployment on Render + Supabase. Week 10 done early (24–25 Nov 2026, during the calendar week of week 9): REST API with OpenAPI and ProblemDetail, audited reopen (AR1) with revision history, incident severity workflow (AR2) with corrective actions, domain action aspect, notifications for reopen requests and high-severity incidents (migration V7). Week 11: AI feature, the M3 test package (REST, AR1/AR2, aspect, AI with stub), ADR-0002. |
+| M3 | week 11 (2026-12-13) | Security with all roles, REST API + OpenAPI, audited reopen and severity workflow, AI feature behind a port with stub + evaluation cases, first deployment | In progress. Week 9 done: login, roles and method-level authorization, user administration and password change, production profile, Dockerfile, Render Blueprint, app + database in Docker Compose, first deployment on Render + Supabase. Week 10 done early (24–25 Nov 2026, during the calendar week of week 9): REST API with OpenAPI and ProblemDetail, audited reopen (AR1) with revision history, incident severity workflow (AR2) with corrective actions, domain action aspect, notifications for reopen requests and high-severity incidents (migration V7). Week 11 done early (29 Nov – 1 Dec 2026): AI incident draft behind the `IncidentDraftExtractor` port with Anthropic Claude (Spring AI 2.0.3, profile `ai`) and a deterministic stub, output validation, per-user daily request cap (V8), supervisor review that creates the signed incident (V10), non-blank constraints with `~ '\S'` (V9), session expiry when an admin deactivates a user or changes the role, ADR-0002, eight AI evaluation cases prepared (real outputs pending). |
 | M4 | week 14 (2027-01-03) | Compliance report, test coverage, i18n (en/hr), scheduled jobs, performance measurement, final deployment | Planned |
 | Final | week 15 (2027-01-10) | Everything, including the 10-minute video | Planned |
 
-What exists today (M1, M2 and M3 weeks 9–10):
+What exists today (M1, M2 and M3):
 
-- Flyway migrations `V1`–`V7`: domain tables with constraints, lock triggers for signed-off
-  daily logs, append-only audit tables (Envers and `domain_action`), notifications and demo data
+- Flyway migrations `V1`–`V10`: domain tables with constraints, lock triggers for signed-off
+  daily logs, append-only audit tables (Envers and `domain_action`), notifications, AI drafts and
+  the AI request counter, and demo data
   ([database schema](docs/architecture/database.md)). Hibernate runs with `ddl-auto=validate`.
-- JPA entities for the whole model except the AI draft (M3); Hibernate Envers audits
+- JPA entities for the whole model; Hibernate Envers audits
   `DailyLog`, `WorkEntry` and `CrewAssignment` with the user in `revinfo`
   ([ADR-0003](docs/adr/0003-reopen-audit-trail.md)).
 - Screens (Thymeleaf, English and Croatian, language switcher stored in a cookie):
@@ -133,8 +127,11 @@ What exists today (M1, M2 and M3 weeks 9–10):
 
 Deployed at https://sitelog-aq2e.onrender.com (Render + Supabase).
 
-Next in M3 (week 11): AI feature (shift note → incident draft, stub and Claude adapters,
-supervisor review), the M3 test package, ADR-0002.
+AI incident draft: a site manager's shift note becomes a draft through the
+`IncidentDraftExtractor` port (Anthropic Claude with the `ai` profile, a keyword stub otherwise);
+only a safety supervisor turns it into an incident, already signed off
+([AI provider](#ai-provider-1), [ADR-0002](docs/adr/0002-ai-integration.md),
+[AI evaluation](docs/ai-evaluation.md)).
 
 ## Technology choices
 
@@ -175,12 +172,13 @@ Reasons and rejected alternatives: [ADR-0001](docs/adr/0001-persistence-model.md
 
 ### AI provider
 
-- **Anthropic Claude via Spring AI 2.x** (`spring-ai-starter-model-*` artifacts), added in M3.
+- **Anthropic Claude via Spring AI 2.0.3** (`spring-ai-starter-model-anthropic`), model
+  `claude-haiku-5-5` by default.
 - Behind a port (interface) with a Claude adapter and a stub adapter; tests and CI always use
   the stub.
 - API key only in the `ANTHROPIC_API_KEY` environment variable; request cap, configurable model
-  and low `max-tokens` in the deployed instance.
-- Decision record: ADR-0002 (M3).
+  and low `max-tokens`.
+- Decision record: [ADR-0002](docs/adr/0002-ai-integration.md); how it works: [AI provider](#ai-provider-1).
 
 ## Getting started
 
@@ -208,17 +206,20 @@ use the same credentials. Flyway creates the schema and the demo data on the fir
 | http://localhost:8080/sites | Sites list; a site opens its overview and daily logs |
 | http://localhost:8080/incidents | Incidents of all sites (filters: status, severity) |
 | http://localhost:8080/reopen-requests | Pending reopen requests (Safety Supervisor only) |
+| http://localhost:8080/assisted-reporting | Shift note → AI incident draft (site manager); review queue at `/assisted-reporting/drafts` (safety supervisor signs or rejects) |
 | http://localhost:8080/crews | Crews |
 | http://localhost:8080/notifications | Notifications |
 | http://localhost:8080/profile | My profile: name, language, password |
 | http://localhost:8080/admin/users | Users (Admin only) |
 | http://localhost:8080/swagger-ui.html | Swagger UI of the REST API (signed-in users only) |
 | http://localhost:8080/v3/api-docs | OpenAPI document (JSON, signed-in users only) |
+| http://localhost:8080/api/v1/incident-drafts | REST: `POST` shift note → draft (201, 429 over the cap), `GET` list / `{id}` / `usage`; supervisor `PUT {id}`, `POST {id}/reject`, `POST {id}/accept` (201, Location of the incident) |
 | http://localhost:8080/actuator/health | Health check (public) |
 | `?lang=hr` / `?lang=en` on any page | Switch the language (kept in a cookie) |
 
-Profiles: `dev` (local) and `prod` (Render + Supabase, every value from environment variables).
-`stub` (AI without provider) arrives with the AI feature in M3.
+Profiles: `dev` (local) and `prod` (Render + Supabase, every value from environment variables);
+add `ai` to call Anthropic Claude (`dev,ai`, `prod,ai`), otherwise the AI stub answers — see
+[AI provider](#ai-provider-1).
 
 ### Run app and database with one command (Docker Compose)
 
@@ -318,6 +319,26 @@ curl -s -i -b "$JAR" -X POST "$BASE/api/v1/daily-logs/$LOG/reopen-requests" \
 Without the `X-CSRF-TOKEN` header the `POST` answers `403`; without the session cookie every
 `/api/**` call answers `401` as `ProblemDetail` (the screens redirect to `/login` instead).
 
+## AI provider
+
+The AI incident draft turns a site manager's free-text shift note into a structured draft
+(severity, category, affected crews, immediate action). It uses **Anthropic Claude through
+Spring AI 2.0.3** (`claude-haiku-5-5` by default, structured output) when the `ai` profile is
+active, and a deterministic keyword **stub** otherwise (tests, CI, `dev`, `prod` without a key).
+A draft is never an incident: only a safety supervisor edits, rejects or signs it, and signing
+creates the incident already signed off, with the same high-severity rules (AR2).
+
+- Profiles: `dev` or `prod` → stub; `dev,ai` or `prod,ai` → Claude. With `ai` and no
+  `ANTHROPIC_API_KEY` the application does not start.
+- Cost control: at most `AI_DAILY_REQUEST_LIMIT` (default 20) requests per user per day, counted
+  in the database before each call (429 when used up); `max-tokens` 600, low effort, timeout 20 s
+  with one retry; spend limit in the Anthropic Console.
+- Failures (provider down, rate limit, timeout, invalid answer) never show an error page: the
+  draft is stored as `NEEDS_MANUAL_INPUT` with the reason.
+- Decision: [ADR-0002](docs/adr/0002-ai-integration.md) · evaluation cases:
+  [docs/ai-evaluation.md](docs/ai-evaluation.md) · setup on Render:
+  [Deployment — AI provider](docs/operations/deployment.md#ai-provider-anthropic).
+
 ## Deployment
 
 - **Image route: multi-stage `Dockerfile`** (not buildpacks, not Render's native runtime). Stage 1
@@ -381,7 +402,8 @@ What else the seed contains: [Database schema — Demo data](docs/architecture/d
 | Architecture overview (C4, layers, profiles, request flows) | [`docs/architecture/overview.md`](docs/architecture/overview.md) |
 | Database schema (tables, constraints, triggers, audit tables, demo data) | [`docs/architecture/database.md`](docs/architecture/database.md) |
 | ADR-0001 Persistence model | [`docs/adr/0001-persistence-model.md`](docs/adr/0001-persistence-model.md) |
-| ADR-0002 AI integration | Number reserved; written in M3 together with the AI feature. |
+| ADR-0002 AI integration | [`docs/adr/0002-ai-integration.md`](docs/adr/0002-ai-integration.md) |
+| AI evaluation | [`docs/ai-evaluation.md`](docs/ai-evaluation.md) |
 | ADR-0003 Reopen audit trail (Hibernate Envers) | [`docs/adr/0003-reopen-audit-trail.md`](docs/adr/0003-reopen-audit-trail.md) |
 | Wireframes and review | [`docs/design/wireframes.md`](docs/design/wireframes.md) |
 | Hi-fi prototype and design rationale | [`docs/prototype.pdf`](docs/prototype.pdf) · [`docs/design-rationale.md`](docs/design-rationale.md) |
@@ -402,7 +424,7 @@ The site is live at https://ceciliagalvaoo.github.io/SiteLog/. It is deployed by
 │   ├── application.yml                 shared settings (HikariCP, ddl-auto=validate, Envers, actuator, springdoc)
 │   ├── application-dev.yml             local PostgreSQL from .env
 │   ├── application-prod.yml            Render + Supabase, all values from environment variables
-│   ├── db/migration/                   Flyway migrations V1–V7 (schema, triggers, audit, seed, notifications, domain actions)
+│   ├── db/migration/                   Flyway migrations V1–V10 (schema, triggers, audit, seed, notifications, domain actions, AI drafts)
 │   ├── templates/                      Thymeleaf screens, fragments/, error/
 │   ├── static/                         css/app.css, img/icons.svg, js/app.js
 │   └── messages.properties, messages_hr.properties   UI texts (en, hr)
@@ -410,7 +432,7 @@ The site is live at https://ceciliagalvaoo.github.io/SiteLog/. It is deployed by
 ├── docs/                               Docusaurus site and documentation content
 │   ├── intro.md                        overview (site home)
 │   ├── architecture/                   domain model, architecture overview, database schema
-│   ├── adr/                            architecture decision records (0001, 0003; 0002 reserved for M3)
+│   ├── adr/                            architecture decision records (0001–0003)
 │   ├── design/  prototype/             wireframes review and PDF export
 │   ├── ai-usage.md                     AI usage log
 │   └── docusaurus.config.ts, sidebars.ts, src/, static/   site configuration
@@ -465,7 +487,8 @@ is cosmetic: the services refuse the same calls with 403.
 | 16–18 Report incident – Low, High, High with errors | `incident/form.html` | One template for new and edit. The *Investigation* section is always present: grey and optional for Low / Medium, amber "Investigation required" with `*` markers for High / Critical. The server renders the state from the submitted severity; `app.js` only switches it while the select changes. Errors as drawn (title, occurred at, description, root cause, witnesses, treatment, "Select Yes or No"). *Site* is read-only (from the URL), *Authority notified?* is a Yes / No segmented control instead of a select, affected crews are checkbox chips. *Cancel* added. |
 | 19 Incidents – Incident detail with corrective actions | `incident/detail.html` | Same summary strip, *What happened*, *Investigation*, *Corrective actions* and *Status timeline*. Only the next valid action is rendered (Start review → Sign off → Close) and only for a role that may do it; *Sign off* stays visible but disabled while AR2 fields are missing, and an amber notice lists them (each one is also marked "Missing" in the investigation card). *Close* is disabled while an action is open, with the reason. A *Timeline* card lists every recorded action (aspect, `@AuditedAction`). *Delete incident* (Site Manager, reported and without actions) asks for confirmation. *Mark as done* for the supervisor and the assignee; *Edit* / *Remove* for the supervisor. |
 | 20–21 Add corrective action modal (+ errors) | `correctiveaction/form.html` | Drawn as its own page with the modal's card (icon, eyebrow, title, subtitle, *Cancel* / *Add action*): the form needs the assignee list and must show its errors after the POST without JavaScript. Same page for *Edit corrective action*. Safety Supervisor only. |
-| 22–26 Assisted reporting (idle, loading, draft, manual input, unavailable) | `ai/shift-note.html` | M3 (AI feature). |
+| 22–26 Assisted reporting (idle, loading, draft, manual input, unavailable) | `ai/shift-note.html` (+ `fragments/flash :: banner`, `static/js/app.js`) | Same two steps, *Human review required* banner (no ×: the rule stays visible) and amber *Needs supervisor signature* notice. The proposal sits in a lavender **AI suggestion** box with the model's rationale, so it never looks like a signed record. Step 1 adds the *Site* select and the daily AI usage instead of "processed securely" (the note is sent to the AI provider); when the cap is used up *Analyse note* is disabled with a notice. Loading: spinner and skeleton are shown by `app.js` (`aria-busy`), the button is disabled against double requests; without JS the form just submits. A draft has its own URL; the editable review panel is rendered only for the Safety Supervisor on an open draft (others see it read-only); *Edit* became *Save draft*; the panel adds *Incident to create* (pre-filled from the note) and the incident form's Investigation section, required for High / Critical (AR2). Frame 25: "could not extract this field" under each missing value, but *Sign* stays enabled and the server lists every missing field. Frame 26: reason + *Open the manual incident form →* for the manager of the draft's site; the supervisor gets the empty review form. Accepted / rejected drafts show a notice and the read-only values. |
+| — Incident drafts (no frame) | `ai/drafts.html` | Built from the incidents list (p. 15): note excerpt with site and author, written, proposed severity, category, status chip; whole row is the link; open drafts by default with a status filter; empty state; cards below 640 px. *Assisted reporting* in the menu opens this review queue for every role except the Site Manager, who gets the shift note form. |
 | 27 Compliance report | `report/compliance.html` | M3/M4 (AR3). |
 | 28 Sites – Sites list | `site/list.html` | Card statistics (daily logs, open incidents, city) replaced by *Site manager*, *Started*, *End date*: counts per card would cost queries per site and are shown on the site overview; there is no city field. *Project status* offers All / Active / Finished (derived from the end date, there is no status column); search matches code or name. |
 | 29 Sites – Site detail – overview | `site/detail.html` | KPI captions say what is counted ("Draft or reopened logs", "Open or overdue") instead of illustrative values; a *Site details* card shows code, manager, dates and description; *Delete site* added (see the modal row). |
