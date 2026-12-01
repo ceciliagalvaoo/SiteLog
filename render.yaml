@@ -17,10 +17,11 @@ services:
     # Render routes traffic to a new deploy only after this path answers 200.
     healthCheckPath: /actuator/health
     envVars:
-      # prod = stub for the AI draft. Change to "prod,ai" in the dashboard only AFTER
-      # ANTHROPIC_API_KEY is set: with the ai profile and no key the application does not start.
+      # prod,ai = Anthropic Claude for the AI draft (ADR-0002). ANTHROPIC_API_KEY must be set in
+      # the dashboard first: with the ai profile and no key the application does not start.
+      # "prod" alone falls back to the deterministic stub.
       - key: SPRING_PROFILES_ACTIVE
-        value: prod
+        value: prod,ai
       - key: DB_POOL_SIZE
         value: "5"
       - key: DB_URL

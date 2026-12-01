@@ -71,7 +71,7 @@ configuration*); only the maximum pool size is adjustable here, with `DB_POOL_SI
 
 | Variable | Example / format | Where the value comes from |
 |---|---|---|
-| `SPRING_PROFILES_ACTIVE` | `prod`, later `prod,ai` | Set by `render.yaml` to `prod`; change it to `prod,ai` in the dashboard **only after** `ANTHROPIC_API_KEY` is set ([AI provider](#ai-provider-anthropic)). |
+| `SPRING_PROFILES_ACTIVE` | `prod,ai` | Set by `render.yaml`. `prod,ai` calls Claude and needs `ANTHROPIC_API_KEY`; `prod` alone uses the stub ([AI provider](#ai-provider-anthropic)). |
 | `DB_URL` | `jdbc:postgresql://aws-0-eu-central-1.pooler.supabase.com:5432/postgres?sslmode=require` | Supabase → **Connect** → **Session pooler** (see below), converted to JDBC form. |
 | `DB_USERNAME` | `postgres.<project-ref>` | Same dialog: the pooler user includes the project reference after the dot. |
 | `DB_PASSWORD` | the database password | Chosen when the Supabase project was created; reset in Supabase → Project Settings → Database → *Reset database password*. |
@@ -151,13 +151,16 @@ Set the key first, then add `ai` to the profiles.
 3. Render → service → **Environment**: set `ANTHROPIC_API_KEY`. `render.yaml` declares it with
    `sync: false`, but Render asks for such values only when a Blueprint is first created; on the
    existing service add it by hand if it is not listed. Do not change the profile in the same step.
-4. Change `SPRING_PROFILES_ACTIVE` from `prod` to `prod,ai` → **Save, rebuild and deploy**.
+4. Change `SPRING_PROFILES_ACTIVE` from `prod` to `prod,ai` **in `render.yaml`** and push the
+   commit. The service is managed by the Blueprint, so a value changed only in the dashboard is
+   overwritten by the next Blueprint sync.
 5. Check: `/actuator/health` is `UP`; log in as `manager@sitelog.test`, open
    `/assisted-reporting`, analyse a short note. The draft's rationale must **not** start with
    `Keyword rules (stub)` (that text only comes from the stub). In the Console, the usage page
    shows the request.
 
-Back to the stub at any time: set `SPRING_PROFILES_ACTIVE=prod` (the key can stay). To switch the
+Back to the stub at any time: set `SPRING_PROFILES_ACTIVE` to `prod` in `render.yaml` and push (the
+key can stay). To switch the
 feature off for everyone: `AI_DAILY_REQUEST_LIMIT=0`.
 
 Optional variables (read only with `ai`; defaults in `application-ai.yml`, the cap in
