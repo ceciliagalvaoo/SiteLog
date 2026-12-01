@@ -401,3 +401,113 @@ I used focused prompts to accelerate implementation and reduce repetitive work, 
 By the end of the week, I had completed the advanced M3 workflows, finalized the authorization model, and established a consistent REST API and domain audit architecture.
 
 AI assistance was used to reduce repetitive implementation effort and accelerate test generation and documentation. The architectural decisions, business rules, security requirements, technical investigations, corrective decisions, integration, and final validation remained under my responsibility.
+
+## Week 11 (done early, 29 Nov – 1 Dec 2026) — M3: AI Incident Drafts, Supervisor Review, and Security Fixes
+
+### My decisions and work
+
+This week, I developed the AI-assisted incident reporting feature and completed the M3 test package. I designed the feature to convert a Site Manager’s free-text shift note into a structured draft, with mandatory Safety Supervisor review before it becomes an incident. I also addressed security and data-integrity defects identified during integration testing.
+
+- **AI architecture.** I designed the integration around the `IncidentDraftExtractor` port, separating the application’s business logic from the external provider. I selected a Claude adapter using Spring AI structured output, enabled only through the `ai` profile, and a deterministic stub for other environments. This allows tests, CI, and deployments without an API key to operate without provider calls.
+
+- **Human review and incident creation.** I established that model output must remain a draft until a Safety Supervisor reviews and accepts it. Acceptance creates an incident already signed off, applying the same AR2 requirements as manual reporting within a single transaction. I rejected creating an intermediate `REPORTED` incident because that would introduce AI-generated content into the incident records before supervisor approval.
+
+- **Concurrent review protection.** I selected pessimistic locking through `SELECT ... FOR UPDATE` for draft decisions. This ensures that concurrent acceptance requests cannot create multiple incidents from the same draft.
+
+- **Validation and failure handling.** I treated model output as untrusted input and defined validation against the required fields, allowed values, and crew identifiers supplied in the request. Invalid responses, missing information, provider errors, and timeouts produce a `NEEDS_MANUAL_INPUT` draft with an explanatory reason, preserving the reporting flow.
+
+- **Prompt design.** I reviewed the extraction prompt section by section, covering the role, task, allowed severities and categories, severity selection, crew references, free-text fields, and output structure. I separated the shift note from the instructions by placing it in the user message within `<shift_note>` tags as a defence against prompt injection.
+
+- **Cost and resource management.** I selected a configurable Haiku model, a limited token budget, a 20-second timeout, one retry, and a database-backed allowance of 20 requests per user per day. I required the allowance to be checked and counted before the provider call, with HTTP 429 when exhausted. I kept the external call outside a database transaction to avoid holding one of the five pooled connections while waiting for the model.
+
+- **Session security.** I established that deactivating a user or changing their role must invalidate their existing sessions after the transaction commits. This prevents open sessions from retaining access based on outdated account permissions.
+
+- **Database integrity.** I required database constraints to reject whitespace-only text consistently with Java validation, including values containing tabs and line breaks.
+
+- **User interface and privacy.** I reviewed the assisted reporting screens and draft list against Figma frames 22–26. I kept the AI proposal visually separate from the values approved by the supervisor and documented deviations in the design rationale and README. I also added English and Croatian guidance asking users to describe roles rather than include people’s names in notes sent to the provider.
+
+### Where AI assisted
+
+I used Claude Code selectively to accelerate implementation tasks based on the architecture, business rules, and technical constraints I had established.
+
+- **Boilerplate and implementation support.** AI assisted with initial drafts of adapter structures, entity mappings, service methods, MVC and REST controllers, migration syntax, and recurring Thymeleaf markup, following my specifications.
+
+- **Test automation.** AI helped expand the validation scenarios, permission rules, concurrency cases, and expected HTTP responses into repetitive test cases and fixtures.
+
+- **Technical syntax and consistency.** AI assisted with structured-output integration, configuration properties, localized message keys, and recurring implementation patterns.
+
+- **Documentation refinement.** AI helped draft and organise ADR-0002, the evaluation cases, and updates to the architecture, database, and deployment documentation.
+
+I reviewed the generated contributions against the requirements, adapted the implementation where necessary, and verified the integrated behaviour through automated tests, real HTTP requests, and model evaluation.
+
+### What I reviewed and corrected
+
+During implementation and integration testing, I identified issues involving session lifecycle, database validation, controller responsibilities, template behaviour, and timestamp precision.
+
+- **Open sessions after deactivation.** A new integration test showed that deactivated users could continue working through existing sessions. I added a session registry and invalidated the affected sessions after the account change commits. Screen requests redirect to `/login?expired`, while API requests receive HTTP 401.
+
+- **Whitespace-only database values.** I identified that `btrim(x) <> ''` removed spaces but still allowed text consisting of tabs and line breaks. I corrected the constraints through migration V9 using `x ~ '\S'`, preserving their existing names.
+
+- **Concurrency guarantees.** I verified reopen decisions and daily log sign-offs using two real threads against PostgreSQL. I confirmed that concurrent attempts produce exactly one successful decision and one conflict.
+
+- **Selected crew highlighting.** I traced missing selection highlights to the hidden input generated by `th:field`, which interrupted the CSS selector. I corrected the selector on the incident and draft forms.
+
+- **Controller responsibilities.** I identified permission decisions in the draft screen controller and list-filtering lookups in two REST controllers. I moved these responsibilities into `IncidentDraftScreen`, `CorrectiveActionService.getAction`, and `LogReopenService.getRequest`, keeping business decisions and record retrieval in the service layer.
+
+- **API language documentation.** I corrected the OpenAPI description to reflect that draft language comes from the `lang` cookie or `?lang=`, rather than `Accept-Language`.
+
+- **Timestamp precision.** I investigated a repository test failure caused by the difference between Java nanosecond precision and PostgreSQL microsecond precision. I resolved it by truncating draft creation timestamps to microseconds.
+
+### What I verified
+
+I established the validation criteria and checked the implementation through automated tests, real HTTP integration tests, provider-failure checks, and documented model evaluation.
+
+- Executed `./mvnw clean verify` against PostgreSQL 17 using Testcontainers, obtaining **1,412 tests, 0 failures, 0 errors, and 0 skipped tests**.
+
+- Confirmed **99.5% line coverage across the service packages** and **97.7% overall line coverage**, as reported by JaCoCo.
+
+- Validated the assisted reporting workflow over real HTTP using the deterministic stub:
+  - A Site Manager can create a draft without creating an incident.
+  - A Site Manager attempting to accept a draft receives 403.
+  - A supervisor accepting a `HIGH` draft without the four mandatory AR2 fields receives 422, with nothing stored.
+  - Providing the required fields creates a signed-off incident.
+  - A second acceptance attempt returns 409.
+  - With a configured allowance of two requests, the third note returns 429.
+
+- Verified that the application starts with the `ai` profile using a test key and an unreachable provider address, and that the failed call produces a `NEEDS_MANUAL_INPUT` draft instead of an error page.
+
+- Ran the evaluation cases in `docs/ai-evaluation.md` against the real model and recorded the outputs and my assessment. Run 1 gave 6 Pass, 1 Partial and 1 Fail; the two weaker cases show where the prompt can improve.
+
+- Checked the real cost in the Anthropic Console: USD 0.00053 for the eight calls, recorded in ADR-0002.
+
+- Verified that the documentation site builds successfully with strict broken-link validation.
+
+### Representative AI prompts (summarised)
+
+I used focused prompts to support implementation and reduce repetitive work, supplying the decisions, constraints, and expected behaviour beforehand.
+
+1. **Adapter implementation support.** Assist with the port and adapter structures using my profile selection, structured-output requirements, and configurable model, timeout, retry, and token limits.
+
+2. **Validation support.** Draft validation routines based on my required fields, allowed enums, supplied crew identifiers, and manual-input fallback rules.
+
+3. **Review workflow support.** Assist with service method drafts following my supervisor permissions, AR2 requirements, transaction boundary, and pessimistic-locking strategy.
+
+4. **Test automation.** Generate repetitive test cases from my validation scenarios, permission matrix, request limits, concurrency requirements, session rules, and expected status codes.
+
+5. **Technical documentation.** Improve the structure and consistency of ADR-0002, evaluation cases, and supporting documentation without changing the established design decisions.
+
+### Review outcome
+
+- **AI boundary.** I confirmed that supervisor acceptance is the only path from a draft to an incident, enforced through `@PreAuthorize`, AR2 validation, and a row lock. I verified this boundary through real HTTP tests.
+
+- **Failure handling and resource limits.** I confirmed that invalid responses and provider failures lead to manual-input drafts, while exhausted allowances return 429. I also checked that the model, token budget, timeout, and daily allowance are configurable through environment variables.
+
+- **Security and integrity.** I confirmed that account deactivation and role changes invalidate open sessions and that the revised database constraints reject whitespace-only values. Both behaviours are covered by tests.
+
+- **Application structure.** I reviewed the separation between controllers, services, provider adapters, and domain validation, moving misplaced decisions and lookups into the appropriate services.
+
+- **Documentation.** I reviewed ADR-0002, evaluation results, architecture, database schema, domain model, deployment guide, and README against the implementation.
+
+By the end of the week, I had completed the M3 scope: role-based security, the REST API, both advanced workflows, and the AI-assisted reporting feature with provider isolation, a deterministic stub, and documented evaluation.
+
+AI assistance reduced repetitive coding, test preparation, and documentation effort. The architectural decisions, business rules, prompt review, security requirements, technical investigations, corrections, integration, and final validation remained under my responsibility.
