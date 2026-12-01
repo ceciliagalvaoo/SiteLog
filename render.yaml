@@ -17,6 +17,8 @@ services:
     # Render routes traffic to a new deploy only after this path answers 200.
     healthCheckPath: /actuator/health
     envVars:
+      # prod = stub for the AI draft. Change to "prod,ai" in the dashboard only AFTER
+      # ANTHROPIC_API_KEY is set: with the ai profile and no key the application does not start.
       - key: SPRING_PROFILES_ACTIVE
         value: prod
       - key: DB_POOL_SIZE
@@ -27,3 +29,11 @@ services:
         sync: false
       - key: DB_PASSWORD
         sync: false
+      # AI incident draft (ADR-0002). Secret, entered in the dashboard; read only with profile ai.
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      # Request cap: AI calls per user per day (0 = feature off). Applies with or without ai.
+      - key: AI_DAILY_REQUEST_LIMIT
+        value: "20"
+      # Optional, read only with profile ai (defaults in application-ai.yml): AI_MODEL,
+      # AI_MAX_TOKENS, AI_TIMEOUT, AI_MAX_RETRIES, AI_EFFORT, AI_NATIVE_STRUCTURED_OUTPUT.
