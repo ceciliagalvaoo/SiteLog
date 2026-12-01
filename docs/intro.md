@@ -45,7 +45,7 @@ site is published separately on GitHub Pages.
 
 ## Status
 
-Milestone M3 in progress (2026-11-25, weeks 9 and 10 done). From M2: database (Flyway
+Milestone M3 in progress (weeks 9, 10 and 11 done). From M2: database (Flyway
 `V1`–`V6`), JPA entities with Envers auditing, and the screens for sites, crews, daily logs (work
 entries, crew rows, sign-off and lock) and notifications, in English and Croatian. From M3 week
 9: login with the four roles, authorization on every service, user administration, profile and
@@ -53,8 +53,10 @@ password change, and the deployment on Render + Supabase
 ([Deployment](./operations/deployment.md)). From M3 week 10: the REST API with OpenAPI, the
 audited reopen with revision history (AR1), the incident severity workflow with corrective
 actions (AR2), the domain action aspect and the notifications for reopen requests and
-high-severity incidents (`V7`). The AI draft (M3 week 11), the compliance report and the
-scheduled jobs (M4) follow; each page states what already exists.
+high-severity incidents (`V7`). From M3 week 11: the AI incident draft (shift note → draft with
+Claude or the stub, request cap, supervisor review that creates the signed incident, `V8`, `V10`),
+stricter non-blank constraints (`V9`) and session expiry when an admin deactivates a user or
+changes the role. The compliance report and the scheduled jobs (M4) follow.
 
 ## Where to go next
 
@@ -62,5 +64,7 @@ scheduled jobs (M4) follow; each page states what already exists.
 - [Architecture overview](./architecture/overview.md) — system context, containers, packages, layering rules, profiles, request flows.
 - [ADR-0001 Persistence model](./adr/0001-persistence-model.md) — database, migrations, mapping choices.
 - [Database schema](./architecture/database.md) — tables, constraints, triggers, audit tables, demo data.
+- [ADR-0002 AI integration](./adr/0002-ai-integration.md) — port and adapters, structured output, validation, request cap, supervisor review.
 - [ADR-0003 Reopen audit trail](./adr/0003-reopen-audit-trail.md) — how changes to a reopened log are recorded (Hibernate Envers).
+- [AI evaluation](./ai-evaluation.md) — test cases for the AI feature with the real model.
 - Source code and `README.md` (how to run): [github.com/ceciliagalvaoo/SiteLog](https://github.com/ceciliagalvaoo/SiteLog).

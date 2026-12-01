@@ -42,7 +42,7 @@ flowchart TB
 |---|---|
 | Four roles | Implemented (M3 week 9): form login with the users of `app_user`, one role each ([section 8](#8-security)). |
 | Supabase PostgreSQL | Chosen in M1 ([ADR-0001](../adr/0001-persistence-model.md)); `prod` profile, deployed in M3 week 9 ([section 9](#9-deployment)). |
-| Anthropic API | Chosen in M1; AI feature in M3 (ADR-0002). Called only when profile `ai` is active. |
+| Anthropic API | Chosen in M1; AI feature implemented in M3 week 11 ([ADR-0002](../adr/0002-ai-integration.md), [section 15](#15-ai-incident-drafts)). Called only when profile `ai` is active; otherwise the stub answers. |
 | GitHub Pages | Implemented: `docs.yml` publishes this site. It is not the application deployment. |
 
 ## 2. Containers
@@ -115,6 +115,15 @@ flowchart TB
 
     api["api<br/>REST /api/v1: controllers, request/response<br/>records, ProblemDetail, CSRF endpoint, OpenAPI"]
 
+    subgraph aifeature["ai (shift note → incident draft)"]
+        direction TB
+        ai_service["service<br/>IncidentDraftService, IncidentDraftReviewService,<br/>validator, AiRequestCap"]
+        ai_port["port IncidentDraftExtractor"]
+        ai_adapters["adapter<br/>Anthropic (profile ai) | stub (!ai)"]
+        ai_service --> ai_port
+        ai_adapters -.->|"implements"| ai_port
+    end
+
     subgraph common["common + config"]
         c_web["common.web<br/>WebExceptionHandler, LayoutModelAdvice,<br/>Flash, SafeRedirects, Pages"]
         c_other["common.exception / validation /<br/>audit (Envers) / domain / time"]
@@ -122,7 +131,6 @@ flowchart TB
     end
 
     subgraph planned["planned"]
-        ai["ai: IncidentDraftExtractor port,<br/>Anthropic + stub adapters (M3 week 11)"]:::planned
         report["report: compliance, AR3 (M4)"]:::planned
         jobs["scheduled jobs + ShedLock (M4)"]:::planned
     end
@@ -130,6 +138,10 @@ flowchart TB
     api --> dl_service
     api --> incident
     api --> site
+    api --> ai_service
+    ai_service -->|"accept: createSignedOffFromDraft"| incident
+    ai_service --> notification
+    audit -.-> ai_service
     dl_service --> site
     dl_service --> crew
     dl_service --> user
@@ -153,15 +165,15 @@ flowchart TB
 | `common.audit` | Envers revision entity `AuditRevision` (`revinfo`) and `AuditRevisionListener` (stores the user's email, or `system`). | M2 (mapped and writing revisions). |
 | `common.time` | `TimeConfig`: one `Clock` bean in `sitelog.time-zone` (Europe/Zagreb). | M2. |
 | `common.web` | `WebExceptionHandler`, `LayoutModelAdvice` (the two `@ControllerAdvice`s, section 7), `Flash` (flash message keys), `SafeRedirects` (back to the referer only if it is a local path), `Pages` (caps page size and whitelists sort fields). | M2; `LayoutModelAdvice` skips REST handlers since M3 week 10. |
-| `user` | `domain`: `AppUser`, `Role`, `RoleName`. `security`: `AppUserDetailsService` (login lookup), `AppUserPrincipal` (the user kept in the session), `PreferredLanguageLoginSuccessHandler`. `service`: `UserService` (administration, profile, password change), `PasswordPolicy`, `CurrentUserProvider` with `SecurityContextCurrentUserProvider`. `web`: `LoginController`, `ProfileController`, `UserAdminController` (`/admin/users`), forms with `@PasswordLength`. | M2 (entities); M3 week 9 (login, administration, profile). |
+| `user` | `domain`: `AppUser`, `Role`, `RoleName`. `security`: `AppUserDetailsService` (login lookup), `AppUserPrincipal` (the user kept in the session), `PreferredLanguageLoginSuccessHandler`, `UserSessionExpirer` (ends a user's sessions after deactivation or a role change, M3 week 11). `service`: `UserService` (administration, profile, password change), `PasswordPolicy`, `CurrentUserProvider` with `SecurityContextCurrentUserProvider`. `web`: `LoginController`, `ProfileController`, `UserAdminController` (`/admin/users`), forms with `@PasswordLength`. | M2 (entities); M3 week 9 (login, administration, profile). |
 | `site` | CRUD screens, `Active` / `Finished` filter computed in the query, delete rule; `service.SiteAccess`, the `@siteAccess` bean of the own-site rule ([section 8](#8-security)). | M2; `SiteAccess` M3 week 9. |
 | `crew` | CRUD screens, delete only if unused, otherwise deactivate. | M2. |
 | `dailylog` | Aggregate `DailyLog → WorkEntry → CrewAssignment`: nested form, separate work entry and crew row pages, detail with lock notice, sign-off, delete. Reopen: `LogReopenService` (request, approve, reject, supervisor queue), `LogReopenController` (modals on the log detail, `/reopen-requests` queue, `/daily-logs/{id}/history`), `DailyLogHistoryService` (Envers `AuditReader`, before/after per field). | M2 (CRUD, sign-off, lock); M3 week 10 (reopen, history). |
 | `incident` | `Incident`, `CorrectiveAction`, enums, repositories; `IncidentStatsService` (open incident counter in the sidebar); `IncidentService` (report, edit, start review, sign-off, close, delete), `CorrectiveActionService`, `IncidentAccess` (`@incidentAccess` bean of the record-level rules), `IncidentRules` (AR2 field check, version check); `IncidentController`, `CorrectiveActionController` and their forms. | M2 (entities); M3 week 10 (workflow and screens). |
 | `notification` | `Notification` entity, bell data, list page, *mark as read*, *mark all as read*, *open*; `NotificationPublisher` (creates notifications as message key + arguments); `MessageArgsConverter` (`body_args` column). | M2 (reading); M3 week 10 (producers, [section 14](#14-notifications)). |
 | `audit` | `aspect`: `@AuditedAction`, `DomainActionAspect`. `domain`: `DomainAction`, `DomainActionType`, `ActionOutcome`, `AuditedEntityType`. `service`: `DomainActionRecorder` (writes the row), `DomainActionService` (timeline of one record). | M3 week 10 ([section 13](#13-domain-action-aspect)). |
-| `api` | One package for the REST API, split by resource: `api.site`, `api.dailylog`, `api.incident`, `api.reopen` (controllers, request and response records); `api.common` (`ApiPaging`, `PageResponse`); `api.error` (`ApiExceptionHandler`, `FieldViolation`); `api.security` (`CsrfTokenController`, `ApiSecurityHandlers`, 401/403 as ProblemDetail); `api.docs` (`OpenApiConfig`, example bodies). | M3 week 10 ([section 10](#10-rest-api)). |
-| `ai` | Port `IncidentDraftExtractor`, Anthropic and stub adapters, draft review flow. | M3 week 11. |
+| `api` | One package for the REST API, split by resource: `api.site`, `api.dailylog`, `api.incident`, `api.reopen`, `api.ai` (controllers, request and response records; `api.ai` holds `IncidentDraftApiController`); `api.common` (`ApiPaging`, `PageResponse`); `api.error` (`ApiExceptionHandler`, `FieldViolation`); `api.security` (`CsrfTokenController`, `ApiSecurityHandlers`: 401/403 and expired session as ProblemDetail); `api.docs` (`OpenApiConfig`, example bodies). | M3 week 10 ([section 10](#10-rest-api)); `api.ai` M3 week 11. |
+| `ai` | `domain`: `IncidentDraft` (entity of `incident_draft`), `IncidentDraftStatus`, `ManualInputReason`, `CrewNamesConverter`. `service`: port `IncidentDraftExtractor` with `IncidentDraftProposal` / `ProposedCategory`, `IncidentDraftProposalValidator`, `IncidentDraftService` (create from shift note, read, list, usage), `IncidentDraftReviewService` (update, reject, accept), `AiRequestCap`. `adapter`: `AnthropicIncidentDraftExtractor` (`ai`), `StubIncidentDraftExtractor` (`!ai`). `repository`: `IncidentDraftRepository` (`FOR UPDATE` for the review), `AiRequestUsageRepository` (`JdbcClient` upsert). `config`: `AiConfig`, `AiProperties`. `web`: `AssistedReportingController` (`/assisted-reporting`), `ShiftNoteForm`, `DraftReviewForm`. | M3 week 11 ([section 15](#15-ai-incident-drafts)). |
 | `report` | Compliance report per site and period (AR3). | M4. |
 | Scheduled jobs | Overdue corrective actions, unsigned log reminder; lock strategy in ADR-0004. | M4. |
 
@@ -189,7 +201,8 @@ Rules applied everywhere:
   to `WebExceptionHandler` (section 7). For the REST API, `ApiExceptionHandler`
   (`@RestControllerAdvice`) turns the same exceptions into `ProblemDetail` (400 validation, 404
   not found, 409 conflict / locked log / stale version / workflow step, 422 business rule;
-  [section 10](#10-rest-api)). 429 for the AI request cap comes with the AI feature.
+  [section 10](#10-rest-api)); 429 when the daily AI request cap is used up
+  (`AiRequestLimitExceededException`, [section 15](#15-ai-incident-drafts)).
 - **Schema only through Flyway**; Hibernate validates (`ddl-auto=validate`). Implemented.
 
 ## 5. Profiles
@@ -201,13 +214,15 @@ environment.
 | Profile | Datasource | AI adapter | Secrets come from | Status |
 |---|---|---|---|---|
 | `dev` | PostgreSQL 17 from `docker-compose.yml`; pool settings shared from `application.yml` (5 by default) | — (combine with `stub` or `ai`) | git-ignored `.env` (template `.env.example`), read by Docker Compose and by Spring (`spring.config.import`) | Implemented (M1). |
-| `test` | Testcontainers `postgres:17-alpine`, connection injected by `@ServiceConnection` | `stub` | none (container credentials are generated) | Testcontainers implemented (M1) without a named profile; `test` profile with the stub adapter in M3. |
-| `stub` | — | `StubIncidentDraftExtractor`: deterministic drafts, no network | none | M3. Always used in tests and CI. |
-| `ai` | — | `AnthropicIncidentDraftExtractor` via Spring AI 2.x; cheap configurable model, low `max-tokens`, request cap | `ANTHROPIC_API_KEY` environment variable | M3. |
-| `prod` | Supabase through the Supavisor pooler, session mode, `sslmode=require`; Flyway migrates on startup | `ai` on Render (`stub` possible if the key is absent) | Render environment variables `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` (optional `DB_POOL_SIZE`); AI key in M3 | `application-prod.yml` implemented (M3 week 9); AI part with the AI feature. |
+| Tests | Testcontainers `postgres:17-alpine`, connection injected by `@ServiceConnection` | stub (no `ai` profile) | none (container credentials are generated) | Implemented (M1), without a named profile. |
+| `stub` | — | `StubIncidentDraftExtractor`: deterministic keyword rules, no network; `application-stub.yml` only sets `spring.ai.model.chat: none`, which is already the default | none | M3 week 11. Optional: the stub runs in every profile combination without `ai`. |
+| `ai` | — | `AnthropicIncidentDraftExtractor` via Spring AI 2.0.3; model, `max-tokens`, timeout, retries, effort from environment variables (`application-ai.yml`) | `ANTHROPIC_API_KEY`, no default: **with `ai` and no key the application does not start** | M3 week 11. Never used by tests or CI. |
+| `prod` | Supabase through the Supavisor pooler, session mode, `sslmode=require`; Flyway migrates on startup | stub with `prod`; Claude with `prod,ai` | Render environment variables `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` (optional `DB_POOL_SIZE`); `ANTHROPIC_API_KEY` and the optional `AI_*` variables for `prod,ai` | M3 week 9; AI variables M3 week 11 ([deployment](../operations/deployment.md#ai-provider-anthropic)). |
 
-Exactly one AI adapter bean exists at runtime: activating neither or both of `stub` and `ai`
-fails at startup instead of picking a provider silently.
+Exactly one `IncidentDraftExtractor` bean exists in every combination: the Anthropic adapter is
+`@Profile("ai")`, the stub `@Profile("!ai")`. Without `ai` the Spring AI Anthropic
+auto-configuration is off (`spring.ai.model.chat: none` in `application.yml`), so no key is read.
+The request cap (`AI_DAILY_REQUEST_LIMIT`) applies to both adapters.
 
 ## 6. Request flows
 
@@ -337,29 +352,28 @@ sequenceDiagram
     participant X as Adapter (Anthropic or stub)
     participant DB as PostgreSQL
 
-    M->>S: submit shift note
-    S->>S: check request cap (429 when exceeded)
-    S->>P: extract(shift note)
-    P->>X: call provider (no database transaction held)
-    X-->>S: structured output (severity, category, crews, immediate action)
-    S->>S: validate output
-    S->>DB: INSERT incident_draft (PENDING_REVIEW, or NEEDS_MANUAL_INPUT if invalid or timed out)
-    V->>S: review, edit and accept draft
-    S->>S: @PreAuthorize SAFETY_SUPERVISOR, severity rules (AR2)
-    S->>DB: INSERT incident, UPDATE incident_draft (ACCEPTED, incident_id) in one transaction
+    M->>S: POST shift note (site, note), @PreAuthorize own site
+    S->>DB: tx 1: upsert ai_request_usage +1 (over the cap: rollback, 429)
+    S->>P: extract(note, active crews, UI locale), no transaction, no connection held
+    P->>X: Claude via Spring AI (profile ai) or keyword stub
+    X-->>S: IncidentDraftProposal (or extraction exception)
+    S->>S: validate: PENDING_REVIEW or NEEDS_MANUAL_INPUT + reason
+    S->>DB: tx 2: INSERT incident_draft, notification AI_DRAFT_CREATED to supervisors
+    V->>S: accept with incident fields (IncidentDraftReviewService)
+    S->>DB: SELECT incident_draft FOR UPDATE, still open?
+    S->>DB: INSERT incident (SIGNED_OFF, AR2 rules), UPDATE draft ACCEPTED + incident_id, one transaction
 ```
 
-The AI never writes an `Incident`. The provider call happens before the transaction that saves
-the draft, so a slow provider does not hold a database connection. Status: planned for M3
-week 11 (details will be in ADR-0002 and `docs/ai-evaluation.md`).
+The AI never writes an `Incident`: only the supervisor's accept creates one. Details in
+[section 15](#15-ai-incident-drafts) and [ADR-0002](../adr/0002-ai-integration.md).
 
 ## 7. Cross-cutting concerns
 
 | Concern | Design | Status |
 |---|---|---|
-| **Security** | Form login with users from the database (BCrypt), four roles. URL rules in the `SecurityFilterChain` (public: health check, login, static assets); business authorization with `@PreAuthorize` on service methods, including ownership checks (a site manager only edits logs of the sites they manage). The Thymeleaf security dialect hides actions; it does not replace the service check. REST API secured with the same rules (same session, same CSRF protection). | **Implemented**: screens in M3 week 9 ([section 8](#8-security)); REST API in M3 week 10 ([section 10](#10-rest-api)). |
+| **Security** | Form login with users from the database (BCrypt), four roles. URL rules in the `SecurityFilterChain` (public: health check, login, static assets); business authorization with `@PreAuthorize` on service methods, including ownership checks (a site manager only edits logs of the sites they manage). The Thymeleaf security dialect hides actions; it does not replace the service check. REST API secured with the same rules (same session, same CSRF protection). Deactivating a user or changing the role ends the user's open sessions (`SessionRegistry` + `UserSessionExpirer`). | **Implemented**: screens in M3 week 9 ([section 8](#8-security)); REST API in M3 week 10 ([section 10](#10-rest-api)); session expiry in M3 week 11. |
 | **Auditing** | Three layers: `LogReopenRequest` records **why** and who requested/decided; the domain aspect `DomainActionAspect` records **which action** (sign-off, reopen, incident and corrective action changes), by whom and with which outcome in `domain_action`; Hibernate Envers records **what changed** (before/after per revision) on `DailyLog`, `WorkEntry`, `CrewAssignment`. See [ADR-0003](../adr/0003-reopen-audit-trail.md). | Envers **implemented in M2** (`@Audited` on the three entities, `revinfo` with the user, append-only tables V5). Reopen workflow, aspect (append-only `domain_action`, V7) and the before/after history page: **implemented in M3 week 10** ([sections 11](#11-ar1-audited-reopen) and [13](#13-domain-action-aspect)). |
-| **Concurrency** | `@Version` on `DailyLog` and `Incident`; `OPTIMISTIC_FORCE_INCREMENT` when a child changes (work entry, crew row, corrective action); `SELECT ... FOR UPDATE` on a reopen request while it is decided; conflict → 409 (section 6.2). | Implemented in M2 for the daily log; M3 week 10 for incidents, corrective actions and reopen decisions. Two-thread sign-off test **planned for M4**. |
+| **Concurrency** | `@Version` on `DailyLog` and `Incident`; `OPTIMISTIC_FORCE_INCREMENT` when a child changes (work entry, crew row, corrective action); `SELECT ... FOR UPDATE` on a reopen request and on an AI draft while it is decided; atomic upsert for the AI request counter; conflict → 409 (section 6.2). | Implemented in M2 for the daily log; M3 week 10 for incidents, corrective actions and reopen decisions; M3 week 11 for AI drafts. `ConcurrentDecisionTests` runs concurrent reopen decisions and sign-offs in parallel threads against PostgreSQL. |
 | **i18n** | All UI text from `messages.properties` (en) and `messages_hr.properties` (hr); `fallback-to-system-locale: false`, so an unsupported language falls back to English. `WebConfig`: `?lang=hr` is read by a `LocaleChangeInterceptor` and stored in the `lang` cookie by a `CookieLocaleResolver` (default English, one year); an invalid value is ignored. Flash messages and domain errors are message keys, translated when the page renders. | **Implemented in M2** for every existing screen, validation and error page. The user's `preferred_language` is applied at login (M3 week 9). |
 | **Error handling** | Domain exceptions thrown by services; `ApiExceptionHandler` (`@RestControllerAdvice`) → `ProblemDetail` for `/api/**`; screens get flash errors or an error page. No stack traces or internal messages in responses (`include-stacktrace: never`, `include-message: never` outside `dev`). | Screens **implemented in M2** (see below); REST `ProblemDetail` **implemented in M3 week 10** ([section 10](#10-rest-api)). |
 | **Scheduling** | Two daily `@Scheduled` jobs (overdue corrective actions, unsigned log reminder), protected against double execution by ShedLock (ADR-0004). Each job calls a service method, which holds the transaction. The overdue job is what moves a corrective action from `OPEN` to `OVERDUE`. | **Planned for M4**. |
@@ -438,6 +452,9 @@ flowchart LR
 | Corrective action: mark as done | `hasRole('SAFETY_SUPERVISOR') or @incidentAccess.isAssignee(#actionId)` |
 | Reopen: request | `hasRole('SITE_MANAGER') and @siteAccess.canManageLog(#dailyLogId)` |
 | Reopen: approve, reject, pending queue | `hasRole('SAFETY_SUPERVISOR')` |
+| AI draft: create from a shift note | `hasRole('SITE_MANAGER') and @siteAccess.canManageSite(#siteId)` |
+| AI draft: review form, update, reject, accept; `IncidentService.createSignedOffFromDraft` | `hasRole('SAFETY_SUPERVISOR')` |
+| AI draft: read, list, own daily usage | `isAuthenticated()` |
 | Profile, preferred language, password change | `isAuthenticated()` |
 
 - **Why on the services:** the REST API (M3 week 10) and any future caller go through the same methods,
@@ -497,6 +514,7 @@ sequenceDiagram
 | Current user | `SecurityContextCurrentUserProvider`: `currentUserId()` reads the id from the principal without a query; `findCurrentUser()` reloads name and role, so a name changed on the profile shows at once. The Envers `AuditRevisionListener` records the same user. |
 | CSRF | On (Spring Security default) for screens and the REST API alike. Thymeleaf forms with `th:action` get the hidden `_csrf` field automatically; REST clients send the token from `GET /api/v1/csrf` in the `X-CSRF-TOKEN` header. A POST, PUT or DELETE without a valid token answers 403. The token stays in the session (`HttpSessionCsrfTokenRepository`, the default). |
 | Session | HTTP session with Spring Security's default session-fixation protection (new session id at login). In `prod` the cookie is `Secure`, `HttpOnly`, `SameSite=Lax`. |
+| Session expiry on account change | The role and the `active` flag are copied into the session at login, so without more a deactivated user would keep working and a demoted one would keep the old rights until signing out. `SecurityConfig` registers every login in a `SessionRegistry` (`sessionConcurrency`, `maximumSessions(-1)`: no limit on sessions per user) and an `HttpSessionEventPublisher` (removes timed-out and logged-out sessions from the registry and follows the session id change at login). When the admin deactivates a user or changes the role, `UserService` calls `UserSessionExpirer.expireAfterCommit`: **after the commit** every session of that user is marked expired (expiring before the commit would let a login in between read the old state and survive). On the user's next request the `ConcurrentSessionFilter` invalidates the session: screens go to `/login?expired` (with a message), `/api/**` gets 401 `ProblemDetail` (`ApiSecurityHandlers.expiredSessionStrategy`). The registry is in memory, which matches the single Render instance with in-memory Tomcat sessions; several instances would need a shared session store. Tests: `UserSessionExpirerTests`, `SessionLifecycleTests`. |
 | Logout | `POST /logout` with the CSRF token (a GET link cannot log anyone out); invalidates the session, deletes `JSESSIONID`, redirects to `/login?logout`. |
 | Refused calls | Screens: signed-in user → 403 page in the user's language; anonymous → redirect to `/login`. `/api/**`: 403 and 401 as `ProblemDetail` JSON. One entry point and one access-denied handler decide by path (`ApiSecurityHandlers`), so a screen request is never answered with JSON. Tested over real HTTP in `ForbiddenCallsHttpTests` (database unchanged after a refused POST, missing or forged CSRF token, inactive user, logout, session fixation) and `RestApiHttpTests` (401 on the API, redirect on the screens, 403 without the CSRF header). |
 
@@ -524,6 +542,7 @@ flowchart LR
 | Database connection | Supavisor **session** pooler, port 5432, TLS required | The direct connection is IPv6 only, which Render does not reach; the transaction pooler (6543) breaks server-side prepared statements and session state. In session mode each Hikari connection holds one pooler connection, hence the small pool (README, *HikariCP configuration*). |
 | Configuration | `application-prod.yml` reads `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` with no defaults | A missing variable fails the startup instead of connecting somewhere else; Render keeps the previous deploy. |
 | Exposure | Only `/actuator/health` (no details); no stack trace or message in error responses | Nothing about the configuration leaks through the deployed instance. |
+| AI provider | `ANTHROPIC_API_KEY` as a Render secret (`sync: false`); `SPRING_PROFILES_ACTIVE=prod,ai` only after the key is set | With `ai` and no key the startup fails (no default on purpose); with `prod` alone the stub answers, so the deployment never depends on the provider. Spend limit in the Anthropic Console on top of the per-user cap. |
 | Startup on 0.1 CPU | `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=75 -XX:TieredStopAtLevel=1 -XX:+UseSerialGC` | Measured locally with the free plan's limits: 349 s → 168 s to start, at the cost of peak throughput the application does not need. |
 
 ## 10. REST API
@@ -547,6 +566,7 @@ Base path `/api/v1`. The full list with request and response schemas is the Open
 | Corrective actions | `GET` / `POST /incidents/{incidentId}/corrective-actions`, `GET` / `PUT` / `DELETE .../corrective-actions/{id}`, `POST .../corrective-actions/{id}/done` |
 | Reopen requests | `GET` / `POST /daily-logs/{id}/reopen-requests`, `GET .../reopen-requests/{requestId}`, `POST .../{requestId}/approve`, `POST .../{requestId}/reject`; supervisor queue `GET /reopen-requests` |
 | Revisions | `GET /daily-logs/{id}/revisions` (Envers history with before/after) |
+| Incident drafts (AI) | `POST /incident-drafts` (shift note → draft, 201 + `Location` of the draft), `GET /incident-drafts` (paged; open drafts by default, filter `siteId`, `status`), `GET /incident-drafts/usage`, `GET /incident-drafts/{id}`; supervisor review `PUT /incident-drafts/{id}`, `POST .../{id}/reject`, `POST .../{id}/accept` (201 + `Location` of the **incident**) — [section 15](#15-ai-incident-drafts) |
 | CSRF token | `GET /csrf` (public) |
 
 Workflow steps (sign-off, start review, close, approve, reject, done) are `POST` on a
@@ -580,7 +600,8 @@ key); field errors add `errors[]` with `field`, `code`, `message`.
 | 403 | `@PreAuthorize` refused the call, or the CSRF token is missing or wrong (`ApiAccessDeniedHandler`). |
 | 404 | Record not found. |
 | 409 | Stale `version` or concurrent commit; signed-off (locked) log; workflow step not allowed in the current state; delete refused; database constraint or lock trigger. |
-| 422 | Well-formed request refused by a business rule on a field (duplicate code, future date, inactive crew, past due date); for a `HIGH` / `CRITICAL` incident, `MissingSeverityFieldsException` with one entry in `errors[]` per missing AR2 field. |
+| 422 | Well-formed request refused by a business rule on a field (duplicate code, future date, inactive crew, past due date, blank or too long shift note); for a `HIGH` / `CRITICAL` incident, `MissingSeverityFieldsException` with one entry in `errors[]` per missing AR2 field. |
+| 429 | The caller's daily AI request cap is used up (`POST /incident-drafts`); nothing is stored. |
 | 500 | Anything else, without internals in the body. |
 
 Example, `POST /api/v1/sites/3/incidents` with severity `HIGH` and two AR2 fields missing:
@@ -710,7 +731,7 @@ action done → 200; close → 200.
 
 **What the aspect intercepts:** every Spring bean method annotated with `@AuditedAction`
 (pointcut `@annotation(hr.algebra.sitelog.audit.aspect.AuditedAction)`, an `@Around` advice in
-`DomainActionAspect`). Today these 14 service methods:
+`DomainActionAspect`). Today these 18 service methods:
 
 | Area | Methods (`DomainActionType`) |
 |---|---|
@@ -718,9 +739,10 @@ action done → 200; close → 200.
 | Reopen | `LogReopenService.request`, `approve`, `reject` (`LOG_REOPEN_REQUESTED`, `_APPROVED`, `_REJECTED`) |
 | Incident | `IncidentService.report`, `update`, `startReview`, `signOff`, `close`, `delete` (`INCIDENT_REPORTED`, `_UPDATED`, `_REVIEW_STARTED`, `_SIGNED_OFF`, `_CLOSED`, `_DELETED`) |
 | Corrective action | `CorrectiveActionService.create`, `update`, `markDone`, `delete` (`CORRECTIVE_ACTION_ADDED`, `_UPDATED`, `_DONE`, `_DELETED`) |
+| AI draft review | `IncidentDraftReviewService.update`, `reject`, `accept` (`INCIDENT_DRAFT_UPDATED`, `_REJECTED`, `_ACCEPTED`, entity type `INCIDENT_DRAFT`); `IncidentService.createSignedOffFromDraft` (`INCIDENT_CREATED_FROM_DRAFT`, on the new incident) — V10 |
 
 For each call it records the action, the record id (first `Long` argument, or the returned id
-for `report`), the signed-in user (id and e-mail, from the security context without a query),
+for `report` and `createSignedOffFromDraft`), the signed-in user (id and e-mail, from the security context without a query),
 the time, the duration and the **outcome**: `SUCCESS`, `REJECTED` (a `DomainException`, with
 its message key), `DENIED` (`AccessDeniedException` from `@PreAuthorize`) or `FAILED` (anything
 else, class name only). It writes one structured line to the `sitelog.audit` logger and one row
@@ -772,8 +794,96 @@ nothing.
 |---|---|---|
 | `REOPEN_REQUESTED` | `LogReopenService.request` | every **active** safety supervisor; link to the log |
 | `HIGH_SEVERITY_INCIDENT` | `IncidentService.report`, and `update` when the severity is raised to `HIGH` / `CRITICAL` | every **active** safety supervisor; link to the incident |
+| `HIGH_SEVERITY_INCIDENT` | `IncidentService.createSignedOffFromDraft` when the accepted draft is `HIGH` / `CRITICAL` | every **active** safety supervisor; link to the incident |
+| `AI_DRAFT_CREATED` (V10) | `IncidentDraftService.createFromShiftNote`, in the transaction that stores the draft | every **active** safety supervisor; link `/assisted-reporting/drafts/{id}` |
 | `CORRECTIVE_ACTION_OVERDUE`, `DAILY_LOG_UNSIGNED` | scheduled jobs | planned for M4 |
 
 A notification stores a message key and its arguments (`title` = `notification.type.<TYPE>`,
 `body_key` + `body_args`, V7), never finished text; the bell and the list page render it in the
 reader's language. Only the recipient can see or mark it as read.
+
+## 15. AI incident drafts
+
+Implemented in M3 week 11, package `hr.algebra.sitelog.ai` (+ `api.ai`). Decision and rejected
+alternatives: [ADR-0002](../adr/0002-ai-integration.md); evaluation with the real model:
+[AI evaluation](../ai-evaluation.md).
+
+### Port and adapters
+
+```mermaid
+flowchart LR
+    screen["AssistedReportingController<br/>/assisted-reporting"] --> svc
+    rest["IncidentDraftApiController<br/>/api/v1/incident-drafts"] --> svc
+    subgraph svc["IncidentDraftService"]
+        direction TB
+        cap["AiRequestCap<br/>(own tx: upsert ai_request_usage)"]
+        port["IncidentDraftExtractor<br/>(port)"]
+        val["IncidentDraftProposalValidator"]
+        save["own tx: save IncidentDraft<br/>+ AI_DRAFT_CREATED"]
+        cap --> port --> val --> save
+    end
+    port -.->|"profile ai"| anthropic["AnthropicIncidentDraftExtractor<br/>Spring AI ChatClient,<br/>prompts/incident-draft.st,<br/>native structured output"]
+    port -.->|"profile !ai"| stub["StubIncidentDraftExtractor<br/>keyword rules en/hr"]
+    anthropic -->|"HTTPS"| api["Anthropic API<br/>claude-haiku-5-5 (AI_MODEL)"]
+```
+
+| Part | What it does |
+|---|---|
+| `IncidentDraftExtractor` | `extract(shiftNote, crews, locale) → IncidentDraftProposal` (severity, category incl. `NONE`, crew ids, immediate action, rationale). Never validated by the adapter. |
+| `AnthropicIncidentDraftExtractor` | System prompt from `prompts/incident-draft.st` with the active crews and the answer language as parameters; the note as the user message inside `<shift_note>` tags (tags typed in the note removed); `.entity(BeanOutputConverter)` with a lenient mapper; thinking off, effort `AI_EFFORT`. Maps failures to a `ManualInputReason` (`RATE_LIMITED`, `TIMEOUT`, `INVALID_OUTPUT`, `PROVIDER_UNAVAILABLE`). |
+| `StubIncidentDraftExtractor` | Deterministic: first matching keyword list gives the category, CRITICAL / HIGH words give the severity, crews whose name appears in the note, first sentence with an action word as immediate action. Used by tests, CI, `dev` and `prod` without `ai`. |
+| `IncidentDraftProposalValidator` | Allowed values, known crews, required fields; first failing rule gives the reason (`NO_INCIDENT_DETECTED`, `INCOMPLETE_OUTPUT`, `UNKNOWN_CREW`); valid fields are kept. |
+
+### Creating a draft
+
+`IncidentDraftService.createFromShiftNote(siteId, note, locale)`, only the site manager of the site:
+
+1. note not blank and at most 4000 characters (else 422, nothing counted); site exists (else 404);
+2. `AiRequestCap.reserve` — own short transaction, atomic upsert on `ai_request_usage`; over the
+   cap (`AI_DAILY_REQUEST_LIMIT`, default 20 per user per day) → rollback and 429;
+3. the extractor is called with **no transaction and no connection** held
+   (`@Transactional(propagation = NOT_SUPPORTED)`; the pool has 5 connections and a call can take
+   up to about 2 × `AI_TIMEOUT`);
+4. the answer is validated; any extraction failure or unexpected exception becomes a
+   `NEEDS_MANUAL_INPUT` result with a reason — never an error page or a 500;
+5. own short transaction: insert `incident_draft` and notify every active safety supervisor
+   (`AI_DRAFT_CREATED`).
+
+The screen shows a loading state while waiting, the remaining requests of the day
+(`aiDraft.usage`), and for a `NEEDS_MANUAL_INPUT` draft the translated reason
+(`aiDraft.manualReason.<REASON>`) with a link to the manual incident form.
+
+### Review by the safety supervisor
+
+`IncidentDraftReviewService`, every method `hasRole('SAFETY_SUPERVISOR')` and `@AuditedAction`,
+every method on an open draft only (`PENDING_REVIEW` or `NEEDS_MANUAL_INPUT`; decided → 409),
+each one locking the draft row first (`IncidentDraftRepository.findForReviewById`,
+`SELECT ... FOR UPDATE`):
+
+| Action | Screen / REST | Effect |
+|---|---|---|
+| Save draft | `POST /assisted-reporting/drafts/{id}` · `PUT /api/v1/incident-drafts/{id}` | Corrects severity, category, crews (active crews, or ones the draft already named), immediate action. Complete → `PENDING_REVIEW`, else `NEEDS_MANUAL_INPUT`. No incident. |
+| Reject | `POST .../drafts/{id}/reject` · `POST /api/v1/incident-drafts/{id}/reject` | `REJECTED` with reviewer and time. No incident. |
+| Sign and create incident | `POST .../drafts/{id}/accept` · `POST /api/v1/incident-drafts/{id}/accept` | One transaction: `IncidentService.createSignedOffFromDraft` creates the incident `SIGNED_OFF` by the supervisor, reported by the note's author, with the AR2 rules (`HIGH` / `CRITICAL` fields → 422, no future date, active crews, daily log of the same site); the draft becomes `ACCEPTED` with `incident_id`. Any refusal rolls both back. REST answers 201 with `Location` of the incident. |
+
+Two supervisors deciding the same draft: the second waits for the row lock, then finds it decided
+(409). `uk_incident_draft_incident` prevents two incidents from one draft at the database level.
+
+### Configuration
+
+| Variable | Default | Profile file |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | none (startup fails with `ai` and no key) | `application-ai.yml` |
+| `AI_MODEL` | `claude-haiku-5-5` | `application-ai.yml` |
+| `AI_MAX_TOKENS` | `600` | `application-ai.yml` |
+| `AI_TIMEOUT` | `20s` (per attempt) | `application-ai.yml` |
+| `AI_MAX_RETRIES` | `1` | `application-ai.yml` |
+| `AI_EFFORT` | `low` | `application-ai.yml` |
+| `AI_NATIVE_STRUCTURED_OUTPUT` | `true` | `application-ai.yml` |
+| `AI_DAILY_REQUEST_LIMIT` | `20` (`0` = feature off) | `application.yml` (all profiles) |
+
+Tests (stub or fake extractor only): `IncidentDraftProposalValidatorTests`,
+`IncidentDraftServiceTests`, `AiRequestCapTests`, `AiRequestUsageRepositoryTests`,
+`IncidentDraftReviewServiceTests`, `IncidentDraftFlowTests`, `StubIncidentDraftExtractorTests`,
+`AnthropicIncidentDraftExtractorTests`, `AssistedReportingControllerTests`,
+`IncidentDraftApiControllerTests`, `IncidentDraftHttpFlowTests`.

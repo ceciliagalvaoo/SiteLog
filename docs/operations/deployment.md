@@ -71,15 +71,15 @@ configuration*); only the maximum pool size is adjustable here, with `DB_POOL_SI
 
 | Variable | Example / format | Where the value comes from |
 |---|---|---|
-| `SPRING_PROFILES_ACTIVE` | `prod` | Fixed value (set by `render.yaml`). |
+| `SPRING_PROFILES_ACTIVE` | `prod`, later `prod,ai` | Set by `render.yaml` to `prod`; change it to `prod,ai` in the dashboard **only after** `ANTHROPIC_API_KEY` is set ([AI provider](#ai-provider-anthropic)). |
 | `DB_URL` | `jdbc:postgresql://aws-0-eu-central-1.pooler.supabase.com:5432/postgres?sslmode=require` | Supabase → **Connect** → **Session pooler** (see below), converted to JDBC form. |
 | `DB_USERNAME` | `postgres.<project-ref>` | Same dialog: the pooler user includes the project reference after the dot. |
 | `DB_PASSWORD` | the database password | Chosen when the Supabase project was created; reset in Supabase → Project Settings → Database → *Reset database password*. |
 | `DB_POOL_SIZE` | `5` | Optional (default 5). Keep it below the pooler's client limit of the plan, see below. |
 | `PORT` | set by Render | Do not set it. |
-
-The variables for the AI feature (`ANTHROPIC_API_KEY` and the request cap) are added to this table
-together with the feature.
+| `ANTHROPIC_API_KEY` | `sk-ant-...` | Secret (`sync: false` in `render.yaml`). Anthropic Console → API keys. Read only with the `ai` profile. |
+| `AI_DAILY_REQUEST_LIMIT` | `20` | Optional (default 20). AI requests per user per day; `0` switches the feature off. Applies with or without `ai`. |
+| `AI_MODEL`, `AI_MAX_TOKENS`, `AI_TIMEOUT`, `AI_MAX_RETRIES`, `AI_EFFORT`, `AI_NATIVE_STRUCTURED_OUTPUT` | see [AI provider](#ai-provider-anthropic) | Optional; only read with the `ai` profile. |
 
 ## First deployment
 
@@ -124,7 +124,7 @@ Recommended: **Blueprint** (the service definition is versioned in `render.yaml`
 2. Render reads `render.yaml` and asks for the values marked `sync: false`: paste `DB_URL`,
    `DB_USERNAME`, `DB_PASSWORD` from step 1. Confirm (**Apply**).
 3. The first build takes a few minutes (Maven downloads the dependencies). Follow it in **Logs**:
-   Flyway lists the migrations `V1`…`V6`, then `Started SiteLogApplication`.
+   Flyway lists the migrations `V1`…`V10`, then `Started SiteLogApplication`.
 4. Open `https://<service-name>.onrender.com/actuator/health` → `{"status":"UP"}`.
 
 Equivalent manual setup (if a Blueprint is not used): **New → Web Service** → repository → 
@@ -132,6 +132,54 @@ Equivalent manual setup (if a Blueprint is not used): **New → Web Service** �
 **Free**, *Dockerfile path* `./Dockerfile`; under **Advanced**: *Health Check Path*
 `/actuator/health`, *Auto-Deploy* **On Commit**; add the variables of the table above under
 **Environment**.
+
+## AI provider (Anthropic)
+
+The AI incident draft ([ADR-0002](../adr/0002-ai-integration.md)) uses Claude only when the `ai`
+profile is active. With `SPRING_PROFILES_ACTIVE=prod` the deterministic stub answers and no key
+is read, so the deployment never depends on the provider.
+
+**Order matters.** `ANTHROPIC_API_KEY` has **no default**. With the `ai` profile and no key the
+application **does not start**: the new deploy fails and Render keeps the previous one running.
+Set the key first, then add `ai` to the profiles.
+
+1. **Anthropic Console** ([console.anthropic.com](https://console.anthropic.com)): add credit, then
+   set a **monthly spend limit** for the organisation (Settings → Limits). This bounds the cost
+   independently of the application's per-user cap.
+2. Create an API key (Settings → API keys), name it after the deployment (for example
+   `sitelog-render`). Copy it once; it is not shown again.
+3. Render → service → **Environment**: set `ANTHROPIC_API_KEY`. `render.yaml` declares it with
+   `sync: false`, but Render asks for such values only when a Blueprint is first created; on the
+   existing service add it by hand if it is not listed. Do not change the profile in the same step.
+4. Change `SPRING_PROFILES_ACTIVE` from `prod` to `prod,ai` → **Save, rebuild and deploy**.
+5. Check: `/actuator/health` is `UP`; log in as `manager@sitelog.test`, open
+   `/assisted-reporting`, analyse a short note. The draft's rationale must **not** start with
+   `Keyword rules (stub)` (that text only comes from the stub). In the Console, the usage page
+   shows the request.
+
+Back to the stub at any time: set `SPRING_PROFILES_ACTIVE=prod` (the key can stay). To switch the
+feature off for everyone: `AI_DAILY_REQUEST_LIMIT=0`.
+
+Optional variables (read only with `ai`; defaults in `application-ai.yml`, the cap in
+`application.yml`):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AI_MODEL` | `claude-haiku-5-5` | Anthropic model id. |
+| `AI_MAX_TOKENS` | `600` | Ceiling on output tokens per call (the JSON answer needs about 150–300). |
+| `AI_TIMEOUT` | `20s` | Timeout per attempt; with one retry a draft waits at most about twice this before it falls back to manual input. |
+| `AI_MAX_RETRIES` | `1` | Retries of the SDK client (408/409/429/5xx and connection errors, with back-off). |
+| `AI_EFFORT` | `low` | Anthropic effort level sent with every call (`low`, `medium`, `high`). |
+| `AI_NATIVE_STRUCTURED_OUTPUT` | `true` | `true`: JSON schema enforced by the API; `false`: schema appended to the prompt as text. |
+| `AI_DAILY_REQUEST_LIMIT` | `20` | Requests per user per day (all profiles); `0` = feature off. |
+
+If the key is wrong or revoked the application still starts (the key is only checked on a call):
+every draft becomes `NEEDS_MANUAL_INPUT` / `PROVIDER_UNAVAILABLE` and the log shows
+`Anthropic rejected the API key (check ANTHROPIC_API_KEY)`.
+
+Locally: put `ANTHROPIC_API_KEY=...` in `.env` and run
+`./mvnw spring-boot:run -Dspring-boot.run.profiles=dev,ai` (the `dev` profile imports `.env`).
+The Docker Compose `app` service does not pass the key and runs with the stub.
 
 ## Redeploy (rehearsal for the defence)
 
@@ -168,7 +216,8 @@ Before the defence or any demo (do it the day before **and** about 30 minutes be
 ## Security checks done for this deployment
 
 - No secret in the repository: `.env` is git-ignored, `.env.example` and `render.yaml` contain only
-  variable names; values live in the Render dashboard.
+  variable names; values live in the Render dashboard. The Anthropic key is marked `sync: false`
+  and is never logged (the adapter logs only that the key was rejected).
 - No secret in the image: allow-list `.dockerignore`; checked with
   `docker run --rm --entrypoint sh sitelog-app:local -c 'find / -name ".env*"'` (nothing found)
   and `docker history --no-trunc` (only `PORT` and `JAVA_TOOL_OPTIONS` as `ENV`).

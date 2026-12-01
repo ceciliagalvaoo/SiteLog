@@ -1,7 +1,7 @@
 ---
 title: Database schema
 sidebar_position: 3
-description: Physical PostgreSQL schema created by the Flyway migrations V1–V7 — tables, constraints, indexes, lock triggers, append-only audit tables (Envers and domain actions), notifications and demo data.
+description: Physical PostgreSQL schema created by the Flyway migrations V1–V10 — tables, constraints, indexes, lock triggers, append-only audit tables (Envers and domain actions), notifications, AI drafts and the AI request cap, demo data.
 ---
 
 # Database schema
@@ -12,10 +12,14 @@ page and a migration disagree, the migration wins. The V2–V5 rules are covered
 tests against PostgreSQL 17 (Testcontainers) in `src/test/java/hr/algebra/sitelog/db/`; for V6 the
 repository queries and the two `CHECK` constraints are tested (`NotificationRepositoryTests`,
 `NotificationConstraintTests`); V7 is exercised through the services against PostgreSQL
-(`ReopenAndIncidentFlowTests` reads `domain_action`).
+(`ReopenAndIncidentFlowTests` reads `domain_action`) and by `DomainActionAppendOnlyTriggerTests`,
+`ReopenDecisionNoteConstraintTests`; V8 by `AiRequestUsageRepositoryTests` (the upsert) and the AI
+service tests; V9 by `NonBlankTextConstraintTests` (every recreated constraint refuses
+whitespace-only text and no `CHECK` still uses `btrim`); V10 through the AI review flow
+(`IncidentDraftFlowTests`, `IncidentDraftHttpFlowTests`) and `NotificationConstraintTests`.
 The JPA entities and the Envers mappings are checked by Hibernate against this schema at startup
-(`ddl-auto=validate`). The table `incident_draft` has no JPA entity; it is only read by a native
-existence query (site delete rule).
+(`ddl-auto=validate`). `incident_draft` is mapped by the `IncidentDraft` entity since M3 week 11;
+`ai_request_usage` has no entity on purpose (one atomic upsert through `JdbcClient`, see below).
 
 Related pages: [domain model](./domain-model.md) (entities, roles, state machines),
 [architecture overview](./overview.md) (layers and request flows),
@@ -33,8 +37,13 @@ Related pages: [domain model](./domain-model.md) (entities, roles, state machine
 | `V5__append_only_audit_tables.sql` | Triggers that make the four audit tables append-only (no `UPDATE`, `DELETE`, `TRUNCATE`). |
 | `V6__notifications.sql` | `notification` (in-app notifications under the bell icon) and its index `ix_notification_recipient_read`. |
 | `V7__domain_actions_reopen_decision_notification_args.sql` | `domain_action` (rows written by the `@AuditedAction` aspect, append-only); `log_reopen_request.decision_note` with a `CHECK` that a rejection has a reason; `notification.body_key` / `body_args` (translatable body). |
+| `V8__ai_draft_reason_and_request_usage.sql` | `incident_draft.rationale` and `manual_input_reason` (+ `ck_incident_draft_manual_input_reason`, `ck_incident_draft_manual_input`, index `ix_incident_draft_status`); table `ai_request_usage` (request cap). Fills the reason of the one `NEEDS_MANUAL_INPUT` seed draft. |
+| `V9__non_blank_text_checks.sql` | Recreates five "not blank" `CHECK`s with `~ '\S'` instead of `btrim(...) <> ''` (same names); data fix for rows the new rules would refuse ([Non-blank text](#non-blank-text-v9)). |
+| `V10__ai_draft_review_actions_and_notification.sql` | Only `CHECK` values: `ck_domain_action_action` (+ `INCIDENT_CREATED_FROM_DRAFT`, `INCIDENT_DRAFT_UPDATED`, `_REJECTED`, `_ACCEPTED`), `ck_domain_action_entity_type` (+ `INCIDENT_DRAFT`), `ck_notification_type` (+ `AI_DRAFT_CREATED`). |
 
-Committed migrations are never edited; a change to the schema is a new `V8__...` file.
+Committed migrations are never edited; a change to the schema is a new `V11__...` file. V9 and
+V10 change constraints of earlier migrations by dropping and adding them again with the same
+name, inside the migration's transaction.
 
 Conventions used in every migration (stated in the V2 header):
 
@@ -78,6 +87,7 @@ erDiagram
     app_user ||--o{ incident_draft : "created_by"
     app_user |o--o{ incident_draft : "reviewed_by"
     incident |o--o| incident_draft : "incident_id"
+    app_user ||--o{ ai_request_usage : "user_id"
     revinfo ||--o{ daily_log_aud : "rev"
     revinfo ||--o{ work_entry_aud : "rev"
     revinfo ||--o{ crew_assignment_aud : "rev"
@@ -158,7 +168,14 @@ erDiagram
         bigint created_by FK
         bigint reviewed_by FK "nullable"
         bigint incident_id FK, UK "nullable"
-        varchar status
+        varchar status "index (V8)"
+        varchar manual_input_reason "V8, set when NEEDS_MANUAL_INPUT"
+        text rationale "V8"
+    }
+    ai_request_usage {
+        bigint user_id PK, FK
+        date usage_date PK
+        integer request_count "> 0"
     }
     notification {
         bigint id PK
@@ -172,7 +189,7 @@ erDiagram
     domain_action {
         bigint id PK
         varchar action
-        varchar entity_type "DAILY_LOG, INCIDENT"
+        varchar entity_type "DAILY_LOG, INCIDENT, INCIDENT_DRAFT"
         bigint entity_id "no FK"
         bigint actor_id FK "nullable"
         varchar outcome "SUCCESS, REJECTED, DENIED, FAILED"
@@ -352,36 +369,73 @@ PK `pk_incident_affected_crew (incident_id, crew_id)`.
 |---|---|---|---|
 | `id` | `bigint` identity | NN | PK |
 | `daily_log_id` | `bigint` | NN | `fk_log_reopen_request_daily_log` → `daily_log(id)`; index `ix_log_reopen_request_daily_log` |
-| `reason` | `text` | NN | `ck_log_reopen_request_reason`: `btrim(reason) <> ''` |
+| `reason` | `text` | NN | `ck_log_reopen_request_reason`: `reason ~ '\S'` (V9; V3 had `btrim(reason) <> ''`) |
 | `requested_by` | `bigint` | NN | `fk_log_reopen_request_requested_by` → `app_user(id)`; index `ix_log_reopen_request_requested_by` |
 | `approved_by` | `bigint` | null | the supervisor who decided (approved **or** rejected); `fk_log_reopen_request_approved_by` → `app_user(id)`; index `ix_log_reopen_request_approved_by` |
 | `requested_at` | `timestamptz` | NN | default `now()` |
 | `decided_at` | `timestamptz` | null | `ck_log_reopen_request_dates`: `decided_at IS NULL OR decided_at >= requested_at` |
 | `status` | `varchar(10)` | NN | default `'PENDING'`; `ck_log_reopen_request_status`: `PENDING`, `APPROVED`, `REJECTED` |
-| `decision_note` | `text` | null | **V7.** The supervisor's note: optional on approval, mandatory on rejection. `ck_log_reopen_request_decision_note`: `PENDING` → null; `APPROVED` → any; `REJECTED` → not blank (`nullif(btrim(decision_note), '') IS NOT NULL`). V7 fills the one `REJECTED` row of the V4 seed before adding the check. |
+| `decision_note` | `text` | null | **V7.** The supervisor's note: optional on approval, mandatory on rejection. `ck_log_reopen_request_decision_note`: `PENDING` → null; `APPROVED` → any; `REJECTED` → not blank (`coalesce(decision_note ~ '\S', false)` since V9). V7 fills the one `REJECTED` row of the V4 seed before adding the check. |
 
 Also `ck_log_reopen_request_decision` and the partial unique index `uk_log_reopen_request_pending`,
 see [Integrity rules](#integrity-rules-in-the-database).
 
-### `incident_draft` (V3) — AI output
+### `incident_draft` (V3, V8) — AI output
+
+Mapped by `ai.domain.IncidentDraft`. A proposal made from a shift note; never an incident by
+itself ([ADR-0002](../adr/0002-ai-integration.md)).
 
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | `id` | `bigint` identity | NN | PK |
 | `site_id` | `bigint` | NN | `fk_incident_draft_site` → `site(id)`; index `ix_incident_draft_site` |
-| `shift_note` | `text` | NN | `ck_incident_draft_shift_note`: `btrim(shift_note) <> ''` |
-| `severity` | `varchar(10)` | null | `ck_incident_draft_severity`: same values as `incident`; null when the AI output was invalid or incomplete |
-| `category` | `varchar(30)` | null | `ck_incident_draft_category`: same list as `incident`; null as above |
-| `affected_crews` | `text` | null | free text suggested by the AI |
+| `shift_note` | `text` | NN | `ck_incident_draft_shift_note`: `shift_note ~ '\S'` (V9) |
+| `severity` | `varchar(10)` | null | `ck_incident_draft_severity`: same values as `incident`; null when the model gave no usable value |
+| `category` | `varchar(30)` | null | `ck_incident_draft_category`: same list as `incident` (the model's `NONE` is never stored); null as above |
+| `affected_crews` | `text` | null | crew **names**, one per line (`CrewNamesConverter`), as proposed or as the supervisor saved them |
 | `immediate_action` | `text` | null | |
-| `status` | `varchar(20)` | NN | no default; `ck_incident_draft_status`: `PENDING_REVIEW`, `NEEDS_MANUAL_INPUT`, `ACCEPTED`, `REJECTED` |
+| `rationale` | `text` | null | **V8.** The model's one- or two-sentence explanation, shown to the reviewer |
+| `status` | `varchar(20)` | NN | no default; `ck_incident_draft_status`: `PENDING_REVIEW`, `NEEDS_MANUAL_INPUT`, `ACCEPTED`, `REJECTED`; index `ix_incident_draft_status` (V8, review queue) |
+| `manual_input_reason` | `varchar(30)` | null | **V8.** `ck_incident_draft_manual_input_reason`: `PROVIDER_UNAVAILABLE`, `RATE_LIMITED`, `TIMEOUT`, `INVALID_OUTPUT`, `INCOMPLETE_OUTPUT`, `UNKNOWN_CREW`, `NO_INCIDENT_DETECTED` (Java enum `ManualInputReason`) |
 | `created_by` | `bigint` | NN | `fk_incident_draft_created_by` → `app_user(id)`; index `ix_incident_draft_created_by` |
 | `reviewed_by` | `bigint` | null | `fk_incident_draft_reviewed_by` → `app_user(id)`; index `ix_incident_draft_reviewed_by` |
 | `incident_id` | `bigint` | null | `fk_incident_draft_incident` → `incident(id)`; `uk_incident_draft_incident` (also serves as its index) |
 | `created_at` | `timestamptz` | NN | default `now()` |
 | `reviewed_at` | `timestamptz` | null | |
 
-Also `ck_incident_draft_review` and `ck_incident_draft_incident`, see below.
+Also `ck_incident_draft_review`, `ck_incident_draft_incident` and (V8)
+`ck_incident_draft_manual_input`: `NEEDS_MANUAL_INPUT` ⇒ a reason; `PENDING_REVIEW` ⇒ no reason;
+`ACCEPTED` / `REJECTED` keep whatever reason they had. See [Integrity rules](#integrity-rules-in-the-database).
+
+### `ai_request_usage` (V8) — AI request cap
+
+One row per user and day: how many shift notes the user sent to the extractor that day.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `user_id` | `bigint` | NN | PK (with `usage_date`); `fk_ai_request_usage_user` → `app_user(id)`; covered by the primary key (leading column) |
+| `usage_date` | `date` | NN | PK; the day in the sites' time zone (`sitelog.time-zone`, Europe/Zagreb), not the server's |
+| `request_count` | `integer` | NN | `ck_ai_request_usage_count`: `> 0` |
+
+- **Written by one statement**, in its own short transaction, **before** the call to the model
+  (`AiRequestUsageRepository.incrementAndGet`):
+
+  ```sql
+  INSERT INTO ai_request_usage (user_id, usage_date, request_count)
+  VALUES (:userId, :day, 1)
+  ON CONFLICT (user_id, usage_date)
+  DO UPDATE SET request_count = ai_request_usage.request_count + 1
+  RETURNING request_count
+  ```
+
+  The upsert locks the row until the transaction ends, so two concurrent requests of one user are
+  counted one after the other and the limit cannot be passed. If the returned value is over the
+  limit, the service throws, the transaction rolls back (the increment is undone) and the caller
+  gets 429.
+- **No JPA entity:** JPA cannot express an upsert that returns the new value; `JdbcClient` joins
+  the Spring transaction, so the rollback covers it.
+- Rows are never deleted by the application; one row per active user per day is a negligible
+  amount of data.
 
 ### `notification` (V6) — in-app notifications
 
@@ -389,8 +443,8 @@ Also `ck_incident_draft_review` and `ck_incident_draft_incident`, see below.
 |---|---|---|---|
 | `id` | `bigint` identity | NN | PK |
 | `recipient_id` | `bigint` | NN | `fk_notification_recipient` → `app_user(id)`; covered by `ix_notification_recipient_read` (leading column) |
-| `type` | `varchar(40)` | NN | `ck_notification_type`: `CORRECTIVE_ACTION_OVERDUE`, `DAILY_LOG_UNSIGNED`, `REOPEN_REQUESTED`, `HIGH_SEVERITY_INCIDENT` (Java enum `NotificationType`) |
-| `title` | `varchar(200)` | NN | `ck_notification_title`: `btrim(title) <> ''` |
+| `type` | `varchar(40)` | NN | `ck_notification_type`: `CORRECTIVE_ACTION_OVERDUE`, `DAILY_LOG_UNSIGNED`, `REOPEN_REQUESTED`, `HIGH_SEVERITY_INCIDENT`, `AI_DRAFT_CREATED` (V10) (Java enum `NotificationType`) |
+| `title` | `varchar(200)` | NN | `ck_notification_title`: `title ~ '\S'` (V9) |
 | `body` | `varchar(1000)` | null | |
 | `link` | `varchar(500)` | null | `ck_notification_link_relative`: `link IS NULL OR (link LIKE '/%' AND link NOT LIKE '//%')` |
 | `created_at` | `timestamptz` | NN | default `now()` |
@@ -410,9 +464,9 @@ Also `ck_incident_draft_review` and `ck_incident_draft_incident`, see below.
 - **Message key, not text (decision of 2026-11-08, columns added in V7).** Notifications created
   by the application store `title` = `notification.type.<TYPE>` (a key) and `body_key` +
   `body_args`; the old free-text `body` stays for rows created before V7. V6 stays as committed.
-- **Producers (M3 week 10).** `NotificationPublisher` inserts `REOPEN_REQUESTED` and
-  `HIGH_SEVERITY_INCIDENT` rows for every active safety supervisor; the two job types follow in
-  M4 ([Architecture — Notifications](./overview.md#14-notifications)).
+- **Producers (M3 weeks 10–11).** `NotificationPublisher` inserts `REOPEN_REQUESTED`,
+  `HIGH_SEVERITY_INCIDENT` and `AI_DRAFT_CREATED` rows for every active safety supervisor; the two
+  job types follow in M4 ([Architecture — Notifications](./overview.md#14-notifications)).
 
 ### `domain_action` (V7) — recorded domain actions
 
@@ -422,8 +476,8 @@ One row per call of a service method annotated with `@AuditedAction`
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | `id` | `bigint` identity | NN | PK |
-| `action` | `varchar(40)` | NN | `ck_domain_action_action`: the 14 values of `DomainActionType` (`LOG_SIGNED_OFF`, `LOG_REOPEN_REQUESTED`, `LOG_REOPEN_APPROVED`, `LOG_REOPEN_REJECTED`, `INCIDENT_REPORTED`, `INCIDENT_UPDATED`, `INCIDENT_REVIEW_STARTED`, `INCIDENT_SIGNED_OFF`, `INCIDENT_CLOSED`, `INCIDENT_DELETED`, `CORRECTIVE_ACTION_ADDED`, `CORRECTIVE_ACTION_UPDATED`, `CORRECTIVE_ACTION_DONE`, `CORRECTIVE_ACTION_DELETED`) |
-| `entity_type` | `varchar(30)` | NN | `ck_domain_action_entity_type`: `DAILY_LOG`, `INCIDENT` (corrective actions are recorded on their incident) |
+| `action` | `varchar(40)` | NN | `ck_domain_action_action`: the 18 values of `DomainActionType` (`LOG_SIGNED_OFF`, `LOG_REOPEN_REQUESTED`, `LOG_REOPEN_APPROVED`, `LOG_REOPEN_REJECTED`, `INCIDENT_REPORTED`, `INCIDENT_UPDATED`, `INCIDENT_REVIEW_STARTED`, `INCIDENT_SIGNED_OFF`, `INCIDENT_CLOSED`, `INCIDENT_DELETED`, `CORRECTIVE_ACTION_ADDED`, `CORRECTIVE_ACTION_UPDATED`, `CORRECTIVE_ACTION_DONE`, `CORRECTIVE_ACTION_DELETED`; V10: `INCIDENT_CREATED_FROM_DRAFT`, `INCIDENT_DRAFT_UPDATED`, `INCIDENT_DRAFT_REJECTED`, `INCIDENT_DRAFT_ACCEPTED`) |
+| `entity_type` | `varchar(30)` | NN | `ck_domain_action_entity_type`: `DAILY_LOG`, `INCIDENT`, `INCIDENT_DRAFT` (V10) (corrective actions are recorded on their incident) |
 | `entity_id` | `bigint` | null | **no foreign key on purpose**: the target table depends on `entity_type`, and the record of an action must outlive its target (a deleted incident) |
 | `actor_id` | `bigint` | null | `fk_domain_action_actor` → `app_user(id)`; index `ix_domain_action_actor`; null for a call without a signed-in user |
 | `actor_email` | `varchar(255)` | null | kept as text, so the row stays readable if the user changes |
@@ -451,35 +505,71 @@ violation raises SQLSTATE `23514` (check), `23505` (unique) or `23503` (foreign 
 
 | Rule | Constraint | Definition |
 |---|---|---|
-| Enumerations match the Java enums | `ck_role_name`, `ck_daily_log_status`, `ck_daily_log_weather`, `ck_incident_severity`, `ck_incident_category`, `ck_incident_status`, `ck_corrective_action_status`, `ck_log_reopen_request_status`, `ck_incident_draft_severity`, `ck_incident_draft_category`, `ck_incident_draft_status`, `ck_app_user_language`, `ck_notification_type`, `ck_domain_action_action`, `ck_domain_action_entity_type`, `ck_domain_action_outcome` | `column IN (...)`. A `CHECK` passes on `NULL`, so nullable columns (`weather`, draft `severity`/`category`) accept `NULL`. |
+| Enumerations match the Java enums | `ck_role_name`, `ck_daily_log_status`, `ck_daily_log_weather`, `ck_incident_severity`, `ck_incident_category`, `ck_incident_status`, `ck_corrective_action_status`, `ck_log_reopen_request_status`, `ck_incident_draft_severity`, `ck_incident_draft_category`, `ck_incident_draft_status`, `ck_incident_draft_manual_input_reason`, `ck_app_user_language`, `ck_notification_type`, `ck_domain_action_action`, `ck_domain_action_entity_type`, `ck_domain_action_outcome` | `column IN (...)`. A `CHECK` passes on `NULL`, so nullable columns (`weather`, draft `severity`/`category`) accept `NULL`. |
 | Hours worked between 0 and 24 | `ck_crew_assignment_hours` | `hours_worked > 0 AND hours_worked <= 24` (0 itself is rejected) on a `numeric(4,2)` column. |
 | At least one worker | `ck_crew_assignment_workers` | `worker_count > 0` |
 | One log per site and day | `uk_daily_log_site_date` | `UNIQUE (site_id, log_date)` |
 | A crew once per work entry | `uk_crew_assignment_entry_crew` | `UNIQUE (work_entry_id, crew_id)` |
 | Signed-off log records who and when | `ck_daily_log_signed_off` | `status <> 'SIGNED_OFF' OR (signed_off_by IS NOT NULL AND signed_off_at IS NOT NULL)` |
-| `HIGH`/`CRITICAL` fields before sign-off (AR2) | `ck_incident_severity_fields` | `severity IN ('LOW','MEDIUM') OR status IN ('REPORTED','UNDER_REVIEW') OR (root_cause, witnesses, medical_treatment are non-blank after btrim AND authority_notified IS NOT NULL)`. A `HIGH`/`CRITICAL` incident can be saved incomplete while `REPORTED`/`UNDER_REVIEW`, but cannot reach `SIGNED_OFF` or `CLOSED` without the four fields. Whitespace-only text counts as missing. |
+| `HIGH`/`CRITICAL` fields before sign-off (AR2) | `ck_incident_severity_fields` | `severity IN ('LOW','MEDIUM') OR status IN ('REPORTED','UNDER_REVIEW') OR (root_cause, witnesses, medical_treatment each contain a non-whitespace character (`coalesce(x ~ '\S', false)`, V9) AND authority_notified IS NOT NULL)`. A `HIGH`/`CRITICAL` incident can be saved incomplete while `REPORTED`/`UNDER_REVIEW`, but cannot reach `SIGNED_OFF` or `CLOSED` without the four fields. Whitespace-only text counts as missing. |
 | Signed-off incident records who and when | `ck_incident_signed_off` | `status IN ('REPORTED','UNDER_REVIEW') OR (signed_off_by IS NOT NULL AND signed_off_at IS NOT NULL)`, so it also holds for `CLOSED`. |
 | Reopen decision is consistent | `ck_log_reopen_request_decision` | `PENDING` ⇒ `approved_by` and `decided_at` are `NULL`; `APPROVED`/`REJECTED` ⇒ both are set. |
-| Reopen needs a reason | `ck_log_reopen_request_reason` | `btrim(reason) <> ''` |
-| A rejection says why (V7) | `ck_log_reopen_request_decision_note` | `PENDING` ⇒ `decision_note IS NULL`; `APPROVED` ⇒ any; `REJECTED` ⇒ not blank after `btrim`. |
+| Reopen needs a reason | `ck_log_reopen_request_reason` | `reason ~ '\S'` (V9) |
+| A rejection says why (V7) | `ck_log_reopen_request_decision_note` | `PENDING` ⇒ `decision_note IS NULL`; `APPROVED` ⇒ any; `REJECTED` ⇒ at least one non-whitespace character (V9). |
 | One open reopen request per log | `uk_log_reopen_request_pending` | Partial unique index `ON log_reopen_request (daily_log_id) WHERE status = 'PENDING'`. Any number of `APPROVED`/`REJECTED` requests per log; a second `PENDING` one fails with `23505`. |
 | Completion time only when done | `ck_corrective_action_completed` | `(status = 'DONE') = (completed_at IS NOT NULL)` |
 | Decided draft records the reviewer | `ck_incident_draft_review` | `status IN ('PENDING_REVIEW','NEEDS_MANUAL_INPUT') OR (reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)` |
 | Only an accepted draft points to an incident | `ck_incident_draft_incident` + `uk_incident_draft_incident` | `(status = 'ACCEPTED') = (incident_id IS NOT NULL)`; one draft per incident at most. |
+| A draft that needs manual input says why (V8) | `ck_incident_draft_manual_input` | `(status = 'NEEDS_MANUAL_INPUT' AND manual_input_reason IS NOT NULL) OR (status = 'PENDING_REVIEW' AND manual_input_reason IS NULL) OR status IN ('ACCEPTED','REJECTED')` |
+| Draft has a shift note | `ck_incident_draft_shift_note` | `shift_note ~ '\S'` (V9) |
+| AI request counter is positive (V8) | `ck_ai_request_usage_count` | `request_count > 0`; one row per user and day (`pk_ai_request_usage`). |
 | Dates in order | `ck_site_dates`, `ck_work_entry_times`, `ck_log_reopen_request_dates` | end after start (site: `>=`; work entry: `>`); decision not before request. |
 | Notification links stay inside the application | `ck_notification_link_relative` | `link IS NULL OR (link LIKE '/%' AND link NOT LIKE '//%')` |
-| Notification has a title | `ck_notification_title` | `btrim(title) <> ''` |
+| Notification has a title | `ck_notification_title` | `title ~ '\S'` (V9) |
 | Body arguments only with a body key (V7) | `ck_notification_body_args` | `body_args IS NULL OR body_key IS NOT NULL` |
 | Case-insensitive unique email | `ck_app_user_email_lower` + `uk_app_user_email` | `email = lower(email)` |
 
 Not enforced by the database (service only): that `site.manager_id` is an active `SITE_MANAGER`,
-who may sign off which severity, the order of incident and draft state transitions, ownership of
+who may sign off which severity, the order of incident and draft state transitions, the daily AI request limit itself (the table only counts), ownership of
 a site, the daily log rules confirmed on 2026-11-08 (log date not in the future, sign-off needs
 at least one work entry, an inactive crew cannot be chosen for a new assignment) and the delete
 rules of 2026-11-07 ([domain model](./domain-model.md#delete-rules)). The foreign keys without
 cascade are the database backstop of the delete rules: a delete the service let through by mistake
 still fails. For daily logs, only the transitions out of `SIGNED_OFF` are restricted by the database
 (next section).
+
+## Non-blank text (V9)
+
+V3, V6 and V7 wrote "not blank" as `btrim(x) <> ''`. `btrim` with one argument removes only the
+space character, so a value of tabs or line breaks (`E'\t\n'`) passed the check, while the
+application (`@NotBlank`, `String.isBlank`) treats it as blank. Found by a test in M3 week 11;
+fixed by a new migration (V3, V6 and V7 stay as committed).
+
+The rule is now a regular expression: `x ~ '\S'` is true when the text contains at least one
+character that is not whitespace (`\S` = not space, tab, line feed, carriage return, vertical
+tab, form feed).
+
+| Constraint | Before | After (V9) |
+|---|---|---|
+| `ck_incident_severity_fields` | `nullif(btrim(root_cause), '') IS NOT NULL` (same for witnesses, medical treatment) | `coalesce(root_cause ~ '\S', false)` (same for the others) |
+| `ck_log_reopen_request_reason` | `btrim(reason) <> ''` | `reason ~ '\S'` |
+| `ck_log_reopen_request_decision_note` | `REJECTED` ⇒ `nullif(btrim(decision_note), '') IS NOT NULL` | `REJECTED` ⇒ `coalesce(decision_note ~ '\S', false)` |
+| `ck_incident_draft_shift_note` | `btrim(shift_note) <> ''` | `shift_note ~ '\S'` |
+| `ck_notification_title` | `btrim(title) <> ''` | `title ~ '\S'` |
+
+- **Same names.** Each constraint is dropped and added again in the migration's single
+  transaction, so the error mapping, tests and this page keep referring to the same names.
+- **`coalesce(..., false)` for nullable columns.** A `CHECK` passes when its expression is
+  `NULL`; `NULL ~ '\S'` is `NULL`, so without `coalesce` a missing root cause would pass.
+- **Data fix first.** Rows the new rules would refuse are not expected (the application refuses
+  blank text, the seed has none), but the migration replaces such text with
+  `[not recorded - whitespace-only value replaced by V9]` and moves a `HIGH` / `CRITICAL`
+  incident past review with a whitespace-only field back to `UNDER_REVIEW` (instead of inventing a
+  root cause), so it cannot fail half-way on a database that has one.
+
+Tested in `NonBlankTextConstraintTests`: whitespace-only text refused by each constraint, real
+text accepted, each AR2 field of a signed-off `HIGH` incident, the constraint names kept, and no
+`CHECK` in the schema still using `btrim`.
 
 ## Locked daily logs
 
@@ -635,7 +725,7 @@ must be able to edit logs of `ZG-01`/`ZG-02` and be refused on `ST-01`, and the 
 | Incidents | 6, every severity and every status: `LOW`/`REPORTED`, `MEDIUM`/`UNDER_REVIEW`, `HIGH`/`SIGNED_OFF` (all four extra fields), `CRITICAL`/`CLOSED`, `HIGH`/`UNDER_REVIEW` with the extra fields still incomplete, `LOW`/`SIGNED_OFF` signed by a site manager. Two are not linked to a daily log. |
 | Affected crews | 7 incident–crew links. |
 | Corrective actions | 6: `OPEN`, `DONE`, `OVERDUE`; one without an assignee. |
-| AI drafts | 3: `ACCEPTED` (linked to the `LOW` slip incident), `PENDING_REVIEW`, `NEEDS_MANUAL_INPUT` (severity and category `NULL`). |
+| AI drafts | 3: `ACCEPTED` (linked to the `LOW` slip incident), `PENDING_REVIEW`, `NEEDS_MANUAL_INPUT` (severity and category `NULL`; V8 sets its `manual_input_reason` to `INCOMPLETE_OUTPUT`). |
 
 Signed-off logs are inserted as `DRAFT`, filled with children, and only then updated to
 `SIGNED_OFF`; the reopened log goes `SIGNED_OFF → REOPENED` with `revision + 1`. The seed therefore

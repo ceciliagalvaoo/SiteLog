@@ -12,8 +12,9 @@ reasoning behind the mapping is in [ADR-0001](../adr/0001-persistence-model.md).
 
 Entities in the code (`hr.algebra.sitelog.<feature>.domain`): `Site`, `Crew`, `AppUser`, `Role`,
 `DailyLog`, `WorkEntry`, `CrewAssignment`, `LogReopenRequest`, `Incident`, `CorrectiveAction`,
-`Notification`, `DomainAction` (`audit.domain`), plus the Envers revision entity
-`AuditRevision` (`common.audit`). `IncidentDraft` is a table only.
+`Notification`, `DomainAction` (`audit.domain`), `IncidentDraft` (`ai.domain`, M3 week 11), plus
+the Envers revision entity `AuditRevision` (`common.audit`). The AI request counter
+`ai_request_usage` is a table without entity (written by one SQL upsert).
 
 ## Aggregates
 
@@ -25,7 +26,7 @@ Entities in the code (`hr.algebra.sitelog.<feature>.domain`): `Site`, `Crew`, `A
 | `Site`, `Crew`, `AppUser` | — | `Role` (`AppUser`), `AppUser` (`Site.manager`) |
 | `Notification` | — | `AppUser` (recipient) |
 | `DomainAction` (append-only, written by the aspect) | — | `AppUser` (actor, optional); the target record by type + id, without foreign key |
-| `IncidentDraft` (table only, entity in M3) | — | `Site`, `AppUser`, `Incident` (after acceptance) |
+| `IncidentDraft` (AI proposal, never an incident by itself) | — | `Site`, `AppUser` (author, reviewer), `Incident` (only after acceptance); affected crews by **name** |
 
 `LogReopenRequest` is deliberately **not** cascaded from `DailyLog`: requests are history and must
 not disappear with an edit of the log. A log that has a reopen request can therefore not be
@@ -157,6 +158,7 @@ erDiagram
     INCIDENT_DRAFT |o--o| INCIDENT : "becomes, after sign-off"
     APP_USER ||--o{ NOTIFICATION : "receives"
     APP_USER |o--o{ DOMAIN_ACTION : "performs"
+    APP_USER ||--o{ AI_REQUEST_USAGE : "counted per day"
 
     ROLE {
         bigint id PK
@@ -188,9 +190,11 @@ erDiagram
         text shift_note "free text written by the site manager"
         varchar severity "nullable, suggested by the AI"
         varchar category "nullable, suggested by the AI"
-        text affected_crews "nullable, suggested by the AI"
+        text affected_crews "nullable, crew names one per line"
         text immediate_action "nullable, suggested by the AI"
+        text rationale "V8: the model's explanation"
         varchar status "PENDING_REVIEW, NEEDS_MANUAL_INPUT, ACCEPTED, REJECTED"
+        varchar manual_input_reason "V8: why NEEDS_MANUAL_INPUT"
         bigint created_by FK "AppUser"
         bigint reviewed_by FK "AppUser, nullable"
         bigint incident_id FK "nullable, unique: set on acceptance"
@@ -200,7 +204,7 @@ erDiagram
     NOTIFICATION {
         bigint id PK
         bigint recipient_id FK "AppUser"
-        varchar type "CORRECTIVE_ACTION_OVERDUE, DAILY_LOG_UNSIGNED, REOPEN_REQUESTED, HIGH_SEVERITY_INCIDENT"
+        varchar type "CORRECTIVE_ACTION_OVERDUE, DAILY_LOG_UNSIGNED, REOPEN_REQUESTED, HIGH_SEVERITY_INCIDENT, AI_DRAFT_CREATED"
         varchar title "not blank"
         varchar body "nullable, free text of rows before V7"
         varchar body_key "V7: message key of the body"
@@ -211,8 +215,8 @@ erDiagram
     }
     DOMAIN_ACTION {
         bigint id PK
-        varchar action "LOG_SIGNED_OFF, LOG_REOPEN_*, INCIDENT_*, CORRECTIVE_ACTION_*"
-        varchar entity_type "DAILY_LOG or INCIDENT"
+        varchar action "LOG_SIGNED_OFF, LOG_REOPEN_*, INCIDENT_*, CORRECTIVE_ACTION_*, INCIDENT_DRAFT_*"
+        varchar entity_type "DAILY_LOG, INCIDENT or INCIDENT_DRAFT"
         bigint entity_id "no FK: survives a deleted target"
         bigint actor_id FK "AppUser, nullable"
         varchar actor_email "nullable"
@@ -220,6 +224,11 @@ erDiagram
         varchar outcome "SUCCESS, REJECTED, DENIED, FAILED"
         int duration_ms
         varchar detail "message key or exception class"
+    }
+    AI_REQUEST_USAGE {
+        bigint user_id PK, FK
+        date usage_date PK "sites' time zone"
+        integer request_count "> 0, atomic upsert before each AI call"
     }
     SITE {
         bigint id PK
@@ -272,6 +281,12 @@ no relation line to `DAILY_LOG` or `INCIDENT` because `entity_id` has no foreign
   `@Audited(targetAuditMode = NOT_AUDITED)`: the audit row keeps the foreign key value only.
 - An `IncidentDraft` never writes to `incident` by itself; an `Incident` is created only
   when a supervisor accepts the draft (see [Incident draft](#incident-draft-ai-output)).
+- `IncidentDraft.affectedCrewNames` is a `List<String>` stored in the text column
+  `affected_crews` by `CrewNamesConverter` (one name per line), not a relation: the draft keeps
+  what was proposed even if a crew is renamed or deactivated; the review form resolves the names
+  to active crews (`crew.name` is unique). `IncidentDraft.incident` is a `@OneToOne(LAZY)` over the
+  unique `incident_id`. State changes go through `propose`, `needsManualInput`, `markAccepted`,
+  `markRejected`, which refuse to change a decided draft.
 
 ## Business rules (confirmed 2026-11-08)
 
@@ -314,7 +329,8 @@ list page and *mark as read* / *mark all as read* / *open*; only the recipient s
 | Type | Created when | Recipients | Status |
 |---|---|---|---|
 | `REOPEN_REQUESTED` | A site manager requests a reopen | Every active `SAFETY_SUPERVISOR` | M3 week 10 |
-| `HIGH_SEVERITY_INCIDENT` | An incident is reported as `HIGH` / `CRITICAL`, or raised to it by an edit | Every active `SAFETY_SUPERVISOR` | M3 week 10 |
+| `HIGH_SEVERITY_INCIDENT` | An incident is reported as `HIGH` / `CRITICAL`, raised to it by an edit, or created from an accepted `HIGH` / `CRITICAL` AI draft | Every active `SAFETY_SUPERVISOR` | M3 week 10 (draft: week 11) |
+| `AI_DRAFT_CREATED` | A site manager's shift note became an AI draft | Every active `SAFETY_SUPERVISOR` | M3 week 11 (V10) |
 | `CORRECTIVE_ACTION_OVERDUE` | Nightly job | Assignee | M4 |
 | `DAILY_LOG_UNSIGNED` | Nightly job | Site manager | M4 |
 
@@ -378,8 +394,8 @@ place since M2 (`@Audited` on the aggregate, revision entity `AuditRevision` wit
 
 ## Roles and capabilities
 
-Confirmed on 2026-11-24. Target capabilities of each role; the AI draft and the compliance
-report get their implementation in M3 week 11 and M4.
+Confirmed on 2026-11-24. Target capabilities of each role; the AI draft is implemented in M3
+week 11, the compliance report follows in M4.
 
 | Role | Can | Cannot |
 |---|---|---|
@@ -418,6 +434,9 @@ signed-in user.
 | Create, edit, delete a corrective action | no | no | yes | no |
 | Mark a corrective action as done | no | if they are its assignee | yes | no |
 | List, create and edit users; activate / deactivate; assign sites | yes | no | no | no |
+| Write a shift note → AI draft (`/assisted-reporting`, `POST /api/v1/incident-drafts`), within the daily cap | no | own sites only | no | no |
+| Read AI drafts and the review queue; own AI usage of the day | yes | yes | yes | yes |
+| Edit, reject or sign an AI draft (signing creates the incident, already signed off) | no | no | yes | no |
 | Own profile: name, preferred language, password | yes | yes | yes | yes |
 | Own notifications: read, mark as read | yes | yes | yes | yes |
 
@@ -464,6 +483,21 @@ Confirmed on 2026-11-24 (AR2). Implemented in `IncidentService` and `CorrectiveA
 | `OPEN` → `OVERDUE` is set by the nightly job (M4), not on read. Moving the due date of an `OVERDUE` action to today or later makes it `OPEN` again. | M4 job; `CorrectiveActionService.update`. |
 | Every change sends the version the user saw; a corrective action change bumps the incident's version. | `IncidentRules.requireVersion`, `OPTIMISTIC_FORCE_INCREMENT` on the incident (409). |
 
+### AI incident drafts
+
+Implemented in M3 week 11 (`IncidentDraftService`, `IncidentDraftReviewService`;
+[ADR-0002](../adr/0002-ai-integration.md)).
+
+| Rule | Where it is checked |
+|---|---|
+| Only the site manager of the site writes a shift note; at most 4000 characters, not blank. | `@PreAuthorize` with `@siteAccess.canManageSite(#siteId)`; `IncidentDraftService` (422). |
+| At most `AI_DAILY_REQUEST_LIMIT` (default 20) AI requests per user per day, counted before the call, also when the provider then fails. | `AiRequestCap` (429), `ai_request_usage` upsert. |
+| The AI output is validated like user input; an invalid, incomplete or missing answer still gives a draft, `NEEDS_MANUAL_INPUT` with the reason. | `IncidentDraftProposalValidator`, `ck_incident_draft_manual_input`. |
+| A draft is never an incident. Only a safety supervisor edits, rejects or signs it, and only while it is open. | `@PreAuthorize("hasRole('SAFETY_SUPERVISOR')")`, status check after `SELECT ... FOR UPDATE` (409 when decided). |
+| Signing creates the incident already `SIGNED_OFF` by the supervisor, reported by the note's author, with every AR2 rule of report + sign-off; draft `ACCEPTED` in the same transaction. | `IncidentService.createSignedOffFromDraft` (422 for missing `HIGH` / `CRITICAL` fields), `ck_incident_draft_incident`, `uk_incident_draft_incident`. |
+| Every active safety supervisor is told about a new draft. | `NotificationPublisher` (`AI_DRAFT_CREATED`). |
+| The review actions are recorded. | `@AuditedAction` (`INCIDENT_DRAFT_UPDATED`, `_REJECTED`, `_ACCEPTED`, `INCIDENT_CREATED_FROM_DRAFT`). |
+
 ### User accounts
 
 | Rule | Where it is checked |
@@ -472,6 +506,7 @@ Confirmed on 2026-11-24 (AR2). Implemented in `IncidentService` and `CorrectiveA
 | An inactive user cannot sign in. The login page shows the same message as for a wrong password, so it does not reveal which e-mails exist. | `AppUserPrincipal.isEnabled()` → Spring Security's authentication provider. |
 | Users are never deleted, only deactivated: daily logs, incidents and audit rows point to them (confirmed 2026-11-24). | `UserService` has no delete operation. |
 | An admin cannot deactivate their own account or change their own role. | `UserService.update` / `setActive`. |
+| Deactivating a user or changing the role ends the user's open sessions; the next request goes to `/login?expired` (API: 401). | `UserSessionExpirer.expireAfterCommit` (after the commit), `SessionRegistry` in `SecurityConfig` (M3 week 11). |
 | Every site has exactly one manager, an active `SITE_MANAGER`. A site leaves a manager only by being assigned to another one, so a user who still manages sites keeps the `SITE_MANAGER` role. | `UserService.assignSites` and `update`, `SiteService`; `site.manager_id NOT NULL`. |
 | Password: at least 12 characters and at most 72 bytes (BCrypt uses only the first 72 bytes). A change needs the current password and a matching confirmation, and must differ from the current one. Stored only as a BCrypt hash. | `PasswordPolicy` (service, also for the future API), `@PasswordLength` on the forms (one message per field). |
 | The preferred language (`en` / `hr`) becomes the UI language at login. | `PreferredLanguageLoginSuccessHandler` (`lang` cookie). |
@@ -557,13 +592,32 @@ No change on a `CLOSED` incident.
 
 ### Incident draft (AI output)
 
+Values of `IncidentDraftStatus`; `ManualInputReason` says why a draft is `NEEDS_MANUAL_INPUT`.
+
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING_REVIEW : AI output is valid
-    [*] --> NEEDS_MANUAL_INPUT : AI output invalid, incomplete or provider unavailable
-    NEEDS_MANUAL_INPUT --> PENDING_REVIEW : supervisor completes the fields
-    PENDING_REVIEW --> ACCEPTED : SAFETY_SUPERVISOR signs, Incident created
-    PENDING_REVIEW --> REJECTED : SAFETY_SUPERVISOR rejects
+    [*] --> PENDING_REVIEW : site manager's note, valid and complete AI output
+    [*] --> NEEDS_MANUAL_INPUT : no incident found, incomplete or invalid output, unknown crew, provider down / 429 / timeout
+    NEEDS_MANUAL_INPUT --> PENDING_REVIEW : supervisor saves a complete draft
+    PENDING_REVIEW --> NEEDS_MANUAL_INPUT : supervisor saves an incomplete draft
+    PENDING_REVIEW --> ACCEPTED : supervisor signs, Incident created SIGNED_OFF (one transaction)
+    NEEDS_MANUAL_INPUT --> ACCEPTED : supervisor completes and signs
+    PENDING_REVIEW --> REJECTED : supervisor rejects
+    NEEDS_MANUAL_INPUT --> REJECTED : supervisor rejects
     ACCEPTED --> [*]
     REJECTED --> [*]
 ```
+
+| Reason (`manual_input_reason`) | Set when |
+|---|---|
+| `PROVIDER_UNAVAILABLE` | network error, 5xx, wrong API key, any unexpected exception of the extractor |
+| `RATE_LIMITED` | the provider answered 429 |
+| `TIMEOUT` | no answer within `AI_TIMEOUT` and its one retry |
+| `INVALID_OUTPUT` | the answer is not the expected JSON |
+| `INCOMPLETE_OUTPUT` | severity, category or immediate action missing or not an allowed value |
+| `UNKNOWN_CREW` | a crew id not in the list given to the model (dropped) |
+| `NO_INCIDENT_DETECTED` | the model answered category `NONE` |
+
+`ACCEPTED` and `REJECTED` are final: every review action on them answers 409, and the entity
+refuses the change as well. Only `SAFETY_SUPERVISOR` moves a draft; the site manager only
+creates it.
