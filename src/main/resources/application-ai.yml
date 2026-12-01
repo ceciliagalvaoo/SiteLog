@@ -1,0 +1,34 @@
+# AI profile: the incident draft uses Anthropic Claude (AnthropicIncidentDraftExtractor) instead of
+# the keyword stub. Activate together with the environment profile, e.g.
+#   SPRING_PROFILES_ACTIVE=prod,ai      (Render)
+#   SPRING_PROFILES_ACTIVE=dev,ai       (local, key in .env)
+# Never used by tests or CI (they run without this profile, i.e. with the stub).
+#
+# ANTHROPIC_API_KEY has no default on purpose: with the ai profile and no key the application
+# does not start, instead of starting and failing on every draft. Without the ai profile the key
+# is not read at all, so production boots with the stub until the key is configured.
+spring:
+  ai:
+    model:
+      # turns the Spring AI Anthropic auto-configuration on (application.yml sets it to none)
+      chat: anthropic
+    anthropic:
+      api-key: ${ANTHROPIC_API_KEY}
+      # Per attempt; with one retry a request takes at most about 2 x timeout before the draft
+      # falls back to manual input.
+      timeout: ${AI_TIMEOUT:20s}
+      # The SDK retries 408/409/429/5xx and connection errors with back-off; 1 = one retry.
+      max-retries: ${AI_MAX_RETRIES:1}
+      chat:
+        options:
+          # Cheapest current model; the answer is a short JSON object.
+          model: ${AI_MODEL:claude-haiku-5-5}
+          # Hard ceiling on output tokens per call (cost). The JSON answer needs about 150-300.
+          max-tokens: ${AI_MAX_TOKENS:600}
+
+sitelog:
+  ai:
+    # Anthropic effort level sent with every call (low | medium | high).
+    effort: ${AI_EFFORT:low}
+    # true: JSON schema enforced by the API (output_config.format); false: schema in the prompt.
+    native-structured-output: ${AI_NATIVE_STRUCTURED_OUTPUT:true}

@@ -43,6 +43,11 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+  ai:
+    model:
+      # No Anthropic client unless the ai profile is active (application-ai.yml): the incident
+      # draft then uses the stub extractor and no API key is needed to start.
+      chat: none
 
 server:
   port: ${PORT:8080}
@@ -63,6 +68,12 @@ sitelog:
   # Dates such as "today's log" and "overdue" are computed in the sites' time zone, not the
   # server's (Render runs in UTC).
   time-zone: Europe/Zagreb
+  # AI incident draft (hr.algebra.sitelog.ai, ADR-0002). Provider settings: application-ai.yml.
+  ai:
+    # Request cap: calls per user per day, counted in ai_request_usage (V8). 0 = feature off.
+    daily-request-limit: ${AI_DAILY_REQUEST_LIMIT:20}
+    # Longest shift note sent to the model (characters); longer notes are refused (422).
+    max-shift-note-length: 4000
 
 # REST API documentation (springdoc-openapi 3.x): only the /api/** controllers are documented.
 # /v3/api-docs and /swagger-ui.html need a signed-in user (anyRequest().authenticated()).

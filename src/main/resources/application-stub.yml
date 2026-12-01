@@ -1,0 +1,8 @@
+# Stub profile: the incident draft uses StubIncidentDraftExtractor (deterministic keyword rules,
+# no network, no API key, no cost). The stub is already the default whenever the ai profile is
+# not active; this file only makes the choice explicit, e.g. SPRING_PROFILES_ACTIVE=dev,stub.
+# The request cap (sitelog.ai.daily-request-limit) applies here too, so it can be demonstrated.
+spring:
+  ai:
+    model:
+      chat: none
