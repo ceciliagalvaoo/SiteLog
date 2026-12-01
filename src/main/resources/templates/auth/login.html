@@ -6,7 +6,8 @@
 
   Posts to POST /login (Spring Security): fields "email" and "password"; th:action adds the CSRF
   token. Query parameters: ?error (wrong credentials or inactive account - one generic message, so
-  the page never tells which e-mails exist) and ?logout (signed out).
+  the page never tells which e-mails exist), ?logout (signed out) and ?expired (the session was
+  ended by an administrator: account deactivated or role changed - SecurityConfig).
   Not inside layout.html: there is no signed-in user yet, so no navigation and no currentUser.
 */-->
 <html xmlns:th="http://www.thymeleaf.org" th:lang="${#locale.language}">
@@ -62,6 +63,9 @@
 			</th:block>
 			<th:block th:if="${param.logout != null}">
 				<div th:replace="~{fragments/flash :: flash('success', #{login.logout.title}, null)}"></div>
+			</th:block>
+			<th:block th:if="${param.expired != null}">
+				<div th:replace="~{fragments/flash :: flash('info', #{login.expired.title}, #{login.expired.body})}"></div>
 			</th:block>
 
 			<form class="form" method="post" th:action="@{/login}" action="/login" th:with="failed=${param.error != null}">

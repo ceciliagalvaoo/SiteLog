@@ -26,6 +26,7 @@ import hr.algebra.sitelog.user.domain.Role;
 import hr.algebra.sitelog.user.domain.RoleName;
 import hr.algebra.sitelog.user.repository.AppUserRepository;
 import hr.algebra.sitelog.user.repository.RoleRepository;
+import hr.algebra.sitelog.user.security.UserSessionExpirer;
 
 /**
  * User administration (Admin) and the user's own profile.
@@ -40,6 +41,10 @@ import hr.algebra.sitelog.user.repository.RoleRepository;
  * <li>assign sites to a site manager ({@code site.manager_id}). A site always has exactly one
  * manager, so a site is taken away from a manager only by assigning it to another one; for the
  * same reason a user who still manages sites keeps the SITE_MANAGER role.</li>
+ * <li>deactivating a user or changing the role ends the user's open sessions (after the
+ * commit, {@link UserSessionExpirer}): the role is copied into the session at login, so without
+ * this a deactivated user would keep working and a demoted one would keep the old rights until
+ * signing out.</li>
  * </ul>
  * Every signed-in user ({@code isAuthenticated()} on the method): own profile, preferred
  * language and password change (current password required, confirmation, length policy).
@@ -83,13 +88,16 @@ public class UserService {
 
 	private final CurrentUserProvider currentUser;
 
+	private final UserSessionExpirer sessionExpirer;
+
 	public UserService(AppUserRepository users, RoleRepository roles, SiteRepository sites,
-			PasswordEncoder passwordEncoder, CurrentUserProvider currentUser) {
+			PasswordEncoder passwordEncoder, CurrentUserProvider currentUser, UserSessionExpirer sessionExpirer) {
 		this.users = users;
 		this.roles = roles;
 		this.sites = sites;
 		this.passwordEncoder = passwordEncoder;
 		this.currentUser = currentUser;
+		this.sessionExpirer = sessionExpirer;
 	}
 
 	// ------------------------------------------------------------------ Admin
@@ -121,7 +129,10 @@ public class UserService {
 		return users.save(user).getId();
 	}
 
-	/** Changes the account; {@code initialPassword} of the command is ignored here. */
+	/**
+	 * Changes the account; {@code initialPassword} of the command is ignored here. Deactivating
+	 * the user or changing the role ends the user's open sessions once the change is committed.
+	 */
 	@Transactional
 	public void update(Long id, UserCommand command) {
 		AppUser user = loadWithRole(id);
@@ -142,6 +153,7 @@ public class UserService {
 				&& !sites.findByManager_IdOrderByNameAsc(id).isEmpty()) {
 			throw new InvalidFieldException("role", ROLE_MANAGES_SITES);
 		}
+		boolean deactivated = user.isActive() && !command.active();
 		user.setEmail(email);
 		user.setFullName(command.fullName().trim());
 		user.setPreferredLanguage(command.preferredLanguage());
@@ -149,9 +161,16 @@ public class UserService {
 		if (roleChanged) {
 			user.setRole(loadRole(command.role()));
 		}
+		if (deactivated || roleChanged) {
+			sessionExpirer.expireAfterCommit(id);
+		}
 	}
 
-	/** Activate / deactivate from the list; returns the user's name for the flash message. */
+	/**
+	 * Activate / deactivate from the list; returns the user's name for the flash message. A
+	 * deactivation also ends the user's open sessions once it is committed: the next request of
+	 * that user goes to the login page.
+	 */
 	@Transactional
 	public String setActive(Long id, boolean active) {
 		AppUser user = loadWithRole(id);
@@ -159,6 +178,9 @@ public class UserService {
 			throw new InvalidTransitionException(SELF_DEACTIVATE_FLASH, "user " + id + " cannot deactivate itself");
 		}
 		user.setActive(active);
+		if (!active) {
+			sessionExpirer.expireAfterCommit(id);
+		}
 		return user.getFullName();
 	}
 

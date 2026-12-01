@@ -4,9 +4,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.core.session.SessionRegistry;
+import org.springframework.security.core.session.SessionRegistryImpl;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.session.HttpSessionEventPublisher;
 import org.springframework.web.servlet.LocaleResolver;
 
 import hr.algebra.sitelog.api.security.ApiRequests;
@@ -33,6 +36,11 @@ import hr.algebra.sitelog.user.security.PreferredLanguageLoginSuccessHandler;
  * out); it invalidates the session and goes to {@code /login?logout}.</li>
  * <li><b>CSRF</b> stays on (default): every Thymeleaf form with {@code th:action} gets the
  * hidden {@code _csrf} field automatically.</li>
+ * <li><b>Session registry</b>: every login is recorded in the {@link SessionRegistry}, so
+ * {@code UserSessionExpirer} can end the sessions of a user the admin deactivated or gave
+ * another role. The {@code ConcurrentSessionFilter} checks the mark on each request: a screen
+ * goes to {@code /login?expired}, {@code /api/**} gets 401 ProblemDetail. No limit on the
+ * number of sessions per user ({@code maximumSessions(-1)}).</li>
  * </ul>
  */
 @Configuration(proxyBeanMethods = false)
@@ -40,8 +48,12 @@ public class SecurityConfig {
 
 	public static final String LOGIN_PAGE = "/login";
 
+	/** Where a screen request on a session ended by the admin goes (the page shows why). */
+	public static final String SESSION_EXPIRED_URL = LOGIN_PAGE + "?expired";
+
 	@Bean
-	SecurityFilterChain securityFilterChain(HttpSecurity http, LocaleResolver localeResolver) throws Exception {
+	SecurityFilterChain securityFilterChain(HttpSecurity http, LocaleResolver localeResolver,
+			SessionRegistry sessionRegistry) throws Exception {
 		http
 			.authorizeHttpRequests(auth -> auth
 				.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
@@ -69,11 +81,39 @@ public class SecurityConfig {
 				.invalidateHttpSession(true)
 				.deleteCookies("JSESSIONID")
 				.permitAll())
+			.sessionManagement(session -> session
+				.sessionConcurrency(concurrency -> concurrency
+					.maximumSessions(-1)
+					.sessionRegistry(sessionRegistry)
+					.expiredSessionStrategy(ApiSecurityHandlers.expiredSessionStrategy(SESSION_EXPIRED_URL))))
 			// /api/**: 401 / 403 as ProblemDetail instead of the login redirect and the HTML error page
 			.exceptionHandling(ex -> ex
 				.authenticationEntryPoint(ApiSecurityHandlers.authenticationEntryPoint(LOGIN_PAGE))
 				.accessDeniedHandler(ApiSecurityHandlers.accessDeniedHandler()));
 		return http.build();
+	}
+
+	/**
+	 * In-memory registry of the open sessions (principal -> session ids). It lives in the same JVM
+	 * as the sessions themselves (Tomcat keeps them in memory, one Render instance), so it never
+	 * knows less than the server does. Several instances would need a shared store (Spring
+	 * Session JDBC / Redis) for both.
+	 */
+	@Bean
+	SessionRegistry sessionRegistry() {
+		return new SessionRegistryImpl();
+	}
+
+	/**
+	 * Turns the servlet container's session events into Spring events. Without it the registry
+	 * never hears that a session timed out or was invalidated by a logout and keeps the entry
+	 * forever (a memory leak); it also follows the session id change of the session-fixation
+	 * protection at login. Spring Boot registers a {@code HttpSessionListener} bean with the
+	 * embedded Tomcat.
+	 */
+	@Bean
+	HttpSessionEventPublisher httpSessionEventPublisher() {
+		return new HttpSessionEventPublisher();
 	}
 
 	/**

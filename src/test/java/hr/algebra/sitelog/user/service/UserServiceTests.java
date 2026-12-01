@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -35,6 +36,7 @@ import hr.algebra.sitelog.user.domain.AppUser;
 import hr.algebra.sitelog.user.domain.RoleName;
 import hr.algebra.sitelog.user.repository.AppUserRepository;
 import hr.algebra.sitelog.user.repository.RoleRepository;
+import hr.algebra.sitelog.user.security.UserSessionExpirer;
 
 @ExtendWith(MockitoExtension.class)
 class UserServiceTests {
@@ -58,11 +60,14 @@ class UserServiceTests {
 	@Mock
 	CurrentUserProvider currentUser;
 
+	@Mock
+	UserSessionExpirer sessionExpirer;
+
 	UserService service;
 
 	@BeforeEach
 	void setUp() {
-		service = new UserService(users, roles, sites, passwordEncoder, currentUser);
+		service = new UserService(users, roles, sites, passwordEncoder, currentUser, sessionExpirer);
 	}
 
 	private void signedInAs(Long id) {
@@ -200,6 +205,53 @@ class UserServiceTests {
 		assertThat(inspector.getRole().getName()).isEqualTo(RoleName.SAFETY_SUPERVISOR);
 		assertThat(inspector.isActive()).isFalse();
 		assertThat(inspector.getPreferredLanguage()).isEqualTo("hr");
+		verify(sessionExpirer).expireAfterCommit(5L);
+	}
+
+	@Test
+	void update_roleChangeOfAnActiveUser_endsTheUsersSessions() {
+		AppUser inspector = user(5L, "Tomislav Novak", RoleName.INSPECTOR, true);
+		when(users.findWithRoleById(5L)).thenReturn(Optional.of(inspector));
+		when(roles.findByName(RoleName.SAFETY_SUPERVISOR)).thenReturn(Optional.of(role(RoleName.SAFETY_SUPERVISOR)));
+		signedInAs(ADMIN_ID);
+
+		service.update(5L, command("tomislav@sitelog.test", RoleName.SAFETY_SUPERVISOR, true, null));
+
+		verify(sessionExpirer).expireAfterCommit(5L);
+	}
+
+	@Test
+	void update_deactivationWithoutRoleChange_endsTheUsersSessions() {
+		AppUser inspector = user(5L, "Tomislav Novak", RoleName.INSPECTOR, true);
+		when(users.findWithRoleById(5L)).thenReturn(Optional.of(inspector));
+		signedInAs(ADMIN_ID);
+
+		service.update(5L, command("tomislav@sitelog.test", RoleName.INSPECTOR, false, null));
+
+		verify(sessionExpirer).expireAfterCommit(5L);
+	}
+
+	@Test
+	void update_nameEmailOrLanguageOnly_keepsTheSessions() {
+		AppUser inspector = user(5L, "Tomislav Novak", RoleName.INSPECTOR, true);
+		when(users.findWithRoleById(5L)).thenReturn(Optional.of(inspector));
+		signedInAs(ADMIN_ID);
+
+		service.update(5L, command("tomislav.novak@sitelog.test", RoleName.INSPECTOR, true, null));
+
+		verifyNoInteractions(sessionExpirer);
+	}
+
+	@Test
+	void update_refusedChange_endsNoSession() {
+		AppUser manager = user(7L, "Marko Kovacevic", RoleName.SITE_MANAGER, true);
+		when(users.findWithRoleById(7L)).thenReturn(Optional.of(manager));
+		when(sites.findByManager_IdOrderByNameAsc(7L)).thenReturn(List.of(site(3L, "ZG-01", manager)));
+		signedInAs(ADMIN_ID);
+
+		fieldError(() -> service.update(7L, command("marko@sitelog.test", RoleName.INSPECTOR, false, null)));
+
+		verifyNoInteractions(sessionExpirer);
 	}
 
 	@Test
@@ -251,6 +303,7 @@ class UserServiceTests {
 
 		assertThat(service.setActive(5L, false)).isEqualTo("Tomislav Novak");
 		assertThat(inspector.isActive()).isFalse();
+		verify(sessionExpirer).expireAfterCommit(5L);
 	}
 
 	@Test
@@ -261,6 +314,7 @@ class UserServiceTests {
 		service.setActive(5L, true);
 
 		assertThat(inspector.isActive()).isTrue();
+		verifyNoInteractions(sessionExpirer);
 	}
 
 	@Test
@@ -270,6 +324,7 @@ class UserServiceTests {
 
 		assertThatThrownBy(() -> service.setActive(ADMIN_ID, false)).isInstanceOf(InvalidTransitionException.class)
 			.extracting("messageKey").isEqualTo(UserService.SELF_DEACTIVATE_FLASH);
+		verifyNoInteractions(sessionExpirer);
 	}
 
 	// ------------------------------------------------------------------ site assignment
