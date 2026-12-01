@@ -305,6 +305,27 @@ class LogReopenServiceTests {
 	}
 
 	@Test
+	void getRequest_returnsTheRequestOfThatLogWithTheDecider() {
+		LogReopenRequest decided = withId(new LogReopenRequest(signedLog(), "Old", manager, NOW.minusSeconds(7200)),
+				REQUEST_ID);
+		decided.decide(ReopenStatus.APPROVED, supervisor, NOW.minusSeconds(3600), "Ok");
+		when(reopenRequests.findByIdAndDailyLog_Id(REQUEST_ID, LOG_ID)).thenReturn(Optional.of(decided));
+
+		ReopenRequestView view = service.getRequest(LOG_ID, REQUEST_ID);
+
+		assertThat(view.id()).isEqualTo(REQUEST_ID);
+		assertThat(view.status()).isEqualTo(ReopenStatus.APPROVED);
+		assertThat(view.decidedByName()).isEqualTo("Ivana Babic");
+	}
+
+	@Test
+	void getRequest_ofAnotherLogOrUnknown_isNotFound() {
+		when(reopenRequests.findByIdAndDailyLog_Id(REQUEST_ID, 77L)).thenReturn(Optional.empty());
+
+		assertThatThrownBy(() -> service.getRequest(77L, REQUEST_ID)).isInstanceOf(NotFoundException.class);
+	}
+
+	@Test
 	void pendingRequests_listsTheQueueWithSiteAndRequester() {
 		DailyLog log = signedLog();
 		when(reopenRequests.findByStatusOrderByRequestedAtAsc(ReopenStatus.PENDING)).thenReturn(List.of(pending(log)));

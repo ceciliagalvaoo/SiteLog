@@ -5,6 +5,7 @@ import java.time.OffsetDateTime;
 
 import hr.algebra.sitelog.incident.domain.CorrectiveActionStatus;
 import hr.algebra.sitelog.incident.service.CorrectiveActionView;
+import hr.algebra.sitelog.incident.service.VersionedCorrectiveAction;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /** A corrective action with the version of its incident (the aggregate root every change must send back). */
@@ -20,6 +21,10 @@ public record CorrectiveActionResponse(
 		@Schema(description = "OVERDUE, or still OPEN after its due date") boolean overdue,
 		@Schema(description = "Current version of the incident: send it as incidentVersion on the next change")
 		Long incidentVersion) {
+
+	static CorrectiveActionResponse of(VersionedCorrectiveAction versioned) {
+		return of(versioned.action(), versioned.incidentVersion());
+	}
 
 	static CorrectiveActionResponse of(CorrectiveActionView action, Long incidentVersion) {
 		return new CorrectiveActionResponse(action.id(), action.description(), action.assigneeId(),

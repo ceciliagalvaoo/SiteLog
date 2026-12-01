@@ -96,7 +96,7 @@ class ReopenApiControllerTests extends WebSliceTest {
 	@Test
 	void request_is201WithLocation() throws Exception {
 		when(reopenService.request(42L, 4L, "Hours entered twice")).thenReturn(8L);
-		when(reopenService.history(42L)).thenReturn(List.of(pending(8L)));
+		when(reopenService.getRequest(42L, 8L)).thenReturn(pending(8L));
 
 		mvc.perform(post("/api/v1/daily-logs/42/reopen-requests").with(csrf()).contentType(MediaType.APPLICATION_JSON)
 			.content("{\"version\":4,\"reason\":\"Hours entered twice\"}"))
@@ -139,7 +139,7 @@ class ReopenApiControllerTests extends WebSliceTest {
 	@Test
 	@WithMockUser(roles = "SAFETY_SUPERVISOR")
 	void approve_withoutBody_is200WithTheDecision() throws Exception {
-		when(reopenService.history(42L)).thenReturn(List.of(decided(8L, ReopenStatus.APPROVED, null)));
+		when(reopenService.getRequest(42L, 8L)).thenReturn(decided(8L, ReopenStatus.APPROVED, null));
 
 		mvc.perform(post("/api/v1/daily-logs/42/reopen-requests/8/approve").with(csrf()))
 			.andExpect(status().isOk())
@@ -163,7 +163,7 @@ class ReopenApiControllerTests extends WebSliceTest {
 	@Test
 	@WithMockUser(roles = "SAFETY_SUPERVISOR")
 	void reject_is200_andWithoutReason_is400() throws Exception {
-		when(reopenService.history(42L)).thenReturn(List.of(decided(8L, ReopenStatus.REJECTED, "Hours match")));
+		when(reopenService.getRequest(42L, 8L)).thenReturn(decided(8L, ReopenStatus.REJECTED, "Hours match"));
 
 		mvc.perform(post("/api/v1/daily-logs/42/reopen-requests/8/reject").with(csrf())
 			.contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"Hours match\"}"))

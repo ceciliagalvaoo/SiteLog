@@ -17,11 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import hr.algebra.sitelog.api.docs.ApiDocs;
-import hr.algebra.sitelog.common.exception.NotFoundException;
-import hr.algebra.sitelog.incident.domain.CorrectiveAction;
 import hr.algebra.sitelog.incident.service.CorrectiveActionService;
-import hr.algebra.sitelog.incident.service.IncidentDetails;
-import hr.algebra.sitelog.incident.service.IncidentService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.headers.Header;
@@ -36,8 +32,10 @@ import io.swagger.v3.oas.annotations.tags.Tag;
  * {@link CorrectiveActionService}), so the body carries {@code incidentVersion} and the response
  * returns the new one - the same contract as work entries of a daily log.
  *
- * <p>Reads go through {@link IncidentService#getDetail} (any signed-in user, the actions are
- * loaded with the incident in one query); the collection is bounded and not paged.
+ * <p>Reads go through {@link CorrectiveActionService#listActions} / {@link CorrectiveActionService#getAction}
+ * (any signed-in user, the actions are loaded with the incident in one query); the collection is
+ * bounded and not paged. After a change the response is that same protected read: the write
+ * transaction has committed by then, so it carries the incremented {@code incidentVersion}.
  */
 @RestController
 @RequestMapping("/api/v1/incidents/{incidentId}/corrective-actions")
@@ -49,11 +47,8 @@ public class CorrectiveActionApiController {
 
 	private final CorrectiveActionService actionService;
 
-	private final IncidentService incidentService;
-
-	public CorrectiveActionApiController(CorrectiveActionService actionService, IncidentService incidentService) {
+	public CorrectiveActionApiController(CorrectiveActionService actionService) {
 		this.actionService = actionService;
-		this.incidentService = incidentService;
 	}
 
 	@GetMapping
@@ -62,10 +57,7 @@ public class CorrectiveActionApiController {
 	@ApiResponse(responseCode = "404", description = "No incident with this id",
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.NOT_FOUND)))
 	public List<CorrectiveActionResponse> list(@PathVariable Long incidentId) {
-		IncidentDetails incident = incidentService.getDetail(incidentId);
-		return incident.correctiveActions().stream()
-			.map(action -> CorrectiveActionResponse.of(action, incident.version()))
-			.toList();
+		return actionService.listActions(incidentId).stream().map(CorrectiveActionResponse::of).toList();
 	}
 
 	@GetMapping("/{id}")
@@ -162,12 +154,7 @@ public class CorrectiveActionApiController {
 
 	/** The action plus the incident's current version (incremented by the change just committed). */
 	private CorrectiveActionResponse response(Long incidentId, Long id) {
-		IncidentDetails incident = incidentService.getDetail(incidentId);
-		return incident.correctiveActions().stream()
-			.filter(action -> action.id().equals(id))
-			.findFirst()
-			.map(action -> CorrectiveActionResponse.of(action, incident.version()))
-			.orElseThrow(() -> new NotFoundException(CorrectiveAction.class, id));
+		return CorrectiveActionResponse.of(actionService.getAction(incidentId, id));
 	}
 
 }

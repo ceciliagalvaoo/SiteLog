@@ -91,6 +91,31 @@ public class CorrectiveActionService {
 		return CorrectiveActionView.of(action, LocalDate.now(clock), clock.getZone());
 	}
 
+	/**
+	 * Every action of the incident with the incident's current version (REST list; any
+	 * signed-in user, like the incident detail). One query: the incident with its actions.
+	 */
+	public List<VersionedCorrectiveAction> listActions(Long incidentId) {
+		Incident incident = incidents.findDetailById(incidentId)
+			.orElseThrow(() -> new NotFoundException(Incident.class, incidentId));
+		LocalDate today = LocalDate.now(clock);
+		return incident.getCorrectiveActions().stream()
+			.map(action -> versioned(action, incident, today))
+			.toList();
+	}
+
+	/**
+	 * One action of the incident with the incident's current version (any signed-in user; DONE
+	 * actions included). Called after a change has committed, it returns the version the
+	 * OPTIMISTIC_FORCE_INCREMENT of that change produced - the one the client must send next.
+	 * @throws NotFoundException no such incident, or the action is not one of its actions (404)
+	 */
+	public VersionedCorrectiveAction getAction(Long incidentId, Long actionId) {
+		Incident incident = incidents.findDetailById(incidentId)
+			.orElseThrow(() -> new NotFoundException(Incident.class, incidentId));
+		return versioned(actionOf(incident, actionId), incident, LocalDate.now(clock));
+	}
+
 	/** Active site managers and safety supervisors, by name, for the assignee select. */
 	public List<UserOption> assigneeOptions() {
 		return users.findByRole_NameInAndActiveTrueOrderByFullNameAsc(ASSIGNEE_ROLES).stream()
@@ -162,6 +187,11 @@ public class CorrectiveActionService {
 		IncidentRules.requireVersion(incident, incidentVersion);
 		requireNotClosed(incident);
 		return incident;
+	}
+
+	private VersionedCorrectiveAction versioned(CorrectiveAction action, Incident incident, LocalDate today) {
+		return new VersionedCorrectiveAction(CorrectiveActionView.of(action, today, clock.getZone()),
+				incident.getVersion());
 	}
 
 	private static CorrectiveAction actionOf(Incident incident, Long actionId) {

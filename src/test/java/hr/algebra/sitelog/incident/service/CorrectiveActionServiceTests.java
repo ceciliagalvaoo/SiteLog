@@ -233,6 +233,47 @@ class CorrectiveActionServiceTests {
 	}
 
 	@Test
+	void getAction_returnsAnyActionWithTheIncidentVersion_includingADoneOne() {
+		action(1L, incident, CorrectiveActionStatus.DONE, TODAY.minusDays(1), manager);
+
+		VersionedCorrectiveAction read = service.getAction(INCIDENT_ID, 1L);
+
+		assertThat(read.incidentVersion()).isEqualTo(5L);
+		assertThat(read.action().id()).isEqualTo(1L);
+		assertThat(read.action().done()).isTrue();
+		assertThat(read.action().completedAt()).isNotNull();
+	}
+
+	@Test
+	void getAction_ofAnActionOfAnotherIncidentOrAnUnknownIncident_isNotFound() {
+		when(incidents.findDetailById(99L)).thenReturn(Optional.empty());
+
+		assertThatThrownBy(() -> service.getAction(INCIDENT_ID, 77L)).isInstanceOf(NotFoundException.class);
+		assertThatThrownBy(() -> service.getAction(99L, 1L)).isInstanceOf(NotFoundException.class);
+	}
+
+	@Test
+	void listActions_returnsEveryActionWithTheIncidentVersion() {
+		action(1L, incident, CorrectiveActionStatus.OPEN, TODAY.minusDays(1), null);
+		action(2L, incident, CorrectiveActionStatus.DONE, TODAY, manager);
+
+		List<VersionedCorrectiveAction> read = service.listActions(INCIDENT_ID);
+
+		assertThat(read).extracting(VersionedCorrectiveAction::incidentVersion).containsOnly(5L);
+		assertThat(read).extracting(item -> item.action().id()).containsExactlyInAnyOrder(1L, 2L);
+		assertThat(read).filteredOn(item -> item.action().id().equals(1L))
+			.singleElement()
+			.satisfies(item -> assertThat(item.action().overdue()).isTrue());
+	}
+
+	@Test
+	void listActions_ofAnUnknownIncident_isNotFound() {
+		when(incidents.findDetailById(99L)).thenReturn(Optional.empty());
+
+		assertThatThrownBy(() -> service.listActions(99L)).isInstanceOf(NotFoundException.class);
+	}
+
+	@Test
 	void incidentForActions_returnsTheHeaderWithTheCurrentVersion() {
 		IncidentHeader header = service.incidentForActions(INCIDENT_ID);
 

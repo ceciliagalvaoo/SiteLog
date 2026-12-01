@@ -102,6 +102,16 @@ public class LogReopenService {
 			.toList();
 	}
 
+	/**
+	 * One reopen request of a log, with requester and decider (any signed-in user, like the history).
+	 * @throws NotFoundException no such request on this log (404)
+	 */
+	public ReopenRequestView getRequest(Long dailyLogId, Long requestId) {
+		return reopenRequests.findByIdAndDailyLog_Id(requestId, dailyLogId)
+			.map(request -> ReopenRequestView.of(request, clock.getZone()))
+			.orElseThrow(() -> new NotFoundException(LogReopenRequest.class, requestId));
+	}
+
 	/** The supervisor's queue: pending requests on all sites, oldest first (decided 24/11: supervisors only). */
 	@PreAuthorize("hasRole('SAFETY_SUPERVISOR')")
 	public List<PendingReopenItem> pendingRequests() {

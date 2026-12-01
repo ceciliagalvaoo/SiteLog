@@ -19,6 +19,10 @@ public interface LogReopenRequestRepository extends JpaRepository<LogReopenReque
 	@EntityGraph(attributePaths = { "requestedBy", "approvedBy" })
 	List<LogReopenRequest> findByDailyLog_IdOrderByRequestedAtDesc(Long dailyLogId);
 
+	/** One request of a log (REST read of a single request), with the people involved. */
+	@EntityGraph(attributePaths = { "requestedBy", "approvedBy" })
+	Optional<LogReopenRequest> findByIdAndDailyLog_Id(Long id, Long dailyLogId);
+
 	/** The open request of a log, if any (at most one, {@code uk_log_reopen_request_pending}). */
 	@EntityGraph(attributePaths = { "dailyLog", "requestedBy" })
 	Optional<LogReopenRequest> findByDailyLog_IdAndStatus(Long dailyLogId, ReopenStatus status);

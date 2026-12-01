@@ -1,7 +1,7 @@
 package hr.algebra.sitelog.api.incident;
 
 import static hr.algebra.sitelog.api.incident.IncidentApiFixtures.ACTION_BODY;
-import static hr.algebra.sitelog.api.incident.IncidentApiFixtures.incident;
+import static hr.algebra.sitelog.api.incident.IncidentApiFixtures.action;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -37,11 +37,11 @@ import hr.algebra.sitelog.common.exception.InvalidFieldException;
 import hr.algebra.sitelog.common.exception.InvalidTransitionException;
 import hr.algebra.sitelog.common.exception.NotFoundException;
 import hr.algebra.sitelog.incident.domain.Incident;
-import hr.algebra.sitelog.incident.domain.IncidentStatus;
-import hr.algebra.sitelog.incident.domain.Severity;
+import hr.algebra.sitelog.incident.domain.CorrectiveAction;
+import hr.algebra.sitelog.incident.domain.CorrectiveActionStatus;
 import hr.algebra.sitelog.incident.service.CorrectiveActionCommand;
 import hr.algebra.sitelog.incident.service.CorrectiveActionService;
-import hr.algebra.sitelog.incident.service.IncidentService;
+import hr.algebra.sitelog.incident.service.VersionedCorrectiveAction;
 import hr.algebra.sitelog.support.WebSliceConfig;
 import hr.algebra.sitelog.support.WebSliceTest;
 
@@ -55,12 +55,11 @@ class CorrectiveActionApiControllerTests extends WebSliceTest {
 	@MockitoBean
 	CorrectiveActionService actionService;
 
-	@MockitoBean
-	IncidentService incidentService;
-
+	/** The protected read of the service: action 5 of incident 12, with the incident at {@code version}. */
 	private void incidentAtVersion(long version) {
-		when(incidentService.getDetail(12L))
-			.thenReturn(incident(12L, Severity.HIGH, IncidentStatus.SIGNED_OFF, version, List.of()));
+		VersionedCorrectiveAction five = new VersionedCorrectiveAction(action(5L, CorrectiveActionStatus.OPEN), version);
+		when(actionService.listActions(12L)).thenReturn(List.of(five));
+		when(actionService.getAction(12L, 5L)).thenReturn(five);
 	}
 
 	@Test
@@ -76,10 +75,10 @@ class CorrectiveActionApiControllerTests extends WebSliceTest {
 
 	@Test
 	void get_unknownActionOrIncident_is404() throws Exception {
-		incidentAtVersion(3);
+		when(actionService.getAction(12L, 99L)).thenThrow(new NotFoundException(CorrectiveAction.class, 99L));
 		mvc.perform(get(BASE + "/99")).andExpect(status().isNotFound());
 
-		when(incidentService.getDetail(98L)).thenThrow(new NotFoundException(Incident.class, 98L));
+		when(actionService.listActions(98L)).thenThrow(new NotFoundException(Incident.class, 98L));
 		mvc.perform(get("/api/v1/incidents/98/corrective-actions")).andExpect(status().isNotFound());
 	}
 

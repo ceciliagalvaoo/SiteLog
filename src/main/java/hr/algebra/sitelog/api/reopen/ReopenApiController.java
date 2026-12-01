@@ -14,8 +14,6 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import hr.algebra.sitelog.api.docs.ApiDocs;
-import hr.algebra.sitelog.common.exception.NotFoundException;
-import hr.algebra.sitelog.dailylog.domain.LogReopenRequest;
 import hr.algebra.sitelog.dailylog.service.DailyLogHistoryService;
 import hr.algebra.sitelog.dailylog.service.DailyLogService;
 import hr.algebra.sitelog.dailylog.service.LogReopenService;
@@ -161,11 +159,7 @@ public class ReopenApiController {
 	}
 
 	private ReopenRequestResponse response(Long dailyLogId, Long requestId) {
-		return reopenService.history(dailyLogId).stream()
-			.filter(request -> request.id().equals(requestId))
-			.findFirst()
-			.map(request -> ReopenRequestResponse.of(dailyLogId, request))
-			.orElseThrow(() -> new NotFoundException(LogReopenRequest.class, requestId));
+		return ReopenRequestResponse.of(dailyLogId, reopenService.getRequest(dailyLogId, requestId));
 	}
 
 }
