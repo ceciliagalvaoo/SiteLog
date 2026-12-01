@@ -102,14 +102,24 @@ public class LogReopenService {
 <span class="fc" id="L102">			.toList();</span>
 	}
 
+	/**
+	 * One reopen request of a log, with requester and decider (any signed-in user, like the history).
+	 * @throws NotFoundException no such request on this log (404)
+	 */
+	public ReopenRequestView getRequest(Long dailyLogId, Long requestId) {
+<span class="fc" id="L110">		return reopenRequests.findByIdAndDailyLog_Id(requestId, dailyLogId)</span>
+<span class="fc" id="L111">			.map(request -&gt; ReopenRequestView.of(request, clock.getZone()))</span>
+<span class="fc" id="L112">			.orElseThrow(() -&gt; new NotFoundException(LogReopenRequest.class, requestId));</span>
+	}
+
 	/** The supervisor's queue: pending requests on all sites, oldest first (decided 24/11: supervisors only). */
 	@PreAuthorize(&quot;hasRole('SAFETY_SUPERVISOR')&quot;)
 	public List&lt;PendingReopenItem&gt; pendingRequests() {
-<span class="fc" id="L108">		return reopenRequests.findByStatusOrderByRequestedAtAsc(ReopenStatus.PENDING).stream()</span>
-<span class="fc" id="L109">			.map(r -&gt; new PendingReopenItem(r.getId(), r.getDailyLog().getId(), r.getDailyLog().getSite().getCode(),</span>
-<span class="fc" id="L110">					r.getDailyLog().getSite().getName(), r.getDailyLog().getLogDate(), r.getReason(),</span>
-<span class="fc" id="L111">					r.getRequestedBy().getFullName(), r.getRequestedAt().atZone(clock.getZone())))</span>
-<span class="fc" id="L112">			.toList();</span>
+<span class="fc" id="L118">		return reopenRequests.findByStatusOrderByRequestedAtAsc(ReopenStatus.PENDING).stream()</span>
+<span class="fc" id="L119">			.map(r -&gt; new PendingReopenItem(r.getId(), r.getDailyLog().getId(), r.getDailyLog().getSite().getCode(),</span>
+<span class="fc" id="L120">					r.getDailyLog().getSite().getName(), r.getDailyLog().getLogDate(), r.getReason(),</span>
+<span class="fc" id="L121">					r.getRequestedBy().getFullName(), r.getRequestedAt().atZone(clock.getZone())))</span>
+<span class="fc" id="L122">			.toList();</span>
 	}
 
 	/**
@@ -120,22 +130,22 @@ public class LogReopenService {
 	@AuditedAction(DomainActionType.LOG_REOPEN_REQUESTED)
 	@Transactional
 	public Long request(Long dailyLogId, Long expectedVersion, String reason) {
-<span class="fc" id="L123">		DailyLog log = dailyLogs.findWithSiteById(dailyLogId)</span>
-<span class="fc" id="L124">			.orElseThrow(() -&gt; new NotFoundException(DailyLog.class, dailyLogId));</span>
-<span class="fc" id="L125">		DailyLogRules.requireVersion(log, expectedVersion);</span>
-<span class="fc bfc" id="L126" title="All 2 branches covered.">		if (log.getStatus() != LogStatus.SIGNED_OFF) {</span>
-<span class="fc" id="L127">			throw new InvalidTransitionException(NOT_SIGNED_OFF, &quot;daily_log &quot; + dailyLogId + &quot; is &quot; + log.getStatus());</span>
+<span class="fc" id="L133">		DailyLog log = dailyLogs.findWithSiteById(dailyLogId)</span>
+<span class="fc" id="L134">			.orElseThrow(() -&gt; new NotFoundException(DailyLog.class, dailyLogId));</span>
+<span class="fc" id="L135">		DailyLogRules.requireVersion(log, expectedVersion);</span>
+<span class="fc bfc" id="L136" title="All 2 branches covered.">		if (log.getStatus() != LogStatus.SIGNED_OFF) {</span>
+<span class="fc" id="L137">			throw new InvalidTransitionException(NOT_SIGNED_OFF, &quot;daily_log &quot; + dailyLogId + &quot; is &quot; + log.getStatus());</span>
 		}
-<span class="fc bfc" id="L129" title="All 2 branches covered.">		if (reopenRequests.existsByDailyLog_IdAndStatus(dailyLogId, ReopenStatus.PENDING)) {</span>
-<span class="fc" id="L130">			throw new InvalidTransitionException(ALREADY_PENDING, &quot;daily_log &quot; + dailyLogId + &quot; has a pending request&quot;);</span>
+<span class="fc bfc" id="L139" title="All 2 branches covered.">		if (reopenRequests.existsByDailyLog_IdAndStatus(dailyLogId, ReopenStatus.PENDING)) {</span>
+<span class="fc" id="L140">			throw new InvalidTransitionException(ALREADY_PENDING, &quot;daily_log &quot; + dailyLogId + &quot; has a pending request&quot;);</span>
 		}
-<span class="fc" id="L132">		String text = requireText(reason, &quot;reason&quot;, REASON_REQUIRED);</span>
-<span class="fc" id="L133">		CurrentUser requester = currentUser.currentUser();</span>
-<span class="fc" id="L134">		LogReopenRequest request = reopenRequests.save(new LogReopenRequest(log, text,</span>
-<span class="fc" id="L135">				users.getReferenceById(requester.id()), Instant.now(clock)));</span>
-<span class="fc" id="L136">		notifications.notifyRole(RoleName.SAFETY_SUPERVISOR, NotificationType.REOPEN_REQUESTED,</span>
-<span class="fc" id="L137">				&quot;/daily-logs/&quot; + dailyLogId, log.getSite().getCode(), log.getLogDate(), requester.fullName());</span>
-<span class="fc" id="L138">		return request.getId();</span>
+<span class="fc" id="L142">		String text = requireText(reason, &quot;reason&quot;, REASON_REQUIRED);</span>
+<span class="fc" id="L143">		CurrentUser requester = currentUser.currentUser();</span>
+<span class="fc" id="L144">		LogReopenRequest request = reopenRequests.save(new LogReopenRequest(log, text,</span>
+<span class="fc" id="L145">				users.getReferenceById(requester.id()), Instant.now(clock)));</span>
+<span class="fc" id="L146">		notifications.notifyRole(RoleName.SAFETY_SUPERVISOR, NotificationType.REOPEN_REQUESTED,</span>
+<span class="fc" id="L147">				&quot;/daily-logs/&quot; + dailyLogId, log.getSite().getCode(), log.getLogDate(), requester.fullName());</span>
+<span class="fc" id="L148">		return request.getId();</span>
 	}
 
 	/**
@@ -146,51 +156,51 @@ public class LogReopenService {
 	@AuditedAction(DomainActionType.LOG_REOPEN_APPROVED)
 	@Transactional
 	public void approve(Long dailyLogId, Long requestId, String note) {
-<span class="fc" id="L149">		LogReopenRequest request = pendingRequest(dailyLogId, requestId);</span>
-<span class="pc" id="L150">		DailyLog log = dailyLogs.findById(dailyLogId).orElseThrow(() -&gt; new NotFoundException(DailyLog.class, dailyLogId));</span>
-<span class="fc bfc" id="L151" title="All 2 branches covered.">		if (log.getStatus() != LogStatus.SIGNED_OFF) {</span>
-<span class="fc" id="L152">			throw new InvalidTransitionException(NOT_SIGNED_OFF, &quot;daily_log &quot; + dailyLogId + &quot; is &quot; + log.getStatus());</span>
+<span class="fc" id="L159">		LogReopenRequest request = pendingRequest(dailyLogId, requestId);</span>
+<span class="pc" id="L160">		DailyLog log = dailyLogs.findById(dailyLogId).orElseThrow(() -&gt; new NotFoundException(DailyLog.class, dailyLogId));</span>
+<span class="fc bfc" id="L161" title="All 2 branches covered.">		if (log.getStatus() != LogStatus.SIGNED_OFF) {</span>
+<span class="fc" id="L162">			throw new InvalidTransitionException(NOT_SIGNED_OFF, &quot;daily_log &quot; + dailyLogId + &quot; is &quot; + log.getStatus());</span>
 		}
 		// the only change the V3 lock trigger lets through on a SIGNED_OFF row
-<span class="fc" id="L155">		log.setStatus(LogStatus.REOPENED);</span>
-<span class="fc" id="L156">		log.setRevision(log.getRevision() + 1);</span>
-<span class="fc" id="L157">		request.decide(ReopenStatus.APPROVED, users.getReferenceById(currentUser.currentUserId()), Instant.now(clock),</span>
-<span class="fc" id="L158">				blankToNull(note));</span>
-<span class="fc" id="L159">	}</span>
+<span class="fc" id="L165">		log.setStatus(LogStatus.REOPENED);</span>
+<span class="fc" id="L166">		log.setRevision(log.getRevision() + 1);</span>
+<span class="fc" id="L167">		request.decide(ReopenStatus.APPROVED, users.getReferenceById(currentUser.currentUserId()), Instant.now(clock),</span>
+<span class="fc" id="L168">				blankToNull(note));</span>
+<span class="fc" id="L169">	}</span>
 
 	/** The supervisor rejects with a mandatory reason; the log stays SIGNED_OFF. */
 	@PreAuthorize(&quot;hasRole('SAFETY_SUPERVISOR')&quot;)
 	@AuditedAction(DomainActionType.LOG_REOPEN_REJECTED)
 	@Transactional
 	public void reject(Long dailyLogId, Long requestId, String reason) {
-<span class="fc" id="L166">		String text = requireText(reason, &quot;reason&quot;, REJECT_REASON_REQUIRED);</span>
-<span class="fc" id="L167">		LogReopenRequest request = pendingRequest(dailyLogId, requestId);</span>
-<span class="fc" id="L168">		request.decide(ReopenStatus.REJECTED, users.getReferenceById(currentUser.currentUserId()), Instant.now(clock),</span>
+<span class="fc" id="L176">		String text = requireText(reason, &quot;reason&quot;, REJECT_REASON_REQUIRED);</span>
+<span class="fc" id="L177">		LogReopenRequest request = pendingRequest(dailyLogId, requestId);</span>
+<span class="fc" id="L178">		request.decide(ReopenStatus.REJECTED, users.getReferenceById(currentUser.currentUserId()), Instant.now(clock),</span>
 				text);
-<span class="fc" id="L170">	}</span>
+<span class="fc" id="L180">	}</span>
 
 	/** The request, locked for the decision; it must belong to the log in the URL and still be PENDING. */
 	private LogReopenRequest pendingRequest(Long dailyLogId, Long requestId) {
-<span class="fc" id="L174">		LogReopenRequest request = reopenRequests.findForDecisionById(requestId)</span>
-<span class="fc" id="L175">			.filter(r -&gt; r.getDailyLog().getId().equals(dailyLogId))</span>
-<span class="fc" id="L176">			.orElseThrow(() -&gt; new NotFoundException(LogReopenRequest.class, requestId));</span>
-<span class="fc bfc" id="L177" title="All 2 branches covered.">		if (!request.isPending()) {</span>
-<span class="fc" id="L178">			throw new InvalidTransitionException(ALREADY_DECIDED,</span>
-<span class="fc" id="L179">					&quot;log_reopen_request &quot; + requestId + &quot; is already &quot; + request.getStatus());</span>
+<span class="fc" id="L184">		LogReopenRequest request = reopenRequests.findForDecisionById(requestId)</span>
+<span class="fc" id="L185">			.filter(r -&gt; r.getDailyLog().getId().equals(dailyLogId))</span>
+<span class="fc" id="L186">			.orElseThrow(() -&gt; new NotFoundException(LogReopenRequest.class, requestId));</span>
+<span class="fc bfc" id="L187" title="All 2 branches covered.">		if (!request.isPending()) {</span>
+<span class="fc" id="L188">			throw new InvalidTransitionException(ALREADY_DECIDED,</span>
+<span class="fc" id="L189">					&quot;log_reopen_request &quot; + requestId + &quot; is already &quot; + request.getStatus());</span>
 		}
-<span class="fc" id="L181">		return request;</span>
+<span class="fc" id="L191">		return request;</span>
 	}
 
 	private static String requireText(String value, String field, String messageKey) {
-<span class="fc" id="L185">		String text = blankToNull(value);</span>
-<span class="fc bfc" id="L186" title="All 2 branches covered.">		if (text == null) {</span>
-<span class="fc" id="L187">			throw new InvalidFieldException(field, messageKey);</span>
+<span class="fc" id="L195">		String text = blankToNull(value);</span>
+<span class="fc bfc" id="L196" title="All 2 branches covered.">		if (text == null) {</span>
+<span class="fc" id="L197">			throw new InvalidFieldException(field, messageKey);</span>
 		}
-<span class="fc" id="L189">		return text;</span>
+<span class="fc" id="L199">		return text;</span>
 	}
 
 	private static String blankToNull(String value) {
-<span class="fc bfc" id="L193" title="All 4 branches covered.">		return value == null || value.isBlank() ? null : value.strip();</span>
+<span class="fc bfc" id="L203" title="All 4 branches covered.">		return value == null || value.isBlank() ? null : value.strip();</span>
 	}
 
 }

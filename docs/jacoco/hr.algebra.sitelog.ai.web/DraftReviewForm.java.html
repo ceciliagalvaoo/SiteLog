@@ -1,0 +1,229 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>DraftReviewForm.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.ai.web</a> &gt; <span class="el_source">DraftReviewForm.java</span></div><h1>DraftReviewForm.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.ai.web;
+
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.springframework.format.annotation.DateTimeFormat;
+
+import hr.algebra.sitelog.ai.service.IncidentDraftAcceptance;
+import hr.algebra.sitelog.ai.service.IncidentDraftEdit;
+import hr.algebra.sitelog.ai.service.IncidentDraftView;
+import hr.algebra.sitelog.crew.service.CrewOption;
+import hr.algebra.sitelog.incident.domain.IncidentCategory;
+import hr.algebra.sitelog.incident.domain.Severity;
+import hr.algebra.sitelog.incident.web.HighSeverity;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+
+/**
+ * The supervisor's review panel: one form, two submit buttons.
+ * &lt;ul&gt;
+ * &lt;li&gt;&lt;b&gt;Save draft&lt;/b&gt; ({@code POST /assisted-reporting/drafts/{id}}) - only the four draft
+ * fields are used; none is required (default group: sizes only).&lt;/li&gt;
+ * &lt;li&gt;&lt;b&gt;Sign and create incident&lt;/b&gt; ({@code .../accept}) - also the {@link Accept} group
+ * (what an incident cannot exist without) and, for HIGH / CRITICAL, the {@link HighSeverity}
+ * group of the incident form (AR2), in the same {@code BindingResult}, so every missing field
+ * shows at once.&lt;/li&gt;
+ * &lt;/ul&gt;
+ * Field names = {@code IncidentDraftAcceptance} / {@code IncidentCommand} names, so a service
+ * {@code InvalidFieldException} or {@code MissingSeverityFieldsException} lands on the field.
+ */
+<span class="fc" id="L35">public class DraftReviewForm {</span>
+
+	/** Validation group of the fields required to sign the draft. */
+	public interface Accept {
+	}
+
+	static final int TITLE_EXCERPT = 120;
+
+	@NotNull(groups = Accept.class, message = &quot;{validation.incident.severity.required}&quot;)
+	private Severity severity;
+
+	@NotNull(groups = Accept.class, message = &quot;{validation.incident.category.required}&quot;)
+	private IncidentCategory category;
+
+<span class="fc" id="L49">	private List&lt;Long&gt; affectedCrewIds = new ArrayList&lt;&gt;();</span>
+
+	@NotBlank(groups = Accept.class, message = &quot;{validation.aiDraft.immediateAction.required}&quot;)
+	@Size(max = 2000, message = &quot;{validation.size.max}&quot;)
+	private String immediateAction;
+
+	@NotBlank(groups = Accept.class, message = &quot;{validation.incident.title.required}&quot;)
+	@Size(max = 200, message = &quot;{validation.size.max}&quot;)
+	private String title;
+
+	@NotNull(groups = Accept.class, message = &quot;{validation.incident.occurredAt.required}&quot;)
+	@DateTimeFormat(pattern = &quot;yyyy-MM-dd'T'HH:mm&quot;)
+	private LocalDateTime occurredAt;
+
+	@NotBlank(groups = Accept.class, message = &quot;{validation.incident.description.required}&quot;)
+	@Size(max = 5000, message = &quot;{validation.size.max}&quot;)
+	private String description;
+
+	private Long dailyLogId;
+
+	@NotBlank(groups = HighSeverity.class, message = &quot;{validation.incident.rootCause.required}&quot;)
+	@Size(max = 5000, message = &quot;{validation.size.max}&quot;)
+	private String rootCause;
+
+	@NotBlank(groups = HighSeverity.class, message = &quot;{validation.incident.witnesses.required}&quot;)
+	@Size(max = 2000, message = &quot;{validation.size.max}&quot;)
+	private String witnesses;
+
+	@NotBlank(groups = HighSeverity.class, message = &quot;{validation.incident.medicalTreatment.required}&quot;)
+	@Size(max = 2000, message = &quot;{validation.size.max}&quot;)
+	private String medicalTreatment;
+
+	@NotNull(groups = HighSeverity.class, message = &quot;{validation.incident.authorityNotified.required}&quot;)
+	private Boolean authorityNotified;
+
+	/**
+	 * The form as the supervisor first sees it: the proposal, and incident fields pre-filled from
+	 * the note (title = its beginning, description = the note, then the immediate action;
+	 * occurred = when the note was written). The supervisor checks and corrects every value
+	 * before signing.
+	 * @param immediateActionLine localized &quot;Immediate action: ...&quot; line, or null when there is none
+	 */
+	public static DraftReviewForm from(IncidentDraftView draft, String immediateActionLine) {
+<span class="fc" id="L92">		DraftReviewForm form = new DraftReviewForm();</span>
+<span class="fc" id="L93">		form.severity = draft.severity();</span>
+<span class="fc" id="L94">		form.category = draft.category();</span>
+<span class="fc" id="L95">		form.affectedCrewIds = new ArrayList&lt;&gt;(draft.affectedCrews().stream().map(CrewOption::id).toList());</span>
+<span class="fc" id="L96">		form.immediateAction = draft.immediateAction();</span>
+<span class="fc" id="L97">		form.title = titleFrom(draft.shiftNote());</span>
+<span class="fc" id="L98">		form.occurredAt = draft.createdAt().toLocalDateTime().truncatedTo(ChronoUnit.MINUTES);</span>
+<span class="fc bfc" id="L99" title="All 2 branches covered.">		form.description = immediateActionLine == null ? draft.shiftNote()</span>
+<span class="fc" id="L100">				: draft.shiftNote() + &quot;\n\n&quot; + immediateActionLine;</span>
+<span class="fc" id="L101">		return form;</span>
+	}
+
+	/** First sentence (or line) of the note, at most 120 characters. */
+	static String titleFrom(String note) {
+<span class="fc" id="L106">		String flat = note.strip().replaceAll(&quot;\\s+&quot;, &quot; &quot;);</span>
+<span class="fc" id="L107">		int end = flat.length();</span>
+<span class="fc bfc" id="L108" title="All 2 branches covered.">		for (String stop : new String[] { &quot;. &quot;, &quot;! &quot;, &quot;? &quot; }) {</span>
+<span class="fc" id="L109">			int at = flat.indexOf(stop);</span>
+<span class="pc bpc" id="L110" title="1 of 4 branches missed.">			if (at &gt; 0 &amp;&amp; at &lt; end) {</span>
+<span class="fc" id="L111">				end = at;</span>
+			}
+		}
+<span class="fc" id="L114">		String sentence = flat.substring(0, end).replaceAll(&quot;[.!?]+$&quot;, &quot;&quot;);</span>
+<span class="pc bpc" id="L115" title="1 of 2 branches missed.">		return sentence.length() &lt;= TITLE_EXCERPT ? sentence : sentence.substring(0, TITLE_EXCERPT - 1).strip() + &quot;…&quot;;</span>
+	}
+
+	public boolean requiresExtendedFields() {
+<span class="fc bfc" id="L119" title="All 4 branches covered.">		return severity != null &amp;&amp; severity.requiresExtendedFields();</span>
+	}
+
+	public IncidentDraftEdit toEdit() {
+<span class="fc" id="L123">		return new IncidentDraftEdit(severity, category, affectedCrewIds, immediateAction);</span>
+	}
+
+	public IncidentDraftAcceptance toAcceptance(ZoneId zone) {
+<span class="fc" id="L127">		return new IncidentDraftAcceptance(severity, category, affectedCrewIds, immediateAction, title, description,</span>
+<span class="pc bpc" id="L128" title="1 of 2 branches missed.">				occurredAt == null ? null : occurredAt.atZone(zone).toInstant(), dailyLogId, rootCause, witnesses,</span>
+				medicalTreatment, authorityNotified);
+	}
+
+	public Severity getSeverity() {
+<span class="fc" id="L133">		return severity;</span>
+	}
+
+	public void setSeverity(Severity severity) {
+<span class="fc" id="L137">		this.severity = severity;</span>
+<span class="fc" id="L138">	}</span>
+
+	public IncidentCategory getCategory() {
+<span class="fc" id="L141">		return category;</span>
+	}
+
+	public void setCategory(IncidentCategory category) {
+<span class="fc" id="L145">		this.category = category;</span>
+<span class="fc" id="L146">	}</span>
+
+	public List&lt;Long&gt; getAffectedCrewIds() {
+<span class="fc" id="L149">		return affectedCrewIds;</span>
+	}
+
+	public void setAffectedCrewIds(List&lt;Long&gt; affectedCrewIds) {
+<span class="pc bpc" id="L153" title="1 of 2 branches missed.">		this.affectedCrewIds = affectedCrewIds == null ? new ArrayList&lt;&gt;() : affectedCrewIds;</span>
+<span class="fc" id="L154">	}</span>
+
+	public String getImmediateAction() {
+<span class="fc" id="L157">		return immediateAction;</span>
+	}
+
+	public void setImmediateAction(String immediateAction) {
+<span class="fc" id="L161">		this.immediateAction = immediateAction;</span>
+<span class="fc" id="L162">	}</span>
+
+	public String getTitle() {
+<span class="fc" id="L165">		return title;</span>
+	}
+
+	public void setTitle(String title) {
+<span class="fc" id="L169">		this.title = title;</span>
+<span class="fc" id="L170">	}</span>
+
+	public LocalDateTime getOccurredAt() {
+<span class="fc" id="L173">		return occurredAt;</span>
+	}
+
+	public void setOccurredAt(LocalDateTime occurredAt) {
+<span class="fc" id="L177">		this.occurredAt = occurredAt;</span>
+<span class="fc" id="L178">	}</span>
+
+	public String getDescription() {
+<span class="fc" id="L181">		return description;</span>
+	}
+
+	public void setDescription(String description) {
+<span class="fc" id="L185">		this.description = description;</span>
+<span class="fc" id="L186">	}</span>
+
+	public Long getDailyLogId() {
+<span class="fc" id="L189">		return dailyLogId;</span>
+	}
+
+	public void setDailyLogId(Long dailyLogId) {
+<span class="nc" id="L193">		this.dailyLogId = dailyLogId;</span>
+<span class="nc" id="L194">	}</span>
+
+	public String getRootCause() {
+<span class="fc" id="L197">		return rootCause;</span>
+	}
+
+	public void setRootCause(String rootCause) {
+<span class="nc" id="L201">		this.rootCause = rootCause;</span>
+<span class="nc" id="L202">	}</span>
+
+	public String getWitnesses() {
+<span class="fc" id="L205">		return witnesses;</span>
+	}
+
+	public void setWitnesses(String witnesses) {
+<span class="nc" id="L209">		this.witnesses = witnesses;</span>
+<span class="nc" id="L210">	}</span>
+
+	public String getMedicalTreatment() {
+<span class="fc" id="L213">		return medicalTreatment;</span>
+	}
+
+	public void setMedicalTreatment(String medicalTreatment) {
+<span class="nc" id="L217">		this.medicalTreatment = medicalTreatment;</span>
+<span class="nc" id="L218">	}</span>
+
+	public Boolean getAuthorityNotified() {
+<span class="fc" id="L221">		return authorityNotified;</span>
+	}
+
+	public void setAuthorityNotified(Boolean authorityNotified) {
+<span class="nc" id="L225">		this.authorityNotified = authorityNotified;</span>
+<span class="nc" id="L226">	}</span>
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

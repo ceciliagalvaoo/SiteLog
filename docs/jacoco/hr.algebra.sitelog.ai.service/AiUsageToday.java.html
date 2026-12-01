@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AiUsageToday.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.ai.service</a> &gt; <span class="el_source">AiUsageToday.java</span></div><h1>AiUsageToday.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.ai.service;
+
+/** AI requests of the signed-in user today, for &quot;x of 20 left&quot; on the shift note screen. */
+<span class="fc" id="L4">public record AiUsageToday(int used, int limit) {</span>
+
+	public int remaining() {
+<span class="fc" id="L7">		return Math.max(0, limit - used);</span>
+	}
+
+	public boolean exhausted() {
+<span class="fc bfc" id="L11" title="All 2 branches covered.">		return remaining() == 0;</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

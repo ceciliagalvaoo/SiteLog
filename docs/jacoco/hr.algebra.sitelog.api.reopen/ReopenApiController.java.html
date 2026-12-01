@@ -14,8 +14,6 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import hr.algebra.sitelog.api.docs.ApiDocs;
-import hr.algebra.sitelog.common.exception.NotFoundException;
-import hr.algebra.sitelog.dailylog.domain.LogReopenRequest;
 import hr.algebra.sitelog.dailylog.service.DailyLogHistoryService;
 import hr.algebra.sitelog.dailylog.service.DailyLogService;
 import hr.algebra.sitelog.dailylog.service.LogReopenService;
@@ -50,11 +48,11 @@ public class ReopenApiController {
 	private final DailyLogHistoryService historyService;
 
 	public ReopenApiController(LogReopenService reopenService, DailyLogService dailyLogService,
-<span class="fc" id="L53">			DailyLogHistoryService historyService) {</span>
-<span class="fc" id="L54">		this.reopenService = reopenService;</span>
-<span class="fc" id="L55">		this.dailyLogService = dailyLogService;</span>
-<span class="fc" id="L56">		this.historyService = historyService;</span>
-<span class="fc" id="L57">	}</span>
+<span class="fc" id="L51">			DailyLogHistoryService historyService) {</span>
+<span class="fc" id="L52">		this.reopenService = reopenService;</span>
+<span class="fc" id="L53">		this.dailyLogService = dailyLogService;</span>
+<span class="fc" id="L54">		this.historyService = historyService;</span>
+<span class="fc" id="L55">	}</span>
 
 	@GetMapping(&quot;/daily-logs/{id}/reopen-requests&quot;)
 	@Operation(summary = &quot;List the reopen requests of a daily log&quot;, description = &quot;Every request of the log, newest first, including the pending one.&quot;)
@@ -62,7 +60,7 @@ public class ReopenApiController {
 	@ApiResponse(responseCode = &quot;404&quot;, description = &quot;No daily log with this id&quot;,
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.NOT_FOUND)))
 	public List&lt;ReopenRequestResponse&gt; list(@PathVariable Long id) {
-<span class="fc" id="L65">		return reopenService.panel(id).history().stream().map(request -&gt; ReopenRequestResponse.of(id, request)).toList();</span>
+<span class="fc" id="L63">		return reopenService.panel(id).history().stream().map(request -&gt; ReopenRequestResponse.of(id, request)).toList();</span>
 	}
 
 	@GetMapping(&quot;/daily-logs/{id}/reopen-requests/{requestId}&quot;)
@@ -71,7 +69,7 @@ public class ReopenApiController {
 	@ApiResponse(responseCode = &quot;404&quot;, description = &quot;No such request on this daily log&quot;,
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.NOT_FOUND)))
 	public ReopenRequestResponse get(@PathVariable Long id, @PathVariable Long requestId) {
-<span class="nc" id="L74">		return response(id, requestId);</span>
+<span class="nc" id="L72">		return response(id, requestId);</span>
 	}
 
 	@PostMapping(&quot;/daily-logs/{id}/reopen-requests&quot;)
@@ -92,12 +90,12 @@ public class ReopenApiController {
 					@ExampleObject(name = &quot;stale version&quot;, value = ApiDocs.CONFLICT_VERSION) }))
 	public ResponseEntity&lt;ReopenRequestResponse&gt; request(@PathVariable Long id,
 			@Validated @RequestBody ReopenRequestCreateRequest request) {
-<span class="fc" id="L95">		Long requestId = reopenService.request(id, request.version(), request.reason());</span>
-<span class="fc" id="L96">		URI location = ServletUriComponentsBuilder.fromCurrentContextPath()</span>
-<span class="fc" id="L97">			.path(&quot;/api/v1/daily-logs/{id}/reopen-requests/{requestId}&quot;)</span>
-<span class="fc" id="L98">			.buildAndExpand(id, requestId)</span>
-<span class="fc" id="L99">			.toUri();</span>
-<span class="fc" id="L100">		return ResponseEntity.created(location).body(response(id, requestId));</span>
+<span class="fc" id="L93">		Long requestId = reopenService.request(id, request.version(), request.reason());</span>
+<span class="fc" id="L94">		URI location = ServletUriComponentsBuilder.fromCurrentContextPath()</span>
+<span class="fc" id="L95">			.path(&quot;/api/v1/daily-logs/{id}/reopen-requests/{requestId}&quot;)</span>
+<span class="fc" id="L96">			.buildAndExpand(id, requestId)</span>
+<span class="fc" id="L97">			.toUri();</span>
+<span class="fc" id="L98">		return ResponseEntity.created(location).body(response(id, requestId));</span>
 	}
 
 	@PostMapping(&quot;/daily-logs/{id}/reopen-requests/{requestId}/approve&quot;)
@@ -115,8 +113,8 @@ public class ReopenApiController {
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.CONFLICT_REOPEN_DECIDED)))
 	public ReopenRequestResponse approve(@PathVariable Long id, @PathVariable Long requestId,
 			@Validated @RequestBody(required = false) ReopenApproveRequest request) {
-<span class="fc bfc" id="L118" title="All 2 branches covered.">		reopenService.approve(id, requestId, request == null ? null : request.note());</span>
-<span class="fc" id="L119">		return response(id, requestId);</span>
+<span class="fc bfc" id="L116" title="All 2 branches covered.">		reopenService.approve(id, requestId, request == null ? null : request.note());</span>
+<span class="fc" id="L117">		return response(id, requestId);</span>
 	}
 
 	@PostMapping(&quot;/daily-logs/{id}/reopen-requests/{requestId}/reject&quot;)
@@ -132,8 +130,8 @@ public class ReopenApiController {
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.CONFLICT_REOPEN_DECIDED)))
 	public ReopenRequestResponse reject(@PathVariable Long id, @PathVariable Long requestId,
 			@Validated @RequestBody ReopenRejectRequest request) {
-<span class="fc" id="L135">		reopenService.reject(id, requestId, request.reason());</span>
-<span class="fc" id="L136">		return response(id, requestId);</span>
+<span class="fc" id="L133">		reopenService.reject(id, requestId, request.reason());</span>
+<span class="fc" id="L134">		return response(id, requestId);</span>
 	}
 
 	@GetMapping(&quot;/reopen-requests&quot;)
@@ -144,7 +142,7 @@ public class ReopenApiController {
 	@ApiResponse(responseCode = &quot;403&quot;, description = &quot;Not a safety supervisor&quot;,
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.FORBIDDEN)))
 	public List&lt;PendingReopenResponse&gt; pending() {
-<span class="fc" id="L147">		return reopenService.pendingRequests().stream().map(PendingReopenResponse::of).toList();</span>
+<span class="fc" id="L145">		return reopenService.pendingRequests().stream().map(PendingReopenResponse::of).toList();</span>
 	}
 
 	@GetMapping(&quot;/daily-logs/{id}/revisions&quot;)
@@ -156,16 +154,12 @@ public class ReopenApiController {
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.NOT_FOUND)))
 	public List&lt;RevisionResponse&gt; revisions(@PathVariable Long id) {
 		// 404 for an unknown log instead of an empty history
-<span class="fc" id="L159">		dailyLogService.getHeader(id);</span>
-<span class="fc" id="L160">		return historyService.revisions(id).stream().map(RevisionResponse::of).toList();</span>
+<span class="fc" id="L157">		dailyLogService.getHeader(id);</span>
+<span class="fc" id="L158">		return historyService.revisions(id).stream().map(RevisionResponse::of).toList();</span>
 	}
 
 	private ReopenRequestResponse response(Long dailyLogId, Long requestId) {
-<span class="fc" id="L164">		return reopenService.history(dailyLogId).stream()</span>
-<span class="fc" id="L165">			.filter(request -&gt; request.id().equals(requestId))</span>
-<span class="fc" id="L166">			.findFirst()</span>
-<span class="fc" id="L167">			.map(request -&gt; ReopenRequestResponse.of(dailyLogId, request))</span>
-<span class="pc" id="L168">			.orElseThrow(() -&gt; new NotFoundException(LogReopenRequest.class, requestId));</span>
+<span class="fc" id="L162">		return ReopenRequestResponse.of(dailyLogId, reopenService.getRequest(dailyLogId, requestId));</span>
 	}
 
 }

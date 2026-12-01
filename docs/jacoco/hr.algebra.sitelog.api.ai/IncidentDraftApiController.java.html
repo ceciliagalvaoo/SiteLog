@@ -1,0 +1,206 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>IncidentDraftApiController.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.api.ai</a> &gt; <span class="el_source">IncidentDraftApiController.java</span></div><h1>IncidentDraftApiController.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.api.ai;
+
+import java.net.URI;
+import java.util.Locale;
+import java.util.Set;
+
+import org.springdoc.core.annotations.ParameterObject;
+import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
+import org.springframework.http.ResponseEntity;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
+
+import hr.algebra.sitelog.ai.domain.IncidentDraftStatus;
+import hr.algebra.sitelog.ai.service.IncidentDraftReviewService;
+import hr.algebra.sitelog.ai.service.IncidentDraftService;
+import hr.algebra.sitelog.ai.service.IncidentDraftView;
+import hr.algebra.sitelog.api.common.ApiPaging;
+import hr.algebra.sitelog.api.common.PageResponse;
+import hr.algebra.sitelog.api.docs.ApiDocs;
+import hr.algebra.sitelog.api.incident.IncidentResponse;
+import hr.algebra.sitelog.incident.service.IncidentService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.tags.Tag;
+
+/**
+ * AI incident drafts ({@code /api/v1/incident-drafts}): a site manager's shift note becomes a
+ * draft (Claude in the {@code ai} profile, the keyword stub otherwise); only a safety supervisor
+ * turns it into an incident. Every rule is in {@link IncidentDraftService} and
+ * {@link IncidentDraftReviewService}; this controller maps JSON.
+ *
+ * &lt;p&gt;&lt;b&gt;Accept answers 201 + Location of the incident&lt;/b&gt;, not 200 with the draft: the call
+ * creates a new resource, the incident, exactly like {@code POST /sites/{id}/incidents}, so the
+ * client is told where it is and gets it in the body. The draft's new state (ACCEPTED,
+ * {@code incidentId}) is a {@code GET} away.
+ */
+@RestController
+@RequestMapping(&quot;/api/v1/incident-drafts&quot;)
+@Tag(name = &quot;Incident drafts&quot;, description = &quot;&quot;&quot;
+		AI-assisted reporting: a free-text shift note becomes a structured incident draft (severity, \
+		category, affected crews, immediate action). A draft is never an incident: only a SAFETY_SUPERVISOR \
+		reviews it, edits it, rejects it or signs it, and signing creates the incident (already SIGNED_OFF, \
+		with the AR2 rules of a reported incident). Creating a draft: the SITE_MANAGER of the site, within the \
+		daily AI request cap (429 when used up). A provider failure is not an error: the draft is stored as \
+		NEEDS_MANUAL_INPUT with the reason.&quot;&quot;&quot;)
+public class IncidentDraftApiController {
+
+<span class="fc" id="L62">	static final Set&lt;String&gt; SORTABLE = Set.of(&quot;createdAt&quot;, &quot;status&quot;);</span>
+
+<span class="fc" id="L64">	static final Sort DEFAULT_SORT = Sort.by(Sort.Direction.DESC, &quot;createdAt&quot;);</span>
+
+	private final IncidentDraftService draftService;
+
+	private final IncidentDraftReviewService reviewService;
+
+	private final IncidentService incidentService;
+
+	public IncidentDraftApiController(IncidentDraftService draftService, IncidentDraftReviewService reviewService,
+<span class="fc" id="L73">			IncidentService incidentService) {</span>
+<span class="fc" id="L74">		this.draftService = draftService;</span>
+<span class="fc" id="L75">		this.reviewService = reviewService;</span>
+<span class="fc" id="L76">		this.incidentService = incidentService;</span>
+<span class="fc" id="L77">	}</span>
+
+	// ---------------------------------------------------------------- create and read
+
+	@PostMapping
+	@Operation(summary = &quot;Turn a shift note into a draft&quot;, description = &quot;&quot;&quot;
+			Only the SITE_MANAGER of the site. Takes one AI request of the caller's daily cap, then calls \
+			the model. PENDING_REVIEW when the proposal is complete and valid; NEEDS_MANUAL_INPUT (with \
+			`manualInputReason`) when the model found no incident, named an unknown crew, answered \
+			something unusable, or the provider was down / rate-limited / too slow. Every active safety \
+			supervisor is notified. The free-text fields are written in the request's language \
+			(the `lang` cookie or `?lang=`: en or hr).&quot;&quot;&quot;)
+	@ApiResponse(responseCode = &quot;201&quot;, description = &quot;Draft stored; Location points to it&quot;,
+			headers = @Header(name = &quot;Location&quot;, description = &quot;URL of the new draft&quot;))
+	@ApiResponse(responseCode = &quot;400&quot;, description = &quot;Missing siteId&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.BAD_REQUEST)))
+	@ApiResponse(responseCode = &quot;403&quot;, description = &quot;Not the site manager of this site&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.FORBIDDEN)))
+	@ApiResponse(responseCode = &quot;404&quot;, description = &quot;No site with this id&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.NOT_FOUND)))
+	@ApiResponse(responseCode = &quot;422&quot;, description = &quot;Blank or too long shift note (nothing is counted)&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.UNPROCESSABLE_SHIFT_NOTE)))
+	@ApiResponse(responseCode = &quot;429&quot;, description = &quot;Daily AI request cap reached (nothing is stored)&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.TOO_MANY_AI_REQUESTS)))
+	public ResponseEntity&lt;IncidentDraftResponse&gt; create(@Validated @RequestBody IncidentDraftCreateRequest request) {
+<span class="fc" id="L102">		Locale locale = LocaleContextHolder.getLocale();</span>
+<span class="fc" id="L103">		IncidentDraftView draft = draftService.createFromShiftNote(request.siteId(), request.shiftNote(), locale);</span>
+<span class="fc" id="L104">		URI location = ServletUriComponentsBuilder.fromCurrentRequest().path(&quot;/{id}&quot;).buildAndExpand(draft.id()).toUri();</span>
+<span class="fc" id="L105">		return ResponseEntity.created(location).body(IncidentDraftResponse.of(draft));</span>
+	}
+
+	@GetMapping
+	@Operation(summary = &quot;List drafts&quot;, description = &quot;&quot;&quot;
+			Any signed-in user. Without `status`: the open drafts (PENDING_REVIEW and NEEDS_MANUAL_INPUT), \
+			i.e. the supervisor's review queue. Optional `siteId`. Paged (`size` at most 100); sortable: \
+			createdAt, status; default createdAt descending.&quot;&quot;&quot;)
+	@ApiResponse(responseCode = &quot;200&quot;, description = &quot;One page of drafts&quot;)
+	@ApiResponse(responseCode = &quot;400&quot;, description = &quot;Unknown sort property or status&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.BAD_REQUEST)))
+	public PageResponse&lt;IncidentDraftSummaryResponse&gt; list(@RequestParam(required = false) Long siteId,
+			@RequestParam(required = false) IncidentDraftStatus status,
+			@ParameterObject @PageableDefault(size = 20, sort = &quot;createdAt&quot;, direction = Sort.Direction.DESC) Pageable pageable) {
+<span class="fc" id="L119">		Pageable page = ApiPaging.restrict(pageable, SORTABLE, DEFAULT_SORT);</span>
+<span class="fc" id="L120">		return PageResponse.of(draftService.list(siteId, status, page), IncidentDraftSummaryResponse::of);</span>
+	}
+
+	@GetMapping(&quot;/usage&quot;)
+	@Operation(summary = &quot;Today's AI request usage of the caller&quot;, description = &quot;Used, limit and remaining of the daily cap.&quot;)
+	@ApiResponse(responseCode = &quot;200&quot;, description = &quot;The caller's usage today&quot;)
+	public AiUsageResponse usage() {
+<span class="fc" id="L127">		return AiUsageResponse.of(draftService.usageToday());</span>
+	}
+
+	@GetMapping(&quot;/{id}&quot;)
+	@Operation(summary = &quot;Get a draft&quot;, description = &quot;Any signed-in user.&quot;)
+	@ApiResponse(responseCode = &quot;200&quot;, description = &quot;The draft&quot;)
+	@ApiResponse(responseCode = &quot;404&quot;, description = &quot;No draft with this id&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.NOT_FOUND)))
+	public IncidentDraftResponse get(@PathVariable Long id) {
+<span class="fc" id="L136">		return IncidentDraftResponse.of(draftService.get(id));</span>
+	}
+
+	// ---------------------------------------------------------------- supervisor review
+
+	@PutMapping(&quot;/{id}&quot;)
+	@Operation(summary = &quot;Correct a draft&quot;, description = &quot;&quot;&quot;
+			SAFETY_SUPERVISOR only, open drafts only. Replaces severity, category, affected crews and \
+			immediate action. With all of severity, category and immediate action the draft becomes \
+			PENDING_REVIEW, otherwise NEEDS_MANUAL_INPUT. No incident is created.&quot;&quot;&quot;)
+	@ApiResponse(responseCode = &quot;200&quot;, description = &quot;The corrected draft&quot;)
+	@ApiResponse(responseCode = &quot;400&quot;, description = &quot;Invalid fields&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.BAD_REQUEST)))
+	@ApiResponse(responseCode = &quot;403&quot;, description = &quot;Not a safety supervisor&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.FORBIDDEN)))
+	@ApiResponse(responseCode = &quot;404&quot;, description = &quot;No draft with this id&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.NOT_FOUND)))
+	@ApiResponse(responseCode = &quot;409&quot;, description = &quot;Already accepted or rejected&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.CONFLICT_DRAFT_DECIDED)))
+	@ApiResponse(responseCode = &quot;422&quot;, description = &quot;Unknown or inactive crew&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON))
+	public IncidentDraftResponse update(@PathVariable Long id, @Validated @RequestBody IncidentDraftUpdateRequest request) {
+<span class="fc" id="L158">		reviewService.update(id, request.toEdit());</span>
+<span class="fc" id="L159">		return IncidentDraftResponse.of(draftService.get(id));</span>
+	}
+
+	@PostMapping(&quot;/{id}/reject&quot;)
+	@Operation(summary = &quot;Reject a draft&quot;, description = &quot;SAFETY_SUPERVISOR only, open drafts only. REJECTED; no incident.&quot;)
+	@ApiResponse(responseCode = &quot;200&quot;, description = &quot;The rejected draft&quot;)
+	@ApiResponse(responseCode = &quot;403&quot;, description = &quot;Not a safety supervisor&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.FORBIDDEN)))
+	@ApiResponse(responseCode = &quot;404&quot;, description = &quot;No draft with this id&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.NOT_FOUND)))
+	@ApiResponse(responseCode = &quot;409&quot;, description = &quot;Already accepted or rejected&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.CONFLICT_DRAFT_DECIDED)))
+	public IncidentDraftResponse reject(@PathVariable Long id) {
+<span class="fc" id="L172">		reviewService.reject(id);</span>
+<span class="fc" id="L173">		return IncidentDraftResponse.of(draftService.get(id));</span>
+	}
+
+	@PostMapping(&quot;/{id}/accept&quot;)
+	@Operation(summary = &quot;Sign a draft and create the incident&quot;, description = &quot;&quot;&quot;
+			SAFETY_SUPERVISOR only, open drafts only. In one transaction: the incident is created from the \
+			signed values (status SIGNED_OFF, signed by the caller, reported by the author of the note) and \
+			the draft becomes ACCEPTED with its `incidentId`. Same rules as reporting: HIGH / CRITICAL need \
+			root cause, witnesses, medical treatment and authority notified (422 lists the missing ones), \
+			no future date, active crews, a daily log of the same site. On any refusal nothing is stored.&quot;&quot;&quot;)
+	@ApiResponse(responseCode = &quot;201&quot;, description = &quot;Incident created; Location points to the incident, the body is the incident&quot;,
+			headers = @Header(name = &quot;Location&quot;, description = &quot;URL of the new incident&quot;))
+	@ApiResponse(responseCode = &quot;400&quot;, description = &quot;Invalid fields&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.BAD_REQUEST)))
+	@ApiResponse(responseCode = &quot;403&quot;, description = &quot;Not a safety supervisor&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.FORBIDDEN)))
+	@ApiResponse(responseCode = &quot;404&quot;, description = &quot;No draft with this id&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.NOT_FOUND)))
+	@ApiResponse(responseCode = &quot;409&quot;, description = &quot;Already accepted or rejected&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.CONFLICT_DRAFT_DECIDED)))
+	@ApiResponse(responseCode = &quot;422&quot;, description = &quot;Missing HIGH / CRITICAL fields, future date, inactive crew, daily log of another site&quot;,
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.UNPROCESSABLE_DRAFT_SEVERITY)))
+	public ResponseEntity&lt;IncidentResponse&gt; accept(@PathVariable Long id,
+			@Validated @RequestBody IncidentDraftAcceptRequest request) {
+<span class="fc" id="L197">		Long incidentId = reviewService.accept(id, request.toAcceptance());</span>
+<span class="fc" id="L198">		URI location = ServletUriComponentsBuilder.fromCurrentContextPath()</span>
+<span class="fc" id="L199">			.path(&quot;/api/v1/incidents/{id}&quot;)</span>
+<span class="fc" id="L200">			.buildAndExpand(incidentId)</span>
+<span class="fc" id="L201">			.toUri();</span>
+<span class="fc" id="L202">		return ResponseEntity.created(location).body(IncidentResponse.of(incidentService.getDetail(incidentId)));</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

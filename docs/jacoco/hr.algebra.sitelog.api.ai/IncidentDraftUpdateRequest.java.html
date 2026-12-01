@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>IncidentDraftUpdateRequest.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.api.ai</a> &gt; <span class="el_source">IncidentDraftUpdateRequest.java</span></div><h1>IncidentDraftUpdateRequest.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.api.ai;
+
+import java.util.List;
+
+import hr.algebra.sitelog.ai.service.IncidentDraftEdit;
+import hr.algebra.sitelog.incident.domain.IncidentCategory;
+import hr.algebra.sitelog.incident.domain.Severity;
+import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+
+/**
+ * Body of {@code PUT /api/v1/incident-drafts/{id}}: the supervisor's correction of the four
+ * proposed fields. Every field may be null (the draft then stays NEEDS_MANUAL_INPUT).
+ */
+@Schema(description = &quot;Correction of the proposed fields of a draft&quot;)
+<span class="fc" id="L17">public record IncidentDraftUpdateRequest(</span>
+		@Schema(nullable = true, example = &quot;HIGH&quot;) Severity severity,
+
+		@Schema(nullable = true, example = &quot;FALL_FROM_HEIGHT&quot;) IncidentCategory category,
+
+		@Schema(nullable = true, description = &quot;Active crews (or crews already named on the draft)&quot;)
+		List&lt;@NotNull Long&gt; affectedCrewIds,
+
+		@Size(max = 2000, message = &quot;{validation.size.max}&quot;)
+		@Schema(nullable = true, example = &quot;Area closed, first aid given, ambulance called.&quot;)
+		String immediateAction) {
+
+	IncidentDraftEdit toEdit() {
+<span class="fc" id="L30">		return new IncidentDraftEdit(severity, category, affectedCrewIds, immediateAction);</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

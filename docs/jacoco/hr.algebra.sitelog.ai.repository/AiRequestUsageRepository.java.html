@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AiRequestUsageRepository.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.ai.repository</a> &gt; <span class="el_source">AiRequestUsageRepository.java</span></div><h1>AiRequestUsageRepository.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.ai.repository;
+
+import java.time.LocalDate;
+
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Repository;
+
+/**
+ * The per-user, per-day counter of the AI request cap (table {@code ai_request_usage}, V8).
+ *
+ * &lt;p&gt;Plain SQL instead of an entity: the only write is an atomic PostgreSQL upsert that returns
+ * the new value, which JPA cannot express. {@link JdbcClient} runs on the connection of the
+ * current Spring transaction, so the caller decides the transaction boundary (and a rollback
+ * also undoes the increment).
+ */
+@Repository
+public class AiRequestUsageRepository {
+
+	private final JdbcClient jdbc;
+
+<span class="fc" id="L21">	public AiRequestUsageRepository(JdbcClient jdbc) {</span>
+<span class="fc" id="L22">		this.jdbc = jdbc;</span>
+<span class="fc" id="L23">	}</span>
+
+	/**
+	 * Counts one more request of the user on that day and returns the new total. The upsert
+	 * locks the row until the transaction ends, so concurrent requests of one user are counted
+	 * one after the other.
+	 */
+	public int incrementAndGet(Long userId, LocalDate day) {
+<span class="fc" id="L31">		return jdbc.sql(&quot;&quot;&quot;</span>
+				INSERT INTO ai_request_usage (user_id, usage_date, request_count)
+				VALUES (:userId, :day, 1)
+				ON CONFLICT (user_id, usage_date)
+				DO UPDATE SET request_count = ai_request_usage.request_count + 1
+				RETURNING request_count&quot;&quot;&quot;)
+<span class="fc" id="L37">			.param(&quot;userId&quot;, userId)</span>
+<span class="fc" id="L38">			.param(&quot;day&quot;, day)</span>
+<span class="fc" id="L39">			.query(Integer.class)</span>
+<span class="fc" id="L40">			.single();</span>
+	}
+
+	/** Requests the user made on that day (0 when none). */
+	public int countFor(Long userId, LocalDate day) {
+<span class="fc" id="L45">		return jdbc.sql(&quot;&quot;&quot;</span>
+				SELECT coalesce(max(request_count), 0)
+				FROM ai_request_usage
+				WHERE user_id = :userId AND usage_date = :day&quot;&quot;&quot;)
+<span class="fc" id="L49">			.param(&quot;userId&quot;, userId)</span>
+<span class="fc" id="L50">			.param(&quot;day&quot;, day)</span>
+<span class="fc" id="L51">			.query(Integer.class)</span>
+<span class="fc" id="L52">			.single();</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

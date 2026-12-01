@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AiProperties.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.ai.config</a> &gt; <span class="el_source">AiProperties.java</span></div><h1>AiProperties.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.ai.config;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+import org.springframework.validation.annotation.Validated;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
+
+/**
+ * Settings of the AI incident draft feature ({@code sitelog.ai.*}, see application.yml and
+ * application-ai.yml). The connection to the provider (API key, model, max tokens, timeout,
+ * retries) is configured by Spring AI under {@code spring.ai.anthropic.*}.
+ *
+ * @param dailyRequestLimit calls to the extractor allowed per user per day (request cap);
+ * {@code 0} switches the feature off for everyone
+ * @param maxShiftNoteLength longest shift note sent to the model, in characters (a longer one
+ * is refused before any call, which also bounds the input tokens of one request)
+ * @param nativeStructuredOutput {@code true}: the JSON schema of the answer is sent to the API
+ * ({@code output_config.format}) and enforced by the provider; {@code false}: Spring AI appends
+ * the schema to the prompt as text instead
+ * @param effort Anthropic effort level ({@code low}, {@code medium}, {@code high}...); a
+ * classification task does not need more than {@code low}
+ */
+@ConfigurationProperties(&quot;sitelog.ai&quot;)
+@Validated
+<span class="fc" id="L28">public record AiProperties(@DefaultValue(&quot;20&quot;) @PositiveOrZero int dailyRequestLimit,</span>
+		@DefaultValue(&quot;4000&quot;) @Positive int maxShiftNoteLength, @DefaultValue(&quot;true&quot;) boolean nativeStructuredOutput,
+		@DefaultValue(&quot;low&quot;) @NotBlank String effort) {
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>IncidentDraftProposalValidator.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.ai.service</a> &gt; <span class="el_source">IncidentDraftProposalValidator.java</span></div><h1>IncidentDraftProposalValidator.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.ai.service;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import org.springframework.stereotype.Component;
+
+import hr.algebra.sitelog.ai.domain.ManualInputReason;
+import hr.algebra.sitelog.incident.domain.IncidentCategory;
+
+/**
+ * Checks the model's answer before anything is stored. The output of a language model is
+ * treated like user input: allowed values only, references that exist, required fields present.
+ *
+ * &lt;p&gt;Rules, checked in this order; the first one that fails gives the
+ * {@link ManualInputReason}, and every valid field is still kept for the supervisor:
+ * &lt;ol&gt;
+ * &lt;li&gt;no proposal at all -&gt; INVALID_OUTPUT;&lt;/li&gt;
+ * &lt;li&gt;category NONE (no incident in the note) -&gt; NO_INCIDENT_DETECTED;&lt;/li&gt;
+ * &lt;li&gt;severity or category missing (also: an unknown enum value, read as null) or an empty
+ * immediate action -&gt; INCOMPLETE_OUTPUT;&lt;/li&gt;
+ * &lt;li&gt;a crew id that is not one of the crews given to the model -&gt; UNKNOWN_CREW (the unknown
+ * ids are dropped, the known ones kept).&lt;/li&gt;
+ * &lt;/ol&gt;
+ * Free text is trimmed and cut to {@link #MAX_TEXT_LENGTH} characters; duplicate crew ids are
+ * ignored. The validator never throws: whatever the model answers, the result is a draft.
+ */
+@Component
+<span class="fc" id="L35">public class IncidentDraftProposalValidator {</span>
+
+	static final int MAX_TEXT_LENGTH = 1000;
+
+	public ValidatedProposal validate(IncidentDraftProposal proposal, List&lt;CrewSummary&gt; crewsOnSite) {
+<span class="fc bfc" id="L40" title="All 2 branches covered.">		if (proposal == null) {</span>
+<span class="fc" id="L41">			return ValidatedProposal.failed(ManualInputReason.INVALID_OUTPUT);</span>
+		}
+<span class="fc bfc" id="L43" title="All 2 branches covered.">		IncidentCategory category = proposal.category() == null ? null</span>
+<span class="fc" id="L44">				: proposal.category().toIncidentCategory().orElse(null);</span>
+<span class="fc" id="L45">		String immediateAction = clean(proposal.immediateAction());</span>
+<span class="fc" id="L46">		String rationale = clean(proposal.rationale());</span>
+
+<span class="fc" id="L48">		Map&lt;Long, CrewSummary&gt; known = crewsOnSite.stream()</span>
+<span class="pc" id="L49">			.collect(Collectors.toMap(CrewSummary::id, Function.identity(), (a, b) -&gt; a, LinkedHashMap::new));</span>
+<span class="fc bfc" id="L50" title="All 2 branches covered.">		Set&lt;Long&gt; requested = proposal.affectedCrewIds() == null ? Set.of()</span>
+<span class="fc bfc" id="L51" title="All 2 branches covered.">				: proposal.affectedCrewIds().stream().filter(id -&gt; id != null).collect(Collectors.toCollection(LinkedHashSet::new));</span>
+<span class="fc" id="L52">		List&lt;CrewSummary&gt; crews = new ArrayList&lt;&gt;();</span>
+<span class="fc" id="L53">		boolean unknownCrew = false;</span>
+<span class="fc bfc" id="L54" title="All 2 branches covered.">		for (Long id : requested) {</span>
+<span class="fc" id="L55">			CrewSummary crew = known.get(id);</span>
+<span class="fc bfc" id="L56" title="All 2 branches covered.">			if (crew == null) {</span>
+<span class="fc" id="L57">				unknownCrew = true;</span>
+			}
+			else {
+<span class="fc" id="L60">				crews.add(crew);</span>
+			}
+<span class="fc" id="L62">		}</span>
+
+		ManualInputReason reason;
+<span class="fc bfc" id="L65" title="All 2 branches covered.">		if (proposal.category() == ProposedCategory.NONE) {</span>
+<span class="fc" id="L66">			reason = ManualInputReason.NO_INCIDENT_DETECTED;</span>
+		}
+<span class="fc bfc" id="L68" title="All 6 branches covered.">		else if (proposal.severity() == null || category == null || immediateAction == null) {</span>
+<span class="fc" id="L69">			reason = ManualInputReason.INCOMPLETE_OUTPUT;</span>
+		}
+<span class="fc bfc" id="L71" title="All 2 branches covered.">		else if (unknownCrew) {</span>
+<span class="fc" id="L72">			reason = ManualInputReason.UNKNOWN_CREW;</span>
+		}
+		else {
+<span class="fc" id="L75">			reason = null;</span>
+		}
+<span class="fc" id="L77">		return new ValidatedProposal(proposal.severity(), category, List.copyOf(crews), immediateAction, rationale,</span>
+				reason);
+	}
+
+	/** Trimmed text, {@code null} when blank, at most {@link #MAX_TEXT_LENGTH} characters. */
+	static String clean(String text) {
+<span class="pc bpc" id="L83" title="1 of 4 branches missed.">		if (text == null || text.isBlank()) {</span>
+<span class="fc" id="L84">			return null;</span>
+		}
+<span class="fc" id="L86">		String trimmed = text.strip();</span>
+<span class="fc bfc" id="L87" title="All 2 branches covered.">		return trimmed.length() &lt;= MAX_TEXT_LENGTH ? trimmed : trimmed.substring(0, MAX_TEXT_LENGTH - 1).strip() + &quot;…&quot;;</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

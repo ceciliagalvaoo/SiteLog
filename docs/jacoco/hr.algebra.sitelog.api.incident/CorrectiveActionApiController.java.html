@@ -17,11 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 
 import hr.algebra.sitelog.api.docs.ApiDocs;
-import hr.algebra.sitelog.common.exception.NotFoundException;
-import hr.algebra.sitelog.incident.domain.CorrectiveAction;
 import hr.algebra.sitelog.incident.service.CorrectiveActionService;
-import hr.algebra.sitelog.incident.service.IncidentDetails;
-import hr.algebra.sitelog.incident.service.IncidentService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.headers.Header;
@@ -36,8 +32,10 @@ import io.swagger.v3.oas.annotations.tags.Tag;
  * {@link CorrectiveActionService}), so the body carries {@code incidentVersion} and the response
  * returns the new one - the same contract as work entries of a daily log.
  *
- * &lt;p&gt;Reads go through {@link IncidentService#getDetail} (any signed-in user, the actions are
- * loaded with the incident in one query); the collection is bounded and not paged.
+ * &lt;p&gt;Reads go through {@link CorrectiveActionService#listActions} / {@link CorrectiveActionService#getAction}
+ * (any signed-in user, the actions are loaded with the incident in one query); the collection is
+ * bounded and not paged. After a change the response is that same protected read: the write
+ * transaction has committed by then, so it carries the incremented {@code incidentVersion}.
  */
 @RestController
 @RequestMapping(&quot;/api/v1/incidents/{incidentId}/corrective-actions&quot;)
@@ -49,12 +47,9 @@ public class CorrectiveActionApiController {
 
 	private final CorrectiveActionService actionService;
 
-	private final IncidentService incidentService;
-
-<span class="fc" id="L54">	public CorrectiveActionApiController(CorrectiveActionService actionService, IncidentService incidentService) {</span>
-<span class="fc" id="L55">		this.actionService = actionService;</span>
-<span class="fc" id="L56">		this.incidentService = incidentService;</span>
-<span class="fc" id="L57">	}</span>
+<span class="fc" id="L50">	public CorrectiveActionApiController(CorrectiveActionService actionService) {</span>
+<span class="fc" id="L51">		this.actionService = actionService;</span>
+<span class="fc" id="L52">	}</span>
 
 	@GetMapping
 	@Operation(summary = &quot;List the corrective actions of an incident&quot;, description = &quot;All actions of the incident (bounded, not paged).&quot;)
@@ -62,10 +57,7 @@ public class CorrectiveActionApiController {
 	@ApiResponse(responseCode = &quot;404&quot;, description = &quot;No incident with this id&quot;,
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.NOT_FOUND)))
 	public List&lt;CorrectiveActionResponse&gt; list(@PathVariable Long incidentId) {
-<span class="fc" id="L65">		IncidentDetails incident = incidentService.getDetail(incidentId);</span>
-<span class="fc" id="L66">		return incident.correctiveActions().stream()</span>
-<span class="fc" id="L67">			.map(action -&gt; CorrectiveActionResponse.of(action, incident.version()))</span>
-<span class="fc" id="L68">			.toList();</span>
+<span class="fc" id="L60">		return actionService.listActions(incidentId).stream().map(CorrectiveActionResponse::of).toList();</span>
 	}
 
 	@GetMapping(&quot;/{id}&quot;)
@@ -74,7 +66,7 @@ public class CorrectiveActionApiController {
 	@ApiResponse(responseCode = &quot;404&quot;, description = &quot;No such action on this incident&quot;,
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.NOT_FOUND)))
 	public CorrectiveActionResponse get(@PathVariable Long incidentId, @PathVariable Long id) {
-<span class="nc" id="L77">		return response(incidentId, id);</span>
+<span class="nc" id="L69">		return response(incidentId, id);</span>
 	}
 
 	@PostMapping
@@ -93,12 +85,12 @@ public class CorrectiveActionApiController {
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.UNPROCESSABLE_ACTION)))
 	public ResponseEntity&lt;CorrectiveActionResponse&gt; create(@PathVariable Long incidentId,
 			@Validated @RequestBody CorrectiveActionRequest request) {
-<span class="fc" id="L96">		Long id = actionService.create(incidentId, request.incidentVersion(), request.toCommand());</span>
-<span class="fc" id="L97">		URI location = ServletUriComponentsBuilder.fromCurrentContextPath()</span>
-<span class="fc" id="L98">			.path(&quot;/api/v1/incidents/{incidentId}/corrective-actions/{id}&quot;)</span>
-<span class="fc" id="L99">			.buildAndExpand(incidentId, id)</span>
-<span class="fc" id="L100">			.toUri();</span>
-<span class="fc" id="L101">		return ResponseEntity.created(location).body(response(incidentId, id));</span>
+<span class="fc" id="L88">		Long id = actionService.create(incidentId, request.incidentVersion(), request.toCommand());</span>
+<span class="fc" id="L89">		URI location = ServletUriComponentsBuilder.fromCurrentContextPath()</span>
+<span class="fc" id="L90">			.path(&quot;/api/v1/incidents/{incidentId}/corrective-actions/{id}&quot;)</span>
+<span class="fc" id="L91">			.buildAndExpand(incidentId, id)</span>
+<span class="fc" id="L92">			.toUri();</span>
+<span class="fc" id="L93">		return ResponseEntity.created(location).body(response(incidentId, id));</span>
 	}
 
 	@PutMapping(&quot;/{id}&quot;)
@@ -120,8 +112,8 @@ public class CorrectiveActionApiController {
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.UNPROCESSABLE_ACTION)))
 	public CorrectiveActionResponse update(@PathVariable Long incidentId, @PathVariable Long id,
 			@Validated @RequestBody CorrectiveActionRequest request) {
-<span class="fc" id="L123">		actionService.update(incidentId, id, request.incidentVersion(), request.toCommand());</span>
-<span class="fc" id="L124">		return response(incidentId, id);</span>
+<span class="fc" id="L115">		actionService.update(incidentId, id, request.incidentVersion(), request.toCommand());</span>
+<span class="fc" id="L116">		return response(incidentId, id);</span>
 	}
 
 	@DeleteMapping(&quot;/{id}&quot;)
@@ -138,8 +130,8 @@ public class CorrectiveActionApiController {
 	public ResponseEntity&lt;Void&gt; delete(@PathVariable Long incidentId, @PathVariable Long id,
 			@Parameter(description = &quot;Version of the incident the client last read&quot;, required = true)
 			@RequestParam Long incidentVersion) {
-<span class="fc" id="L141">		actionService.delete(incidentId, id, incidentVersion);</span>
-<span class="fc" id="L142">		return ResponseEntity.noContent().build();</span>
+<span class="fc" id="L133">		actionService.delete(incidentId, id, incidentVersion);</span>
+<span class="fc" id="L134">		return ResponseEntity.noContent().build();</span>
 	}
 
 	@PostMapping(&quot;/{id}/done&quot;)
@@ -156,18 +148,13 @@ public class CorrectiveActionApiController {
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.CONFLICT_ACTION_DONE)))
 	public CorrectiveActionResponse markDone(@PathVariable Long incidentId, @PathVariable Long id,
 			@Validated @RequestBody CorrectiveActionDoneRequest request) {
-<span class="fc" id="L159">		actionService.markDone(incidentId, id, request.incidentVersion());</span>
-<span class="fc" id="L160">		return response(incidentId, id);</span>
+<span class="fc" id="L151">		actionService.markDone(incidentId, id, request.incidentVersion());</span>
+<span class="fc" id="L152">		return response(incidentId, id);</span>
 	}
 
 	/** The action plus the incident's current version (incremented by the change just committed). */
 	private CorrectiveActionResponse response(Long incidentId, Long id) {
-<span class="fc" id="L165">		IncidentDetails incident = incidentService.getDetail(incidentId);</span>
-<span class="fc" id="L166">		return incident.correctiveActions().stream()</span>
-<span class="fc" id="L167">			.filter(action -&gt; action.id().equals(id))</span>
-<span class="fc" id="L168">			.findFirst()</span>
-<span class="fc" id="L169">			.map(action -&gt; CorrectiveActionResponse.of(action, incident.version()))</span>
-<span class="fc" id="L170">			.orElseThrow(() -&gt; new NotFoundException(CorrectiveAction.class, id));</span>
+<span class="fc" id="L157">		return CorrectiveActionResponse.of(actionService.getAction(incidentId, id));</span>
 	}
 
 }

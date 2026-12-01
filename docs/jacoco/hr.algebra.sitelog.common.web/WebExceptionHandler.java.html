@@ -15,6 +15,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.servlet.ModelAndView;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
+import hr.algebra.sitelog.ai.service.AiRequestLimitExceededException;
 import hr.algebra.sitelog.common.exception.DeletionNotAllowedException;
 import hr.algebra.sitelog.common.exception.DomainException;
 import hr.algebra.sitelog.common.exception.InvalidTransitionException;
@@ -41,7 +42,7 @@ import jakarta.servlet.http.HttpServletRequest;
  * Error pages never show stack traces ({@code server.error.include-stacktrace=never}).
  */
 @ControllerAdvice(annotations = Controller.class)
-<span class="fc" id="L44">public class WebExceptionHandler {</span>
+<span class="fc" id="L45">public class WebExceptionHandler {</span>
 
 	static final String CONFLICT_VIEW = &quot;error/409&quot;;
 
@@ -61,40 +62,40 @@ import jakarta.servlet.http.HttpServletRequest;
 	/** SQLSTATE of the V3 lock trigger ({@code ERRCODE = 'P0001'}, PostgreSQL's raise_exception). */
 	static final String LOCK_TRIGGER_SQLSTATE = &quot;P0001&quot;;
 
-<span class="fc" id="L64">	private static final Logger LOG = LoggerFactory.getLogger(WebExceptionHandler.class);</span>
+<span class="fc" id="L65">	private static final Logger LOG = LoggerFactory.getLogger(WebExceptionHandler.class);</span>
 
 	@ExceptionHandler(ObjectOptimisticLockingFailureException.class)
 	public ModelAndView optimisticLock(ObjectOptimisticLockingFailureException ex, HttpServletRequest request) {
-<span class="fc" id="L68">		LOG.info(&quot;Optimistic lock conflict on {} {}&quot;, ex.getPersistentClassName(), ex.getIdentifier());</span>
-<span class="pc bpc" id="L69" title="1 of 4 branches missed.">		if (Incident.class.getName().equals(ex.getPersistentClassName()) &amp;&amp; ex.getIdentifier() != null) {</span>
-<span class="fc" id="L70">			return conflictPage(INCIDENT_CONFLICT_KEY, &quot;/incidents/&quot; + ex.getIdentifier());</span>
+<span class="fc" id="L69">		LOG.info(&quot;Optimistic lock conflict on {} {}&quot;, ex.getPersistentClassName(), ex.getIdentifier());</span>
+<span class="pc bpc" id="L70" title="1 of 4 branches missed.">		if (Incident.class.getName().equals(ex.getPersistentClassName()) &amp;&amp; ex.getIdentifier() != null) {</span>
+<span class="fc" id="L71">			return conflictPage(INCIDENT_CONFLICT_KEY, &quot;/incidents/&quot; + ex.getIdentifier());</span>
 		}
-<span class="pc bpc" id="L72" title="2 of 4 branches missed.">		String reloadUrl = DailyLog.class.getName().equals(ex.getPersistentClassName()) &amp;&amp; ex.getIdentifier() != null</span>
-<span class="fc" id="L73">				? &quot;/daily-logs/&quot; + ex.getIdentifier()</span>
-<span class="pc" id="L74">				: refererOr(request, &quot;/sites&quot;);</span>
-<span class="fc" id="L75">		return conflictPage(CONFLICT_KEY, reloadUrl);</span>
+<span class="pc bpc" id="L73" title="2 of 4 branches missed.">		String reloadUrl = DailyLog.class.getName().equals(ex.getPersistentClassName()) &amp;&amp; ex.getIdentifier() != null</span>
+<span class="fc" id="L74">				? &quot;/daily-logs/&quot; + ex.getIdentifier()</span>
+<span class="pc" id="L75">				: refererOr(request, &quot;/sites&quot;);</span>
+<span class="fc" id="L76">		return conflictPage(CONFLICT_KEY, reloadUrl);</span>
 	}
 
 	@ExceptionHandler(LogLockedException.class)
 	public String logLocked(LogLockedException ex, RedirectAttributes redirect) {
-<span class="fc" id="L80">		Flash.error(redirect, ex.getMessageKey());</span>
-<span class="fc" id="L81">		return &quot;redirect:/daily-logs/&quot; + ex.getDailyLogId();</span>
+<span class="fc" id="L81">		Flash.error(redirect, ex.getMessageKey());</span>
+<span class="fc" id="L82">		return &quot;redirect:/daily-logs/&quot; + ex.getDailyLogId();</span>
 	}
 
 	@ExceptionHandler({ InvalidTransitionException.class, DeletionNotAllowedException.class,
-			MissingSeverityFieldsException.class })
+			MissingSeverityFieldsException.class, AiRequestLimitExceededException.class })
 	public String businessRule(DomainException ex, HttpServletRequest request,
 			RedirectAttributes redirect) {
-<span class="fc" id="L88">		Flash.error(redirect, ex.getMessageKey(), ex.getArgs());</span>
-<span class="fc" id="L89">		return SafeRedirects.back(request, &quot;/sites&quot;);</span>
+<span class="fc" id="L89">		Flash.error(redirect, ex.getMessageKey(), ex.getArgs());</span>
+<span class="fc" id="L90">		return SafeRedirects.back(request, &quot;/sites&quot;);</span>
 	}
 
 	@ExceptionHandler(NotFoundException.class)
 	public ModelAndView notFound(NotFoundException ex) {
-<span class="fc" id="L94">		ModelAndView page = new ModelAndView(NOT_FOUND_VIEW);</span>
-<span class="fc" id="L95">		page.setStatus(HttpStatus.NOT_FOUND);</span>
-<span class="fc" id="L96">		page.addObject(&quot;errorMessage&quot;, ex.getMessageKey());</span>
-<span class="fc" id="L97">		return page;</span>
+<span class="fc" id="L95">		ModelAndView page = new ModelAndView(NOT_FOUND_VIEW);</span>
+<span class="fc" id="L96">		page.setStatus(HttpStatus.NOT_FOUND);</span>
+<span class="fc" id="L97">		page.addObject(&quot;errorMessage&quot;, ex.getMessageKey());</span>
+<span class="fc" id="L98">		return page;</span>
 	}
 
 	/**
@@ -104,17 +105,17 @@ import jakarta.servlet.http.HttpServletRequest;
 	 */
 	@ExceptionHandler(DataAccessException.class)
 	public ModelAndView dataAccess(DataAccessException ex, HttpServletRequest request) throws DataAccessException {
-<span class="fc" id="L107">		Throwable root = NestedExceptionUtils.getMostSpecificCause(ex);</span>
-<span class="pc bpc" id="L108" title="1 of 2 branches missed.">		String message = root.getMessage() == null ? &quot;&quot; : root.getMessage();</span>
-<span class="fc bfc" id="L109" title="All 2 branches covered.">		if (isLockTrigger(ex)) {</span>
-<span class="fc" id="L110">			LOG.warn(&quot;Lock trigger rejected a write the service did not stop: {}&quot;, message);</span>
-<span class="fc" id="L111">			return conflictPage(LOCKED_KEY, refererOr(request, &quot;/sites&quot;));</span>
+<span class="fc" id="L108">		Throwable root = NestedExceptionUtils.getMostSpecificCause(ex);</span>
+<span class="pc bpc" id="L109" title="1 of 2 branches missed.">		String message = root.getMessage() == null ? &quot;&quot; : root.getMessage();</span>
+<span class="fc bfc" id="L110" title="All 2 branches covered.">		if (isLockTrigger(ex)) {</span>
+<span class="fc" id="L111">			LOG.warn(&quot;Lock trigger rejected a write the service did not stop: {}&quot;, message);</span>
+<span class="fc" id="L112">			return conflictPage(LOCKED_KEY, refererOr(request, &quot;/sites&quot;));</span>
 		}
-<span class="pc bpc" id="L113" title="1 of 2 branches missed.">		if (ex instanceof DataIntegrityViolationException) {</span>
-<span class="fc" id="L114">			LOG.warn(&quot;Constraint violation: {}&quot;, message);</span>
-<span class="fc" id="L115">			return conflictPage(DATA_CONFLICT_KEY, refererOr(request, &quot;/sites&quot;));</span>
+<span class="pc bpc" id="L114" title="1 of 2 branches missed.">		if (ex instanceof DataIntegrityViolationException) {</span>
+<span class="fc" id="L115">			LOG.warn(&quot;Constraint violation: {}&quot;, message);</span>
+<span class="fc" id="L116">			return conflictPage(DATA_CONFLICT_KEY, refererOr(request, &quot;/sites&quot;));</span>
 		}
-<span class="nc" id="L117">		throw ex;</span>
+<span class="nc" id="L118">		throw ex;</span>
 	}
 
 	/**
@@ -124,26 +125,26 @@ import jakarta.servlet.http.HttpServletRequest;
 	 * alone could appear in any text, so both must match.
 	 */
 	static boolean isLockTrigger(Throwable ex) {
-<span class="pc bpc" id="L127" title="1 of 4 branches missed.">		for (Throwable cause = ex; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {</span>
-<span class="fc bfc" id="L128" title="All 4 branches covered.">			if (cause instanceof SQLException sql &amp;&amp; LOCK_TRIGGER_SQLSTATE.equals(sql.getSQLState())</span>
-<span class="pc bpc" id="L129" title="1 of 4 branches missed.">					&amp;&amp; sql.getMessage() != null &amp;&amp; sql.getMessage().contains(LOCK_TRIGGER_MESSAGE)) {</span>
-<span class="fc" id="L130">				return true;</span>
+<span class="pc bpc" id="L128" title="1 of 4 branches missed.">		for (Throwable cause = ex; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {</span>
+<span class="fc bfc" id="L129" title="All 4 branches covered.">			if (cause instanceof SQLException sql &amp;&amp; LOCK_TRIGGER_SQLSTATE.equals(sql.getSQLState())</span>
+<span class="pc bpc" id="L130" title="1 of 4 branches missed.">					&amp;&amp; sql.getMessage() != null &amp;&amp; sql.getMessage().contains(LOCK_TRIGGER_MESSAGE)) {</span>
+<span class="fc" id="L131">				return true;</span>
 			}
 		}
-<span class="fc" id="L133">		return false;</span>
+<span class="fc" id="L134">		return false;</span>
 	}
 
 	private static ModelAndView conflictPage(String messageKey, String reloadUrl) {
-<span class="fc" id="L137">		ModelAndView page = new ModelAndView(CONFLICT_VIEW);</span>
-<span class="fc" id="L138">		page.setStatus(HttpStatus.CONFLICT);</span>
+<span class="fc" id="L138">		ModelAndView page = new ModelAndView(CONFLICT_VIEW);</span>
+<span class="fc" id="L139">		page.setStatus(HttpStatus.CONFLICT);</span>
 		// rendered by the layout's flash stack like a flash message after a redirect
-<span class="fc" id="L140">		page.addObject(Flash.ERROR, messageKey);</span>
-<span class="fc" id="L141">		page.addObject(&quot;reloadUrl&quot;, reloadUrl);</span>
-<span class="fc" id="L142">		return page;</span>
+<span class="fc" id="L141">		page.addObject(Flash.ERROR, messageKey);</span>
+<span class="fc" id="L142">		page.addObject(&quot;reloadUrl&quot;, reloadUrl);</span>
+<span class="fc" id="L143">		return page;</span>
 	}
 
 	private static String refererOr(HttpServletRequest request, String fallback) {
-<span class="fc" id="L146">		return SafeRedirects.back(request, fallback).substring(&quot;redirect:&quot;.length());</span>
+<span class="fc" id="L147">		return SafeRedirects.back(request, fallback).substring(&quot;redirect:&quot;.length());</span>
 	}
 
 }

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>IncidentDraftListItem.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.ai.service</a> &gt; <span class="el_source">IncidentDraftListItem.java</span></div><h1>IncidentDraftListItem.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.ai.service;
+
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+
+import hr.algebra.sitelog.ai.domain.IncidentDraft;
+import hr.algebra.sitelog.ai.domain.IncidentDraftStatus;
+import hr.algebra.sitelog.ai.domain.ManualInputReason;
+import hr.algebra.sitelog.incident.domain.IncidentCategory;
+import hr.algebra.sitelog.incident.domain.Severity;
+
+/** One row of the draft list / review queue. {@code shiftNoteExcerpt} is at most 120 characters. */
+<span class="fc" id="L13">public record IncidentDraftListItem(Long id, Long siteId, String siteCode, String shiftNoteExcerpt, Severity severity,</span>
+		IncidentCategory category, IncidentDraftStatus status, ManualInputReason manualInputReason,
+		String createdByName, ZonedDateTime createdAt) {
+
+	static final int EXCERPT_LENGTH = 120;
+
+	static IncidentDraftListItem of(IncidentDraft draft, ZoneId zone) {
+<span class="fc" id="L20">		return new IncidentDraftListItem(draft.getId(), draft.getSite().getId(), draft.getSite().getCode(),</span>
+<span class="fc" id="L21">				excerpt(draft.getShiftNote()), draft.getSeverity(), draft.getCategory(), draft.getStatus(),</span>
+<span class="fc" id="L22">				draft.getManualInputReason(), draft.getCreatedBy().getFullName(), draft.getCreatedAt().atZone(zone));</span>
+	}
+
+	static String excerpt(String note) {
+<span class="fc" id="L26">		String flat = note.strip().replaceAll(&quot;\\s+&quot;, &quot; &quot;);</span>
+<span class="fc bfc" id="L27" title="All 2 branches covered.">		return flat.length() &lt;= EXCERPT_LENGTH ? flat : flat.substring(0, EXCERPT_LENGTH - 1).strip() + &quot;…&quot;;</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>IncidentDraftAcceptance.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.ai.service</a> &gt; <span class="el_source">IncidentDraftAcceptance.java</span></div><h1>IncidentDraftAcceptance.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.ai.service;
+
+import java.time.Instant;
+import java.util.List;
+
+import hr.algebra.sitelog.incident.domain.IncidentCategory;
+import hr.algebra.sitelog.incident.domain.Severity;
+import hr.algebra.sitelog.incident.service.IncidentCommand;
+
+/**
+ * What the supervisor signs with &quot;Sign and create incident&quot;: the reviewed draft fields plus
+ * the incident fields a shift note does not give (title, description, when, optional daily
+ * log) and, for HIGH / CRITICAL, the four AR2 fields. The incident is created from exactly these
+ * values ({@link #toIncidentCommand()}), never from the stored AI output.
+ */
+public record IncidentDraftAcceptance(Severity severity, IncidentCategory category, List&lt;Long&gt; affectedCrewIds,
+		String immediateAction, String title, String description, Instant occurredAt, Long dailyLogId,
+		String rootCause, String witnesses, String medicalTreatment, Boolean authorityNotified) {
+
+<span class="fc" id="L20">	public IncidentDraftAcceptance {</span>
+<span class="pc bpc" id="L21" title="1 of 2 branches missed.">		affectedCrewIds = affectedCrewIds == null ? List.of() : List.copyOf(affectedCrewIds);</span>
+<span class="fc" id="L22">		immediateAction = strip(immediateAction);</span>
+<span class="fc" id="L23">		title = strip(title);</span>
+<span class="fc" id="L24">		description = strip(description);</span>
+<span class="fc" id="L25">	}</span>
+
+	/** The draft part, written back to the draft so it records what was signed. */
+	public IncidentDraftEdit edit() {
+<span class="fc" id="L29">		return new IncidentDraftEdit(severity, category, affectedCrewIds, immediateAction);</span>
+	}
+
+	public IncidentCommand toIncidentCommand() {
+<span class="fc" id="L33">		return new IncidentCommand(occurredAt, title, description, severity, category, dailyLogId, affectedCrewIds,</span>
+				rootCause, witnesses, medicalTreatment, authorityNotified);
+	}
+
+	private static String strip(String value) {
+<span class="fc bfc" id="L38" title="All 4 branches covered.">		return value == null || value.isBlank() ? null : value.strip();</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

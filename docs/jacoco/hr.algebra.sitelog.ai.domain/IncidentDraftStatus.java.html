@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>IncidentDraftStatus.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.ai.domain</a> &gt; <span class="el_source">IncidentDraftStatus.java</span></div><h1>IncidentDraftStatus.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.ai.domain;
+
+/**
+ * Life cycle of an AI incident draft. Values match {@code ck_incident_draft_status} in V3.
+ *
+ * &lt;pre&gt;
+ * PENDING_REVIEW ----+--&gt; ACCEPTED (supervisor signed it: an Incident was created)
+ * NEEDS_MANUAL_INPUT +--&gt; REJECTED (supervisor discarded it)
+ * &lt;/pre&gt;
+ *
+ * Only a SAFETY_SUPERVISOR moves a draft out of the two open states; the AI output never becomes
+ * an incident by itself.
+ */
+<span class="fc" id="L14">public enum IncidentDraftStatus {</span>
+	/** The model returned a complete, valid proposal; waiting for the supervisor. */
+<span class="fc" id="L16">	PENDING_REVIEW,</span>
+	/** The proposal is missing or incomplete ({@link ManualInputReason} says why); the supervisor completes it. */
+<span class="fc" id="L18">	NEEDS_MANUAL_INPUT,</span>
+	/** Signed by a supervisor: {@code incident_id} points to the incident created from it. */
+<span class="fc" id="L20">	ACCEPTED,</span>
+	/** Discarded by a supervisor. */
+<span class="fc" id="L22">	REJECTED;</span>
+
+	/** PENDING_REVIEW and NEEDS_MANUAL_INPUT: the supervisor can still edit, sign or reject it. */
+	public boolean isOpen() {
+<span class="fc bfc" id="L26" title="All 4 branches covered.">		return this == PENDING_REVIEW || this == NEEDS_MANUAL_INPUT;</span>
+	}
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

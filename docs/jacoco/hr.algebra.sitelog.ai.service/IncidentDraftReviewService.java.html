@@ -1,0 +1,235 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>IncidentDraftReviewService.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.ai.service</a> &gt; <span class="el_source">IncidentDraftReviewService.java</span></div><h1>IncidentDraftReviewService.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.ai.service;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import hr.algebra.sitelog.ai.domain.IncidentDraft;
+import hr.algebra.sitelog.ai.domain.ManualInputReason;
+import hr.algebra.sitelog.ai.repository.IncidentDraftRepository;
+import hr.algebra.sitelog.audit.aspect.AuditedAction;
+import hr.algebra.sitelog.audit.domain.DomainActionType;
+import hr.algebra.sitelog.common.exception.InvalidFieldException;
+import hr.algebra.sitelog.common.exception.InvalidTransitionException;
+import hr.algebra.sitelog.common.exception.NotFoundException;
+import hr.algebra.sitelog.crew.domain.Crew;
+import hr.algebra.sitelog.crew.repository.CrewRepository;
+import hr.algebra.sitelog.incident.repository.IncidentRepository;
+import hr.algebra.sitelog.incident.service.IncidentService;
+import hr.algebra.sitelog.user.repository.AppUserRepository;
+import hr.algebra.sitelog.user.service.CurrentUserProvider;
+
+/**
+ * The SAFETY_SUPERVISOR's review of an AI incident draft - the human step between the model
+ * and the domain. Three actions, all only for a safety supervisor ({@code @PreAuthorize}),
+ * all recorded by the {@code @AuditedAction} aspect, all only on an open draft (PENDING_REVIEW
+ * or NEEDS_MANUAL_INPUT; a decided draft is a 409):
+ * &lt;ul&gt;
+ * &lt;li&gt;{@link #update} - &quot;Save draft&quot;: corrects severity, category, crews and immediate action.
+ * Nothing else happens; the draft stays a proposal.&lt;/li&gt;
+ * &lt;li&gt;{@link #reject} - &quot;Reject&quot;: the draft becomes REJECTED; no incident.&lt;/li&gt;
+ * &lt;li&gt;{@link #accept} - &quot;Sign and create incident&quot;: in &lt;b&gt;one&lt;/b&gt; transaction, the incident is
+ * created from the values the supervisor signed, through
+ * {@link IncidentService#createSignedOffFromDraft} (the same AR2 rules as a reported incident,
+ * born SIGNED_OFF by this supervisor), and the draft becomes ACCEPTED and points to it. If any
+ * rule refuses (missing HIGH / CRITICAL fields: 422; future date, inactive crew, daily log of
+ * another site: 422), the transaction rolls back: no incident and the draft unchanged.&lt;/li&gt;
+ * &lt;/ul&gt;
+ * Each action locks the draft row first ({@link IncidentDraftRepository#findForReviewById}), so
+ * two supervisors deciding the same draft at the same time are serialized: the second one finds
+ * it decided (409) and a draft never produces two incidents ({@code uk_incident_draft_incident}
+ * is the database safety net).
+ */
+@Service
+@Transactional(readOnly = true)
+@PreAuthorize(&quot;isAuthenticated()&quot;)
+public class IncidentDraftReviewService {
+
+	public static final String ALREADY_DECIDED = &quot;aiDraft.flash.alreadyDecided&quot;;
+
+	public static final String CREWS_INVALID = &quot;validation.aiDraft.crews.invalid&quot;;
+
+	public static final String IMMEDIATE_ACTION_REQUIRED = &quot;validation.aiDraft.immediateAction.required&quot;;
+
+	public static final String SEVERITY_REQUIRED = &quot;validation.incident.severity.required&quot;;
+
+	public static final String CATEGORY_REQUIRED = &quot;validation.incident.category.required&quot;;
+
+	public static final String TITLE_REQUIRED = &quot;validation.incident.title.required&quot;;
+
+	public static final String DESCRIPTION_REQUIRED = &quot;validation.incident.description.required&quot;;
+
+	public static final String OCCURRED_AT_REQUIRED = &quot;validation.incident.occurredAt.required&quot;;
+
+	private final IncidentDraftRepository drafts;
+
+	private final CrewRepository crews;
+
+	private final IncidentRepository incidents;
+
+	private final AppUserRepository users;
+
+	private final IncidentService incidentService;
+
+	private final CurrentUserProvider currentUser;
+
+	private final IncidentDraftService draftService;
+
+	private final Clock clock;
+
+	public IncidentDraftReviewService(IncidentDraftRepository drafts, CrewRepository crews,
+			IncidentRepository incidents, AppUserRepository users, IncidentService incidentService,
+<span class="fc" id="L89">			CurrentUserProvider currentUser, IncidentDraftService draftService, Clock clock) {</span>
+<span class="fc" id="L90">		this.drafts = drafts;</span>
+<span class="fc" id="L91">		this.draftService = draftService;</span>
+<span class="fc" id="L92">		this.crews = crews;</span>
+<span class="fc" id="L93">		this.incidents = incidents;</span>
+<span class="fc" id="L94">		this.users = users;</span>
+<span class="fc" id="L95">		this.incidentService = incidentService;</span>
+<span class="fc" id="L96">		this.currentUser = currentUser;</span>
+<span class="fc" id="L97">		this.clock = clock;</span>
+<span class="fc" id="L98">	}</span>
+
+	/**
+	 * The draft for the review form; also the access check of the review POSTs, so a refused
+	 * caller gets 403 before any validation detail.
+	 * @throws InvalidTransitionException the draft is already decided (409)
+	 */
+	@PreAuthorize(&quot;hasRole('SAFETY_SUPERVISOR')&quot;)
+	public IncidentDraftView getForReview(Long id) {
+<span class="fc" id="L107">		IncidentDraftView draft = draftService.get(id);</span>
+<span class="fc bfc" id="L108" title="All 2 branches covered.">		if (!draft.open()) {</span>
+<span class="fc" id="L109">			throw new InvalidTransitionException(ALREADY_DECIDED, &quot;incident draft &quot; + id + &quot; is &quot; + draft.status());</span>
+		}
+<span class="fc" id="L111">		return draft;</span>
+	}
+
+	/**
+	 * Saves the supervisor's correction of the proposal. Complete (severity, category, immediate
+	 * action) -&gt; PENDING_REVIEW; otherwise NEEDS_MANUAL_INPUT, keeping the original reason
+	 * (INCOMPLETE_OUTPUT when the draft had none).
+	 * @throws InvalidFieldException {@code affectedCrewIds}: unknown or newly chosen inactive crew (422)
+	 * @throws InvalidTransitionException the draft is already decided (409)
+	 */
+	@PreAuthorize(&quot;hasRole('SAFETY_SUPERVISOR')&quot;)
+	@AuditedAction(DomainActionType.INCIDENT_DRAFT_UPDATED)
+	@Transactional
+	public void update(Long id, IncidentDraftEdit edit) {
+<span class="fc" id="L125">		IncidentDraft draft = loadOpen(id);</span>
+<span class="fc" id="L126">		apply(draft, edit);</span>
+<span class="fc" id="L127">	}</span>
+
+	/**
+	 * Discards the draft: REJECTED, with the reviewer and the time. No incident.
+	 * @throws InvalidTransitionException the draft is already decided (409)
+	 */
+	@PreAuthorize(&quot;hasRole('SAFETY_SUPERVISOR')&quot;)
+	@AuditedAction(DomainActionType.INCIDENT_DRAFT_REJECTED)
+	@Transactional
+	public void reject(Long id) {
+<span class="fc" id="L137">		IncidentDraft draft = loadOpen(id);</span>
+<span class="fc" id="L138">		draft.markRejected(users.getReferenceById(currentUser.currentUserId()), now());</span>
+<span class="fc" id="L139">	}</span>
+
+	/**
+	 * &quot;Sign and create incident&quot;: creates the incident from the signed values and marks the
+	 * draft ACCEPTED with the incident's id, in one transaction.
+	 * @return the id of the new incident (SIGNED_OFF by the caller)
+	 * @throws InvalidFieldException a required field is missing or a rule on one field refused it (422)
+	 * @throws hr.algebra.sitelog.common.exception.MissingSeverityFieldsException HIGH / CRITICAL
+	 * without root cause, witnesses, medical treatment or authority notified (422)
+	 * @throws InvalidTransitionException the draft is already decided (409)
+	 */
+	@PreAuthorize(&quot;hasRole('SAFETY_SUPERVISOR')&quot;)
+	@AuditedAction(DomainActionType.INCIDENT_DRAFT_ACCEPTED)
+	@Transactional
+	public Long accept(Long id, IncidentDraftAcceptance acceptance) {
+<span class="fc" id="L154">		IncidentDraft draft = loadOpen(id);</span>
+<span class="fc" id="L155">		requireIncidentFields(acceptance);</span>
+		// the draft records what was signed (crew names are checked here, ids again by IncidentService)
+<span class="fc" id="L157">		apply(draft, acceptance.edit());</span>
+<span class="fc" id="L158">		Long incidentId = incidentService.createSignedOffFromDraft(draft.getSite().getId(),</span>
+<span class="fc" id="L159">				draft.getCreatedBy().getId(), acceptance.toIncidentCommand());</span>
+<span class="fc" id="L160">		draft.markAccepted(incidents.getReferenceById(incidentId), users.getReferenceById(currentUser.currentUserId()),</span>
+<span class="fc" id="L161">				now());</span>
+<span class="fc" id="L162">		return incidentId;</span>
+	}
+
+	// ------------------------------------------------------------------ helpers
+
+	private IncidentDraft loadOpen(Long id) {
+<span class="fc" id="L168">		IncidentDraft draft = drafts.findForReviewById(id)</span>
+<span class="fc" id="L169">			.orElseThrow(() -&gt; new NotFoundException(IncidentDraft.class, id));</span>
+<span class="fc bfc" id="L170" title="All 2 branches covered.">		if (!draft.getStatus().isOpen()) {</span>
+<span class="fc" id="L171">			throw new InvalidTransitionException(ALREADY_DECIDED, &quot;incident draft &quot; + id + &quot; is &quot; + draft.getStatus());</span>
+		}
+<span class="fc" id="L173">		return draft;</span>
+	}
+
+	private void apply(IncidentDraft draft, IncidentDraftEdit edit) {
+<span class="fc" id="L177">		List&lt;String&gt; crewNames = crewNames(draft, edit.affectedCrewIds());</span>
+<span class="fc bfc" id="L178" title="All 2 branches covered.">		if (edit.complete()) {</span>
+<span class="fc" id="L179">			draft.propose(edit.severity(), edit.category(), crewNames, edit.immediateAction(), draft.getRationale());</span>
+		}
+		else {
+<span class="fc bfc" id="L182" title="All 2 branches covered.">			ManualInputReason reason = draft.getManualInputReason() == null ? ManualInputReason.INCOMPLETE_OUTPUT</span>
+<span class="fc" id="L183">					: draft.getManualInputReason();</span>
+<span class="fc" id="L184">			draft.needsManualInput(reason, edit.severity(), edit.category(), crewNames, edit.immediateAction(),</span>
+<span class="fc" id="L185">					draft.getRationale());</span>
+		}
+<span class="fc" id="L187">	}</span>
+
+	/**
+	 * Names of the chosen crews (the draft stores names, see {@code CrewNamesConverter}). Every id
+	 * must exist; a crew must be active unless the draft already named it (deactivated since).
+	 */
+	private List&lt;String&gt; crewNames(IncidentDraft draft, List&lt;Long&gt; crewIds) {
+<span class="fc" id="L194">		Set&lt;Long&gt; wanted = new LinkedHashSet&lt;&gt;(crewIds);</span>
+<span class="fc bfc" id="L195" title="All 2 branches covered.">		if (wanted.isEmpty()) {</span>
+<span class="fc" id="L196">			return List.of();</span>
+		}
+<span class="fc" id="L198">		List&lt;Crew&gt; found = crews.findAllById(wanted);</span>
+<span class="fc" id="L199">		List&lt;String&gt; already = draft.getAffectedCrewNames();</span>
+<span class="fc bfc" id="L200" title="All 2 branches covered.">		if (found.size() != wanted.size()</span>
+<span class="pc bpc" id="L201" title="2 of 6 branches missed.">				|| found.stream().anyMatch(crew -&gt; !crew.isActive() &amp;&amp; !already.contains(crew.getName()))) {</span>
+<span class="fc" id="L202">			throw new InvalidFieldException(&quot;affectedCrewIds&quot;, CREWS_INVALID);</span>
+		}
+<span class="fc" id="L204">		return found.stream().map(Crew::getName).sorted().toList();</span>
+	}
+
+	/** The fields an incident cannot exist without (the form and the REST body check them first). */
+	private static void requireIncidentFields(IncidentDraftAcceptance acceptance) {
+<span class="fc bfc" id="L209" title="All 2 branches covered.">		if (acceptance.title() == null) {</span>
+<span class="fc" id="L210">			throw new InvalidFieldException(&quot;title&quot;, TITLE_REQUIRED);</span>
+		}
+<span class="pc bpc" id="L212" title="1 of 2 branches missed.">		if (acceptance.occurredAt() == null) {</span>
+<span class="nc" id="L213">			throw new InvalidFieldException(&quot;occurredAt&quot;, OCCURRED_AT_REQUIRED);</span>
+		}
+<span class="fc bfc" id="L215" title="All 2 branches covered.">		if (acceptance.severity() == null) {</span>
+<span class="fc" id="L216">			throw new InvalidFieldException(&quot;severity&quot;, SEVERITY_REQUIRED);</span>
+		}
+<span class="pc bpc" id="L218" title="1 of 2 branches missed.">		if (acceptance.category() == null) {</span>
+<span class="nc" id="L219">			throw new InvalidFieldException(&quot;category&quot;, CATEGORY_REQUIRED);</span>
+		}
+<span class="pc bpc" id="L221" title="1 of 2 branches missed.">		if (acceptance.description() == null) {</span>
+<span class="nc" id="L222">			throw new InvalidFieldException(&quot;description&quot;, DESCRIPTION_REQUIRED);</span>
+		}
+<span class="fc bfc" id="L224" title="All 2 branches covered.">		if (acceptance.immediateAction() == null) {</span>
+<span class="fc" id="L225">			throw new InvalidFieldException(&quot;immediateAction&quot;, IMMEDIATE_ACTION_REQUIRED);</span>
+		}
+<span class="fc" id="L227">	}</span>
+
+	/** Microseconds: what PostgreSQL stores. */
+	private Instant now() {
+<span class="fc" id="L231">		return Instant.now(clock).truncatedTo(ChronoUnit.MICROS);</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

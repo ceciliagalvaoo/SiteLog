@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AiRequestCap.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.ai.service</a> &gt; <span class="el_source">AiRequestCap.java</span></div><h1>AiRequestCap.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.ai.service;
+
+import java.time.Clock;
+import java.time.LocalDate;
+
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionOperations;
+
+import hr.algebra.sitelog.ai.config.AiProperties;
+import hr.algebra.sitelog.ai.repository.AiRequestUsageRepository;
+
+/**
+ * Request cap of the AI feature: at most {@code sitelog.ai.daily-request-limit} calls to the
+ * extractor per user per day (default 20), so the cost of the paid API is bounded even if an
+ * account is misused.
+ *
+ * &lt;p&gt;The counter is persisted ({@code ai_request_usage}, V8), not kept in memory: it survives a
+ * restart or a redeploy on Render and would also hold with two instances. {@link #reserve} runs
+ * in its own short transaction &lt;b&gt;before&lt;/b&gt; the call: increment, compare, and on a request over
+ * the limit throw, which rolls the increment back. A request is counted even when the provider
+ * then fails, because a failed call may still have been billed. The day is the sites' time zone
+ * ({@link Clock}).
+ */
+@Component
+public class AiRequestCap {
+
+	private final AiRequestUsageRepository usage;
+
+	private final AiProperties properties;
+
+	private final TransactionOperations transactions;
+
+	private final Clock clock;
+
+	public AiRequestCap(AiRequestUsageRepository usage, AiProperties properties, TransactionOperations transactions,
+<span class="fc" id="L36">			Clock clock) {</span>
+<span class="fc" id="L37">		this.usage = usage;</span>
+<span class="fc" id="L38">		this.properties = properties;</span>
+<span class="fc" id="L39">		this.transactions = transactions;</span>
+<span class="fc" id="L40">		this.clock = clock;</span>
+<span class="fc" id="L41">	}</span>
+
+	/**
+	 * Takes one request of today's quota.
+	 * @throws AiRequestLimitExceededException when the user has none left (nothing is counted)
+	 */
+	public void reserve(Long userId) {
+<span class="fc" id="L48">		int limit = properties.dailyRequestLimit();</span>
+<span class="fc" id="L49">		transactions.executeWithoutResult(status -&gt; {</span>
+<span class="fc" id="L50">			int used = usage.incrementAndGet(userId, LocalDate.now(clock));</span>
+<span class="fc bfc" id="L51" title="All 2 branches covered.">			if (used &gt; limit) {</span>
+<span class="fc" id="L52">				throw new AiRequestLimitExceededException(limit);</span>
+			}
+<span class="fc" id="L54">		});</span>
+<span class="fc" id="L55">	}</span>
+
+	/** Today's usage of the user. */
+	public AiUsageToday usageToday(Long userId) {
+<span class="fc" id="L59">		Integer used = transactions.execute(status -&gt; usage.countFor(userId, LocalDate.now(clock)));</span>
+<span class="pc bpc" id="L60" title="1 of 2 branches missed.">		return new AiUsageToday(used == null ? 0 : used, properties.dailyRequestLimit());</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

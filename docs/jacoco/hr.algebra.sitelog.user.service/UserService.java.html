@@ -26,6 +26,7 @@ import hr.algebra.sitelog.user.domain.Role;
 import hr.algebra.sitelog.user.domain.RoleName;
 import hr.algebra.sitelog.user.repository.AppUserRepository;
 import hr.algebra.sitelog.user.repository.RoleRepository;
+import hr.algebra.sitelog.user.security.UserSessionExpirer;
 
 /**
  * User administration (Admin) and the user's own profile.
@@ -40,6 +41,10 @@ import hr.algebra.sitelog.user.repository.RoleRepository;
  * &lt;li&gt;assign sites to a site manager ({@code site.manager_id}). A site always has exactly one
  * manager, so a site is taken away from a manager only by assigning it to another one; for the
  * same reason a user who still manages sites keeps the SITE_MANAGER role.&lt;/li&gt;
+ * &lt;li&gt;deactivating a user or changing the role ends the user's open sessions (after the
+ * commit, {@link UserSessionExpirer}): the role is copied into the session at login, so without
+ * this a deactivated user would keep working and a demoted one would keep the old rights until
+ * signing out.&lt;/li&gt;
  * &lt;/ul&gt;
  * Every signed-in user ({@code isAuthenticated()} on the method): own profile, preferred
  * language and password change (current password required, confirmation, length policy).
@@ -49,7 +54,7 @@ import hr.algebra.sitelog.user.repository.RoleRepository;
 @PreAuthorize(&quot;hasRole('ADMIN')&quot;)
 public class UserService {
 
-<span class="fc" id="L52">	public static final List&lt;String&gt; LANGUAGES = List.of(&quot;en&quot;, &quot;hr&quot;);</span>
+<span class="fc" id="L57">	public static final List&lt;String&gt; LANGUAGES = List.of(&quot;en&quot;, &quot;hr&quot;);</span>
 
 	public static final String EMAIL_DUPLICATE = &quot;validation.user.email.duplicate&quot;;
 
@@ -83,91 +88,108 @@ public class UserService {
 
 	private final CurrentUserProvider currentUser;
 
+	private final UserSessionExpirer sessionExpirer;
+
 	public UserService(AppUserRepository users, RoleRepository roles, SiteRepository sites,
-<span class="fc" id="L87">			PasswordEncoder passwordEncoder, CurrentUserProvider currentUser) {</span>
-<span class="fc" id="L88">		this.users = users;</span>
-<span class="fc" id="L89">		this.roles = roles;</span>
-<span class="fc" id="L90">		this.sites = sites;</span>
-<span class="fc" id="L91">		this.passwordEncoder = passwordEncoder;</span>
-<span class="fc" id="L92">		this.currentUser = currentUser;</span>
-<span class="fc" id="L93">	}</span>
+<span class="fc" id="L94">			PasswordEncoder passwordEncoder, CurrentUserProvider currentUser, UserSessionExpirer sessionExpirer) {</span>
+<span class="fc" id="L95">		this.users = users;</span>
+<span class="fc" id="L96">		this.roles = roles;</span>
+<span class="fc" id="L97">		this.sites = sites;</span>
+<span class="fc" id="L98">		this.passwordEncoder = passwordEncoder;</span>
+<span class="fc" id="L99">		this.currentUser = currentUser;</span>
+<span class="fc" id="L100">		this.sessionExpirer = sessionExpirer;</span>
+<span class="fc" id="L101">	}</span>
 
 	// ------------------------------------------------------------------ Admin
 
 	/** Users list with an optional filter on name or e-mail; the role comes in the same query. */
 	public Page&lt;UserListItem&gt; list(String filter, Pageable pageable) {
-<span class="fc bfc" id="L99" title="All 2 branches covered.">		String text = filter == null ? &quot;&quot; : filter.trim();</span>
-<span class="fc" id="L100">		return users.searchWithRole(text, pageable).map(UserListItem::of);</span>
+<span class="fc bfc" id="L107" title="All 2 branches covered.">		String text = filter == null ? &quot;&quot; : filter.trim();</span>
+<span class="fc" id="L108">		return users.searchWithRole(text, pageable).map(UserListItem::of);</span>
 	}
 
 	public UserView get(Long id) {
-<span class="fc" id="L104">		return toView(loadWithRole(id));</span>
+<span class="fc" id="L112">		return toView(loadWithRole(id));</span>
 	}
 
 	/** Creates an active user; returns the new id. */
 	@Transactional
 	public Long create(UserCommand command) {
-<span class="fc" id="L110">		String email = normalizeEmail(command.email());</span>
-<span class="fc bfc" id="L111" title="All 2 branches covered.">		if (users.existsByEmailIgnoreCase(email)) {</span>
-<span class="fc" id="L112">			throw new InvalidFieldException(&quot;email&quot;, EMAIL_DUPLICATE);</span>
+<span class="fc" id="L118">		String email = normalizeEmail(command.email());</span>
+<span class="fc bfc" id="L119" title="All 2 branches covered.">		if (users.existsByEmailIgnoreCase(email)) {</span>
+<span class="fc" id="L120">			throw new InvalidFieldException(&quot;email&quot;, EMAIL_DUPLICATE);</span>
 		}
-<span class="fc" id="L114">		checkLanguage(command.preferredLanguage());</span>
-<span class="fc bfc" id="L115" title="All 2 branches covered.">		if (!PasswordPolicy.isValid(command.initialPassword())) {</span>
-<span class="fc" id="L116">			throw new InvalidFieldException(&quot;initialPassword&quot;, PasswordPolicy.INVALID);</span>
+<span class="fc" id="L122">		checkLanguage(command.preferredLanguage());</span>
+<span class="fc bfc" id="L123" title="All 2 branches covered.">		if (!PasswordPolicy.isValid(command.initialPassword())) {</span>
+<span class="fc" id="L124">			throw new InvalidFieldException(&quot;initialPassword&quot;, PasswordPolicy.INVALID);</span>
 		}
-<span class="fc" id="L118">		AppUser user = new AppUser(email, passwordEncoder.encode(command.initialPassword()),</span>
-<span class="fc" id="L119">				command.fullName().trim(), loadRole(command.role()));</span>
-<span class="fc" id="L120">		user.setPreferredLanguage(command.preferredLanguage());</span>
-<span class="fc" id="L121">		return users.save(user).getId();</span>
+<span class="fc" id="L126">		AppUser user = new AppUser(email, passwordEncoder.encode(command.initialPassword()),</span>
+<span class="fc" id="L127">				command.fullName().trim(), loadRole(command.role()));</span>
+<span class="fc" id="L128">		user.setPreferredLanguage(command.preferredLanguage());</span>
+<span class="fc" id="L129">		return users.save(user).getId();</span>
 	}
 
-	/** Changes the account; {@code initialPassword} of the command is ignored here. */
+	/**
+	 * Changes the account; {@code initialPassword} of the command is ignored here. Deactivating
+	 * the user or changing the role ends the user's open sessions once the change is committed.
+	 */
 	@Transactional
 	public void update(Long id, UserCommand command) {
-<span class="fc" id="L127">		AppUser user = loadWithRole(id);</span>
-<span class="fc" id="L128">		String email = normalizeEmail(command.email());</span>
-<span class="fc bfc" id="L129" title="All 2 branches covered.">		if (users.existsByEmailIgnoreCaseAndIdNot(email, id)) {</span>
-<span class="fc" id="L130">			throw new InvalidFieldException(&quot;email&quot;, EMAIL_DUPLICATE);</span>
+<span class="fc" id="L138">		AppUser user = loadWithRole(id);</span>
+<span class="fc" id="L139">		String email = normalizeEmail(command.email());</span>
+<span class="fc bfc" id="L140" title="All 2 branches covered.">		if (users.existsByEmailIgnoreCaseAndIdNot(email, id)) {</span>
+<span class="fc" id="L141">			throw new InvalidFieldException(&quot;email&quot;, EMAIL_DUPLICATE);</span>
 		}
-<span class="fc" id="L132">		checkLanguage(command.preferredLanguage());</span>
-<span class="fc" id="L133">		boolean self = id.equals(currentUser.currentUserId());</span>
-<span class="fc bfc" id="L134" title="All 2 branches covered.">		boolean roleChanged = user.getRole().getName() != command.role();</span>
-<span class="fc bfc" id="L135" title="All 4 branches covered.">		if (self &amp;&amp; !command.active()) {</span>
-<span class="fc" id="L136">			throw new InvalidFieldException(&quot;active&quot;, SELF_DEACTIVATE);</span>
+<span class="fc" id="L143">		checkLanguage(command.preferredLanguage());</span>
+<span class="fc" id="L144">		boolean self = id.equals(currentUser.currentUserId());</span>
+<span class="fc bfc" id="L145" title="All 2 branches covered.">		boolean roleChanged = user.getRole().getName() != command.role();</span>
+<span class="fc bfc" id="L146" title="All 4 branches covered.">		if (self &amp;&amp; !command.active()) {</span>
+<span class="fc" id="L147">			throw new InvalidFieldException(&quot;active&quot;, SELF_DEACTIVATE);</span>
 		}
-<span class="pc bpc" id="L138" title="1 of 4 branches missed.">		if (self &amp;&amp; roleChanged) {</span>
-<span class="fc" id="L139">			throw new InvalidFieldException(&quot;role&quot;, SELF_ROLE);</span>
+<span class="pc bpc" id="L149" title="1 of 4 branches missed.">		if (self &amp;&amp; roleChanged) {</span>
+<span class="fc" id="L150">			throw new InvalidFieldException(&quot;role&quot;, SELF_ROLE);</span>
 		}
-<span class="pc bpc" id="L141" title="1 of 4 branches missed.">		if (roleChanged &amp;&amp; user.getRole().getName() == RoleName.SITE_MANAGER</span>
-<span class="pc bpc" id="L142" title="1 of 2 branches missed.">				&amp;&amp; !sites.findByManager_IdOrderByNameAsc(id).isEmpty()) {</span>
-<span class="fc" id="L143">			throw new InvalidFieldException(&quot;role&quot;, ROLE_MANAGES_SITES);</span>
+<span class="fc bfc" id="L152" title="All 4 branches covered.">		if (roleChanged &amp;&amp; user.getRole().getName() == RoleName.SITE_MANAGER</span>
+<span class="pc bpc" id="L153" title="1 of 2 branches missed.">				&amp;&amp; !sites.findByManager_IdOrderByNameAsc(id).isEmpty()) {</span>
+<span class="fc" id="L154">			throw new InvalidFieldException(&quot;role&quot;, ROLE_MANAGES_SITES);</span>
 		}
-<span class="fc" id="L145">		user.setEmail(email);</span>
-<span class="fc" id="L146">		user.setFullName(command.fullName().trim());</span>
-<span class="fc" id="L147">		user.setPreferredLanguage(command.preferredLanguage());</span>
-<span class="fc" id="L148">		user.setActive(command.active());</span>
-<span class="pc bpc" id="L149" title="1 of 2 branches missed.">		if (roleChanged) {</span>
-<span class="fc" id="L150">			user.setRole(loadRole(command.role()));</span>
+<span class="pc bpc" id="L156" title="1 of 4 branches missed.">		boolean deactivated = user.isActive() &amp;&amp; !command.active();</span>
+<span class="fc" id="L157">		user.setEmail(email);</span>
+<span class="fc" id="L158">		user.setFullName(command.fullName().trim());</span>
+<span class="fc" id="L159">		user.setPreferredLanguage(command.preferredLanguage());</span>
+<span class="fc" id="L160">		user.setActive(command.active());</span>
+<span class="fc bfc" id="L161" title="All 2 branches covered.">		if (roleChanged) {</span>
+<span class="fc" id="L162">			user.setRole(loadRole(command.role()));</span>
 		}
-<span class="fc" id="L152">	}</span>
+<span class="fc bfc" id="L164" title="All 4 branches covered.">		if (deactivated || roleChanged) {</span>
+<span class="fc" id="L165">			sessionExpirer.expireAfterCommit(id);</span>
+		}
+<span class="fc" id="L167">	}</span>
 
-	/** Activate / deactivate from the list; returns the user's name for the flash message. */
+	/**
+	 * Activate / deactivate from the list; returns the user's name for the flash message. A
+	 * deactivation also ends the user's open sessions once it is committed: the next request of
+	 * that user goes to the login page.
+	 */
 	@Transactional
 	public String setActive(Long id, boolean active) {
-<span class="fc" id="L157">		AppUser user = loadWithRole(id);</span>
-<span class="fc bfc" id="L158" title="All 4 branches covered.">		if (!active &amp;&amp; id.equals(currentUser.currentUserId())) {</span>
-<span class="fc" id="L159">			throw new InvalidTransitionException(SELF_DEACTIVATE_FLASH, &quot;user &quot; + id + &quot; cannot deactivate itself&quot;);</span>
+<span class="fc" id="L176">		AppUser user = loadWithRole(id);</span>
+<span class="fc bfc" id="L177" title="All 4 branches covered.">		if (!active &amp;&amp; id.equals(currentUser.currentUserId())) {</span>
+<span class="fc" id="L178">			throw new InvalidTransitionException(SELF_DEACTIVATE_FLASH, &quot;user &quot; + id + &quot; cannot deactivate itself&quot;);</span>
 		}
-<span class="fc" id="L161">		user.setActive(active);</span>
-<span class="fc" id="L162">		return user.getFullName();</span>
+<span class="fc" id="L180">		user.setActive(active);</span>
+<span class="fc bfc" id="L181" title="All 2 branches covered.">		if (!active) {</span>
+<span class="fc" id="L182">			sessionExpirer.expireAfterCommit(id);</span>
+		}
+<span class="fc" id="L184">		return user.getFullName();</span>
 	}
 
 	/** Every site with its current manager, the ones of this user checked (user form). */
 	public List&lt;SiteAssignmentOption&gt; siteOptions(Long userId) {
-<span class="fc" id="L167">		return sites.findAllWithManager(Pageable.unpaged(Sort.by(&quot;name&quot;))).stream()</span>
-<span class="fc" id="L168">			.map(site -&gt; new SiteAssignmentOption(site.getId(), site.getCode(), site.getName(),</span>
-<span class="fc" id="L169">					site.getManager().getFullName(), site.getManager().getId().equals(userId)))</span>
-<span class="fc" id="L170">			.toList();</span>
+<span class="fc" id="L189">		return sites.findAllWithManager(Pageable.unpaged(Sort.by(&quot;name&quot;))).stream()</span>
+<span class="fc" id="L190">			.map(site -&gt; new SiteAssignmentOption(site.getId(), site.getCode(), site.getName(),</span>
+<span class="fc" id="L191">					site.getManager().getFullName(), site.getManager().getId().equals(userId)))</span>
+<span class="fc" id="L192">			.toList();</span>
 	}
 
 	/**
@@ -177,42 +199,42 @@ public class UserService {
 	 */
 	@Transactional
 	public void assignSites(Long userId, Collection&lt;Long&gt; siteIds) {
-<span class="fc" id="L180">		AppUser user = loadWithRole(userId);</span>
-<span class="fc bfc" id="L181" title="All 4 branches covered.">		if (!user.isActive() || user.getRole().getName() != RoleName.SITE_MANAGER) {</span>
-<span class="fc" id="L182">			throw new InvalidFieldException(&quot;siteIds&quot;, SITES_NOT_MANAGER);</span>
+<span class="fc" id="L202">		AppUser user = loadWithRole(userId);</span>
+<span class="fc bfc" id="L203" title="All 4 branches covered.">		if (!user.isActive() || user.getRole().getName() != RoleName.SITE_MANAGER) {</span>
+<span class="fc" id="L204">			throw new InvalidFieldException(&quot;siteIds&quot;, SITES_NOT_MANAGER);</span>
 		}
-<span class="fc bfc" id="L184" title="All 2 branches covered.">		Set&lt;Long&gt; wanted = siteIds == null ? Set.of() : new HashSet&lt;&gt;(siteIds);</span>
-<span class="fc" id="L185">		boolean dropsASite = sites.findByManager_IdOrderByNameAsc(userId).stream()</span>
-<span class="fc bfc" id="L186" title="All 2 branches covered.">			.anyMatch(site -&gt; !wanted.contains(site.getId()));</span>
-<span class="fc bfc" id="L187" title="All 2 branches covered.">		if (dropsASite) {</span>
-<span class="fc" id="L188">			throw new InvalidFieldException(&quot;siteIds&quot;, SITES_UNASSIGN);</span>
+<span class="fc bfc" id="L206" title="All 2 branches covered.">		Set&lt;Long&gt; wanted = siteIds == null ? Set.of() : new HashSet&lt;&gt;(siteIds);</span>
+<span class="fc" id="L207">		boolean dropsASite = sites.findByManager_IdOrderByNameAsc(userId).stream()</span>
+<span class="fc bfc" id="L208" title="All 2 branches covered.">			.anyMatch(site -&gt; !wanted.contains(site.getId()));</span>
+<span class="fc bfc" id="L209" title="All 2 branches covered.">		if (dropsASite) {</span>
+<span class="fc" id="L210">			throw new InvalidFieldException(&quot;siteIds&quot;, SITES_UNASSIGN);</span>
 		}
-<span class="fc" id="L190">		Map&lt;Long, Site&gt; found = sites.findAllById(wanted).stream()</span>
-<span class="fc" id="L191">			.collect(Collectors.toMap(Site::getId, Function.identity()));</span>
-<span class="fc bfc" id="L192" title="All 2 branches covered.">		for (Long siteId : wanted) {</span>
-<span class="fc" id="L193">			Site site = found.get(siteId);</span>
-<span class="fc bfc" id="L194" title="All 2 branches covered.">			if (site == null) {</span>
-<span class="fc" id="L195">				throw new NotFoundException(Site.class, siteId);</span>
+<span class="fc" id="L212">		Map&lt;Long, Site&gt; found = sites.findAllById(wanted).stream()</span>
+<span class="fc" id="L213">			.collect(Collectors.toMap(Site::getId, Function.identity()));</span>
+<span class="fc bfc" id="L214" title="All 2 branches covered.">		for (Long siteId : wanted) {</span>
+<span class="fc" id="L215">			Site site = found.get(siteId);</span>
+<span class="fc bfc" id="L216" title="All 2 branches covered.">			if (site == null) {</span>
+<span class="fc" id="L217">				throw new NotFoundException(Site.class, siteId);</span>
 			}
-<span class="fc" id="L197">			site.setManager(user);</span>
-<span class="fc" id="L198">		}</span>
-<span class="fc" id="L199">	}</span>
+<span class="fc" id="L219">			site.setManager(user);</span>
+<span class="fc" id="L220">		}</span>
+<span class="fc" id="L221">	}</span>
 
 	// ------------------------------------------------------------------ own profile
 
 	@PreAuthorize(&quot;isAuthenticated()&quot;)
 	public UserView getProfile() {
-<span class="fc" id="L205">		return toView(loadWithRole(currentUser.currentUserId()));</span>
+<span class="fc" id="L227">		return toView(loadWithRole(currentUser.currentUserId()));</span>
 	}
 
 	@PreAuthorize(&quot;isAuthenticated()&quot;)
 	@Transactional
 	public void updateProfile(ProfileCommand command) {
-<span class="fc" id="L211">		checkLanguage(command.preferredLanguage());</span>
-<span class="fc" id="L212">		AppUser user = loadWithRole(currentUser.currentUserId());</span>
-<span class="fc" id="L213">		user.setFullName(command.fullName().trim());</span>
-<span class="fc" id="L214">		user.setPreferredLanguage(command.preferredLanguage());</span>
-<span class="fc" id="L215">	}</span>
+<span class="fc" id="L233">		checkLanguage(command.preferredLanguage());</span>
+<span class="fc" id="L234">		AppUser user = loadWithRole(currentUser.currentUserId());</span>
+<span class="fc" id="L235">		user.setFullName(command.fullName().trim());</span>
+<span class="fc" id="L236">		user.setPreferredLanguage(command.preferredLanguage());</span>
+<span class="fc" id="L237">	}</span>
 
 	/**
 	 * Own password change. Field errors name the form field: wrong current password, new password
@@ -221,49 +243,49 @@ public class UserService {
 	@PreAuthorize(&quot;isAuthenticated()&quot;)
 	@Transactional
 	public void changePassword(PasswordChangeCommand command) {
-<span class="fc" id="L224">		AppUser user = loadWithRole(currentUser.currentUserId());</span>
-<span class="fc bfc" id="L225" title="All 2 branches covered.">		if (command.currentPassword() == null</span>
-<span class="fc bfc" id="L226" title="All 2 branches covered.">				|| !passwordEncoder.matches(command.currentPassword(), user.getPasswordHash())) {</span>
-<span class="fc" id="L227">			throw new InvalidFieldException(&quot;currentPassword&quot;, CURRENT_PASSWORD_WRONG);</span>
+<span class="fc" id="L246">		AppUser user = loadWithRole(currentUser.currentUserId());</span>
+<span class="fc bfc" id="L247" title="All 2 branches covered.">		if (command.currentPassword() == null</span>
+<span class="fc bfc" id="L248" title="All 2 branches covered.">				|| !passwordEncoder.matches(command.currentPassword(), user.getPasswordHash())) {</span>
+<span class="fc" id="L249">			throw new InvalidFieldException(&quot;currentPassword&quot;, CURRENT_PASSWORD_WRONG);</span>
 		}
-<span class="fc bfc" id="L229" title="All 2 branches covered.">		if (!PasswordPolicy.isValid(command.newPassword())) {</span>
-<span class="fc" id="L230">			throw new InvalidFieldException(&quot;newPassword&quot;, PasswordPolicy.INVALID);</span>
+<span class="fc bfc" id="L251" title="All 2 branches covered.">		if (!PasswordPolicy.isValid(command.newPassword())) {</span>
+<span class="fc" id="L252">			throw new InvalidFieldException(&quot;newPassword&quot;, PasswordPolicy.INVALID);</span>
 		}
-<span class="fc bfc" id="L232" title="All 2 branches covered.">		if (!command.newPassword().equals(command.confirmPassword())) {</span>
-<span class="fc" id="L233">			throw new InvalidFieldException(&quot;confirmPassword&quot;, CONFIRM_MISMATCH);</span>
+<span class="fc bfc" id="L254" title="All 2 branches covered.">		if (!command.newPassword().equals(command.confirmPassword())) {</span>
+<span class="fc" id="L255">			throw new InvalidFieldException(&quot;confirmPassword&quot;, CONFIRM_MISMATCH);</span>
 		}
-<span class="fc bfc" id="L235" title="All 2 branches covered.">		if (command.newPassword().equals(command.currentPassword())) {</span>
-<span class="fc" id="L236">			throw new InvalidFieldException(&quot;newPassword&quot;, SAME_AS_CURRENT);</span>
+<span class="fc bfc" id="L257" title="All 2 branches covered.">		if (command.newPassword().equals(command.currentPassword())) {</span>
+<span class="fc" id="L258">			throw new InvalidFieldException(&quot;newPassword&quot;, SAME_AS_CURRENT);</span>
 		}
-<span class="fc" id="L238">		user.setPasswordHash(passwordEncoder.encode(command.newPassword()));</span>
-<span class="fc" id="L239">	}</span>
+<span class="fc" id="L260">		user.setPasswordHash(passwordEncoder.encode(command.newPassword()));</span>
+<span class="fc" id="L261">	}</span>
 
 	// ------------------------------------------------------------------ helpers
 
 	private AppUser loadWithRole(Long id) {
-<span class="fc" id="L244">		return users.findWithRoleById(id).orElseThrow(() -&gt; new NotFoundException(AppUser.class, id));</span>
+<span class="fc" id="L266">		return users.findWithRoleById(id).orElseThrow(() -&gt; new NotFoundException(AppUser.class, id));</span>
 	}
 
 	private Role loadRole(RoleName name) {
-<span class="fc" id="L248">		return roles.findByName(name).orElseThrow(() -&gt; new InvalidFieldException(&quot;role&quot;, &quot;validation.user.role.required&quot;));</span>
+<span class="fc" id="L270">		return roles.findByName(name).orElseThrow(() -&gt; new InvalidFieldException(&quot;role&quot;, &quot;validation.user.role.required&quot;));</span>
 	}
 
 	private static String normalizeEmail(String email) {
-<span class="fc" id="L252">		return email.trim().toLowerCase();</span>
+<span class="fc" id="L274">		return email.trim().toLowerCase();</span>
 	}
 
 	private static void checkLanguage(String language) {
-<span class="fc bfc" id="L256" title="All 2 branches covered.">		if (!LANGUAGES.contains(language)) {</span>
-<span class="fc" id="L257">			throw new InvalidFieldException(&quot;preferredLanguage&quot;, LANGUAGE_INVALID);</span>
+<span class="fc bfc" id="L278" title="All 2 branches covered.">		if (!LANGUAGES.contains(language)) {</span>
+<span class="fc" id="L279">			throw new InvalidFieldException(&quot;preferredLanguage&quot;, LANGUAGE_INVALID);</span>
 		}
-<span class="fc" id="L259">	}</span>
+<span class="fc" id="L281">	}</span>
 
 	private UserView toView(AppUser user) {
-<span class="fc bfc" id="L262" title="All 2 branches covered.">		List&lt;ManagedSite&gt; managed = user.getRole().getName() == RoleName.SITE_MANAGER</span>
-<span class="fc" id="L263">				? sites.findByManager_IdOrderByNameAsc(user.getId()).stream().map(ManagedSite::of).toList()</span>
-<span class="fc" id="L264">				: List.of();</span>
-<span class="fc" id="L265">		return new UserView(user.getId(), user.getEmail(), user.getFullName(), user.getRole().getName(),</span>
-<span class="fc" id="L266">				user.getPreferredLanguage(), user.isActive(), user.getId().equals(currentUser.currentUserId()),</span>
+<span class="fc bfc" id="L284" title="All 2 branches covered.">		List&lt;ManagedSite&gt; managed = user.getRole().getName() == RoleName.SITE_MANAGER</span>
+<span class="fc" id="L285">				? sites.findByManager_IdOrderByNameAsc(user.getId()).stream().map(ManagedSite::of).toList()</span>
+<span class="fc" id="L286">				: List.of();</span>
+<span class="fc" id="L287">		return new UserView(user.getId(), user.getEmail(), user.getFullName(), user.getRole().getName(),</span>
+<span class="fc" id="L288">				user.getPreferredLanguage(), user.isActive(), user.getId().equals(currentUser.currentUserId()),</span>
 				managed);
 	}
 

@@ -73,7 +73,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 
 	}
 
-	static IncidentResponse of(IncidentDetails incident) {
+	public static IncidentResponse of(IncidentDetails incident) {
 <span class="fc" id="L77">		return new IncidentResponse(incident.id(), incident.siteId(), incident.siteCode(), incident.siteName(),</span>
 <span class="fc" id="L78">				incident.dailyLogId(), incident.dailyLogDate(), incident.occurredAt().toOffsetDateTime(),</span>
 <span class="fc" id="L79">				incident.title(), incident.description(), incident.severity(), incident.category(), incident.status(),</span>

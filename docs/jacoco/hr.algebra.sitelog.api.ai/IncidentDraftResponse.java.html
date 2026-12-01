@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>IncidentDraftResponse.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.api.ai</a> &gt; <span class="el_source">IncidentDraftResponse.java</span></div><h1>IncidentDraftResponse.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.api.ai;
+
+import java.time.OffsetDateTime;
+import java.util.List;
+
+import hr.algebra.sitelog.ai.domain.IncidentDraftStatus;
+import hr.algebra.sitelog.ai.domain.ManualInputReason;
+import hr.algebra.sitelog.ai.service.IncidentDraftView;
+import hr.algebra.sitelog.incident.domain.IncidentCategory;
+import hr.algebra.sitelog.incident.domain.Severity;
+import io.swagger.v3.oas.annotations.media.Schema;
+
+/**
+ * One incident draft. {@code severity}, {@code category}, {@code immediateAction} are null when
+ * the model gave no usable value ({@code status} NEEDS_MANUAL_INPUT, {@code manualInputReason}
+ * says why). {@code incidentId} is set only when ACCEPTED.
+ */
+@Schema(description = &quot;AI incident draft: a proposal waiting for a safety supervisor, never an incident by itself&quot;)
+<span class="fc" id="L19">public record IncidentDraftResponse(Long id, Long siteId, String siteCode, String siteName, String shiftNote,</span>
+		@Schema(nullable = true) Severity severity, @Schema(nullable = true) IncidentCategory category,
+		@Schema(description = &quot;Crew names as stored on the draft&quot;) List&lt;String&gt; affectedCrewNames,
+		@Schema(description = &quot;The same crews resolved to active crews&quot;) List&lt;Crew&gt; affectedCrews,
+		@Schema(nullable = true) String immediateAction,
+		@Schema(nullable = true, description = &quot;The model's short explanation&quot;) String rationale,
+		IncidentDraftStatus status, @Schema(nullable = true) ManualInputReason manualInputReason,
+		String createdByName, OffsetDateTime createdAt, @Schema(nullable = true) String reviewedByName,
+		@Schema(nullable = true) OffsetDateTime reviewedAt, @Schema(nullable = true) Long incidentId) {
+
+	/** An affected crew resolved to the crew list. */
+<span class="fc" id="L30">	public record Crew(Long id, String name, String trade) {</span>
+	}
+
+	static IncidentDraftResponse of(IncidentDraftView draft) {
+<span class="fc" id="L34">		return new IncidentDraftResponse(draft.id(), draft.siteId(), draft.siteCode(), draft.siteName(),</span>
+<span class="fc" id="L35">				draft.shiftNote(), draft.severity(), draft.category(), draft.affectedCrewNames(),</span>
+<span class="fc" id="L36">				draft.affectedCrews().stream().map(crew -&gt; new Crew(crew.id(), crew.name(), crew.trade())).toList(),</span>
+<span class="fc" id="L37">				draft.immediateAction(), draft.rationale(), draft.status(), draft.manualInputReason(),</span>
+<span class="fc" id="L38">				draft.createdByName(), draft.createdAt().toOffsetDateTime(), draft.reviewedByName(),</span>
+<span class="fc bfc" id="L39" title="All 2 branches covered.">				draft.reviewedAt() == null ? null : draft.reviewedAt().toOffsetDateTime(), draft.incidentId());</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

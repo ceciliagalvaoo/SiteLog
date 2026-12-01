@@ -1,0 +1,283 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>IncidentDraftService.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.ai.service</a> &gt; <span class="el_source">IncidentDraftService.java</span></div><h1>IncidentDraftService.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.ai.service;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
+
+import hr.algebra.sitelog.ai.config.AiProperties;
+import hr.algebra.sitelog.ai.domain.IncidentDraft;
+import hr.algebra.sitelog.ai.domain.IncidentDraftStatus;
+import hr.algebra.sitelog.ai.domain.ManualInputReason;
+import hr.algebra.sitelog.ai.repository.IncidentDraftRepository;
+import hr.algebra.sitelog.common.exception.InvalidFieldException;
+import hr.algebra.sitelog.common.exception.NotFoundException;
+import hr.algebra.sitelog.crew.domain.Crew;
+import hr.algebra.sitelog.crew.repository.CrewRepository;
+import hr.algebra.sitelog.crew.service.CrewOption;
+import hr.algebra.sitelog.notification.domain.NotificationType;
+import hr.algebra.sitelog.notification.service.NotificationPublisher;
+import hr.algebra.sitelog.site.domain.Site;
+import hr.algebra.sitelog.site.repository.SiteRepository;
+import hr.algebra.sitelog.user.domain.AppUser;
+import hr.algebra.sitelog.user.domain.RoleName;
+import hr.algebra.sitelog.user.repository.AppUserRepository;
+import hr.algebra.sitelog.user.service.CurrentUser;
+import hr.algebra.sitelog.user.service.CurrentUserProvider;
+
+/**
+ * AI incident drafts: a site manager's free-text shift note becomes a structured
+ * {@link IncidentDraft} (severity, category, affected crews, immediate action).
+ *
+ * &lt;p&gt;&lt;b&gt;Only drafts.&lt;/b&gt; This service never creates an incident. The draft waits for a
+ * SAFETY_SUPERVISOR, who reviews, edits and signs it; only that step
+ * ({@link IncidentDraftReviewService#accept}) creates the incident, through the AR2 rules of
+ * {@code IncidentService}.
+ *
+ * &lt;p&gt;&lt;b&gt;Creating a draft&lt;/b&gt; ({@link #createFromShiftNote}):
+ * &lt;ol&gt;
+ * &lt;li&gt;the note is checked (not blank, at most {@code sitelog.ai.max-shift-note-length});&lt;/li&gt;
+ * &lt;li&gt;one request of the user's daily quota is taken ({@link AiRequestCap}; over the limit:
+ * {@link AiRequestLimitExceededException}, REST 429, nothing stored);&lt;/li&gt;
+ * &lt;li&gt;the {@link IncidentDraftExtractor} is called - Claude or the stub, depending on the
+ * profile - with the active crews;&lt;/li&gt;
+ * &lt;li&gt;the answer is validated ({@link IncidentDraftProposalValidator});&lt;/li&gt;
+ * &lt;li&gt;the draft is stored: PENDING_REVIEW when complete, otherwise NEEDS_MANUAL_INPUT with the
+ * reason and whatever could be kept; every active safety supervisor gets an AI_DRAFT_CREATED
+ * notification in the same transaction.&lt;/li&gt;
+ * &lt;/ol&gt;
+ * A provider failure (down, 429, timeout, unreadable answer) or any unexpected exception of the
+ * extractor also ends in step 5 as NEEDS_MANUAL_INPUT: the user never sees an error page, gets
+ * the draft with the note and the message to fill it in manually.
+ *
+ * &lt;p&gt;&lt;b&gt;Transactions.&lt;/b&gt; {@code createFromShiftNote} is deliberately &lt;b&gt;not&lt;/b&gt; transactional:
+ * the call to the model can take seconds, and a database connection must not be held meanwhile
+ * (the pool has 5 connections). The quota (step 2) and the save (step 5) each run in their own
+ * short transaction ({@link TransactionOperations}).
+ */
+@Service
+@PreAuthorize(&quot;isAuthenticated()&quot;)
+public class IncidentDraftService {
+
+	public static final String SHIFT_NOTE_REQUIRED = &quot;validation.aiDraft.shiftNote.required&quot;;
+
+	public static final String SHIFT_NOTE_TOO_LONG = &quot;validation.aiDraft.shiftNote.tooLong&quot;;
+
+	/** The supervisor's review queue: drafts that still need a decision. */
+<span class="fc" id="L84">	public static final Set&lt;IncidentDraftStatus&gt; OPEN_STATUSES = EnumSet.of(IncidentDraftStatus.PENDING_REVIEW,</span>
+			IncidentDraftStatus.NEEDS_MANUAL_INPUT);
+
+<span class="fc" id="L87">	private static final Logger LOG = LoggerFactory.getLogger(IncidentDraftService.class);</span>
+
+	private final IncidentDraftRepository drafts;
+
+	private final SiteRepository sites;
+
+	private final CrewRepository crews;
+
+	private final AppUserRepository users;
+
+	private final CurrentUserProvider currentUser;
+
+	private final IncidentDraftExtractor extractor;
+
+	private final IncidentDraftProposalValidator validator;
+
+	private final AiRequestCap requestCap;
+
+	private final AiProperties properties;
+
+	private final TransactionOperations transactions;
+
+	private final NotificationPublisher notifications;
+
+	private final Clock clock;
+
+	public IncidentDraftService(IncidentDraftRepository drafts, SiteRepository sites, CrewRepository crews,
+			AppUserRepository users, CurrentUserProvider currentUser, IncidentDraftExtractor extractor,
+			IncidentDraftProposalValidator validator, AiRequestCap requestCap, AiProperties properties,
+<span class="fc" id="L116">			TransactionOperations transactions, NotificationPublisher notifications, Clock clock) {</span>
+<span class="fc" id="L117">		this.drafts = drafts;</span>
+<span class="fc" id="L118">		this.sites = sites;</span>
+<span class="fc" id="L119">		this.crews = crews;</span>
+<span class="fc" id="L120">		this.users = users;</span>
+<span class="fc" id="L121">		this.currentUser = currentUser;</span>
+<span class="fc" id="L122">		this.extractor = extractor;</span>
+<span class="fc" id="L123">		this.validator = validator;</span>
+<span class="fc" id="L124">		this.requestCap = requestCap;</span>
+<span class="fc" id="L125">		this.properties = properties;</span>
+<span class="fc" id="L126">		this.transactions = transactions;</span>
+<span class="fc" id="L127">		this.notifications = notifications;</span>
+<span class="fc" id="L128">		this.clock = clock;</span>
+<span class="fc" id="L129">	}</span>
+
+	// ------------------------------------------------------------------ write (site manager)
+
+	/**
+	 * Turns a shift note of the manager's own site into a stored draft and returns it.
+	 * @param locale language of the free-text fields the model writes (the UI language)
+	 * @throws InvalidFieldException {@code shiftNote}: blank or too long (422)
+	 * @throws NotFoundException the site does not exist (404)
+	 * @throws AiRequestLimitExceededException no AI request left today (429)
+	 */
+	@PreAuthorize(&quot;hasRole('SITE_MANAGER') and @siteAccess.canManageSite(#siteId)&quot;)
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	public IncidentDraftView createFromShiftNote(Long siteId, String shiftNote, Locale locale) {
+<span class="fc" id="L143">		String note = requireValidNote(shiftNote);</span>
+<span class="fc bfc" id="L144" title="All 2 branches covered.">		if (!sites.existsById(siteId)) {</span>
+<span class="fc" id="L145">			throw new NotFoundException(Site.class, siteId);</span>
+		}
+<span class="fc" id="L147">		List&lt;CrewSummary&gt; crewsOnSite = crews.findByActiveTrueOrderByNameAsc().stream().map(CrewSummary::of).toList();</span>
+<span class="fc" id="L148">		Long userId = currentUser.currentUserId();</span>
+
+<span class="fc" id="L150">		requestCap.reserve(userId);</span>
+<span class="fc bfc" id="L151" title="All 2 branches covered.">		ValidatedProposal result = extract(note, crewsOnSite, locale == null ? Locale.ENGLISH : locale);</span>
+
+<span class="fc" id="L153">		return transactions.execute(status -&gt; {</span>
+			// microseconds: what PostgreSQL stores, so the returned view equals a later read
+<span class="fc" id="L155">			Site site = sites.getReferenceById(siteId);</span>
+<span class="fc" id="L156">			AppUser author = users.getReferenceById(userId);</span>
+<span class="fc" id="L157">			IncidentDraft draft = new IncidentDraft(site, note, author,</span>
+<span class="fc" id="L158">					Instant.now(clock).truncatedTo(ChronoUnit.MICROS));</span>
+<span class="fc" id="L159">			result.applyTo(draft);</span>
+<span class="fc" id="L160">			IncidentDraft saved = drafts.save(draft);</span>
+<span class="fc" id="L161">			notifications.notifyRole(RoleName.SAFETY_SUPERVISOR, NotificationType.AI_DRAFT_CREATED,</span>
+<span class="fc" id="L162">					reviewLink(saved.getId()), site.getCode(), author.getFullName());</span>
+<span class="fc" id="L163">			return toView(saved);</span>
+		});
+	}
+
+	/**
+	 * Sites the signed-in site manager may write shift notes for (his or her own sites, by
+	 * name); empty for every other role, whose screen shows no shift note form.
+	 */
+	@Transactional(readOnly = true)
+	public List&lt;DraftSiteOption&gt; shiftNoteSites() {
+<span class="fc bfc" id="L173" title="All 2 branches covered.">		if (!currentUser.currentUser().hasRole(RoleName.SITE_MANAGER)) {</span>
+<span class="fc" id="L174">			return List.of();</span>
+		}
+<span class="fc" id="L176">		return sites.findByManager_IdOrderByNameAsc(currentUser.currentUserId()).stream()</span>
+<span class="fc" id="L177">			.map(site -&gt; new DraftSiteOption(site.getId(), site.getCode(), site.getName()))</span>
+<span class="fc" id="L178">			.toList();</span>
+	}
+
+	/** Screen of one draft: note, proposal and, for a supervisor, the review form. */
+	public static String reviewLink(Long draftId) {
+<span class="fc" id="L183">		return &quot;/assisted-reporting/drafts/&quot; + draftId;</span>
+	}
+
+	// ------------------------------------------------------------------ reads (every signed-in user)
+
+	/** One draft with its site, author, reviewer and incident. */
+	@Transactional(readOnly = true)
+	public IncidentDraftView get(Long id) {
+<span class="fc" id="L191">		return toView(drafts.findDetailById(id).orElseThrow(() -&gt; new NotFoundException(IncidentDraft.class, id)));</span>
+	}
+
+	/** One draft for its screen, with what the signed-in user may do there ({@link #screenOf}). */
+	@Transactional(readOnly = true)
+	public IncidentDraftScreen getScreen(Long id) {
+<span class="fc" id="L197">		return screenOf(get(id));</span>
+	}
+
+	/**
+	 * The rules of the draft screen for the signed-in user:
+	 * &lt;ul&gt;
+	 * &lt;li&gt;review panel - the draft is open and the user is a SAFETY_SUPERVISOR (the same rule as
+	 * {@code @PreAuthorize} on {@link IncidentDraftReviewService});&lt;/li&gt;
+	 * &lt;li&gt;manual form link - the provider failed and the user is a SITE_MANAGER who manages the
+	 * draft's site (the rule of the &quot;report incident&quot; form, {@code @siteAccess.canManageSite}).&lt;/li&gt;
+	 * &lt;/ul&gt;
+	 */
+	@Transactional(readOnly = true)
+	public IncidentDraftScreen screenOf(IncidentDraftView draft) {
+<span class="fc" id="L211">		CurrentUser user = currentUser.currentUser();</span>
+<span class="fc bfc" id="L212" title="All 4 branches covered.">		boolean canReview = draft.open() &amp;&amp; user.hasRole(RoleName.SAFETY_SUPERVISOR);</span>
+<span class="fc bfc" id="L213" title="All 4 branches covered.">		boolean manualFormAllowed = draft.providerFailed() &amp;&amp; user.hasRole(RoleName.SITE_MANAGER)</span>
+<span class="fc bfc" id="L214" title="All 2 branches covered.">				&amp;&amp; sites.existsByIdAndManager_Id(draft.siteId(), user.id());</span>
+<span class="fc" id="L215">		return new IncidentDraftScreen(draft, canReview, manualFormAllowed);</span>
+	}
+
+	/**
+	 * Drafts, newest first.
+	 * @param siteId only this site; {@code null} for every site
+	 * @param status only this status; {@code null} for the open ones (the review queue)
+	 */
+	@Transactional(readOnly = true)
+	public Page&lt;IncidentDraftListItem&gt; list(Long siteId, IncidentDraftStatus status, Pageable pageable) {
+<span class="fc bfc" id="L225" title="All 2 branches covered.">		Set&lt;IncidentDraftStatus&gt; statuses = status == null ? OPEN_STATUSES : EnumSet.of(status);</span>
+<span class="fc" id="L226">		ZoneId zone = clock.getZone();</span>
+<span class="fc" id="L227">		return drafts.search(siteId, statuses, pageable).map(draft -&gt; IncidentDraftListItem.of(draft, zone));</span>
+	}
+
+	/** AI requests the signed-in user made today and the daily limit. */
+	public AiUsageToday usageToday() {
+<span class="fc" id="L232">		return requestCap.usageToday(currentUser.currentUserId());</span>
+	}
+
+	// ------------------------------------------------------------------ helpers
+
+	private String requireValidNote(String shiftNote) {
+<span class="fc bfc" id="L238" title="All 4 branches covered.">		if (shiftNote == null || shiftNote.isBlank()) {</span>
+<span class="fc" id="L239">			throw new InvalidFieldException(&quot;shiftNote&quot;, SHIFT_NOTE_REQUIRED);</span>
+		}
+<span class="fc" id="L241">		String note = shiftNote.strip();</span>
+<span class="fc bfc" id="L242" title="All 2 branches covered.">		if (note.length() &gt; properties.maxShiftNoteLength()) {</span>
+<span class="fc" id="L243">			throw new InvalidFieldException(&quot;shiftNote&quot;, SHIFT_NOTE_TOO_LONG);</span>
+		}
+<span class="fc" id="L245">		return note;</span>
+	}
+
+	/** Calls the port; whatever goes wrong becomes a NEEDS_MANUAL_INPUT result, never an exception. */
+	private ValidatedProposal extract(String note, List&lt;CrewSummary&gt; crewsOnSite, Locale locale) {
+		try {
+<span class="fc" id="L251">			return validator.validate(extractor.extract(note, crewsOnSite, locale), crewsOnSite);</span>
+		}
+<span class="fc" id="L253">		catch (IncidentDraftExtractionException ex) {</span>
+<span class="fc" id="L254">			LOG.warn(&quot;AI extraction failed ({}): {}&quot;, ex.getReason(), ex.getMessage());</span>
+<span class="fc" id="L255">			return ValidatedProposal.failed(ex.getReason());</span>
+		}
+<span class="fc" id="L257">		catch (RuntimeException ex) {</span>
+<span class="fc" id="L258">			LOG.error(&quot;Unexpected error in the AI extractor&quot;, ex);</span>
+<span class="fc" id="L259">			return ValidatedProposal.failed(ManualInputReason.PROVIDER_UNAVAILABLE);</span>
+		}
+	}
+
+	IncidentDraftView toView(IncidentDraft draft) {
+<span class="fc" id="L264">		ZoneId zone = clock.getZone();</span>
+<span class="fc" id="L265">		Map&lt;String, Crew&gt; activeByName = crews.findByActiveTrueOrderByNameAsc().stream()</span>
+<span class="pc" id="L266">			.collect(Collectors.toMap(Crew::getName, Function.identity(), (a, b) -&gt; a));</span>
+<span class="fc" id="L267">		List&lt;CrewOption&gt; resolved = draft.getAffectedCrewNames().stream()</span>
+<span class="fc" id="L268">			.map(activeByName::get)</span>
+<span class="fc bfc" id="L269" title="All 2 branches covered.">			.filter(crew -&gt; crew != null)</span>
+<span class="fc" id="L270">			.map(crew -&gt; new CrewOption(crew.getId(), crew.getName(), crew.getTrade(), crew.isActive()))</span>
+<span class="fc" id="L271">			.toList();</span>
+<span class="fc" id="L272">		Site site = draft.getSite();</span>
+<span class="fc" id="L273">		return new IncidentDraftView(draft.getId(), site.getId(), site.getCode(), site.getName(), draft.getShiftNote(),</span>
+<span class="fc" id="L274">				draft.getSeverity(), draft.getCategory(), draft.getAffectedCrewNames(), resolved,</span>
+<span class="fc" id="L275">				draft.getImmediateAction(), draft.getRationale(), draft.getStatus(), draft.getManualInputReason(),</span>
+<span class="fc" id="L276">				draft.getCreatedBy().getFullName(), draft.getCreatedAt().atZone(zone),</span>
+<span class="fc bfc" id="L277" title="All 2 branches covered.">				draft.getReviewedBy() == null ? null : draft.getReviewedBy().getFullName(),</span>
+<span class="fc bfc" id="L278" title="All 2 branches covered.">				draft.getReviewedAt() == null ? null : draft.getReviewedAt().atZone(zone),</span>
+<span class="fc bfc" id="L279" title="All 2 branches covered.">				draft.getIncident() == null ? null : draft.getIncident().getId());</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

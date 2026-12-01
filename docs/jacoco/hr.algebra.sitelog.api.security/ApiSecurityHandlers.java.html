@@ -2,19 +2,22 @@
 
 import java.util.LinkedHashMap;
 
+import org.springframework.http.HttpStatus;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.access.AccessDeniedHandlerImpl;
 import org.springframework.security.web.access.RequestMatcherDelegatingAccessDeniedHandler;
 import org.springframework.security.web.authentication.DelegatingAuthenticationEntryPoint;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
+import org.springframework.security.web.session.SessionInformationExpiredStrategy;
+import org.springframework.security.web.session.SimpleRedirectSessionInformationExpiredStrategy;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 
 /**
- * The two exception handlers of the filter chain, split by path: {@code /api/**} gets
- * ProblemDetail JSON ({@link ApiAuthenticationEntryPoint}, {@link ApiAccessDeniedHandler}),
- * every other URL keeps the behaviour of the screens (redirect to the login page, the
- * {@code error/403} page).
+ * The handlers of the filter chain that answer instead of a controller, split by path:
+ * {@code /api/**} gets ProblemDetail JSON ({@link ApiAuthenticationEntryPoint},
+ * {@link ApiAccessDeniedHandler}, an expired session), every other URL keeps the behaviour of
+ * the screens (redirect to the login page, the {@code error/403} page).
  *
  * &lt;p&gt;Set explicitly with {@code authenticationEntryPoint(...)} / {@code accessDeniedHandler(...)}
  * rather than {@code defaultAuthenticationEntryPointFor(...)}: with the &quot;default for&quot; variants
@@ -29,17 +32,42 @@ public final class ApiSecurityHandlers {
 
 	/** 401 ProblemDetail for {@code /api/**}, redirect to {@code loginPage} for everything else. */
 	public static AuthenticationEntryPoint authenticationEntryPoint(String loginPage) {
-<span class="fc" id="L32">		return DelegatingAuthenticationEntryPoint.builder()</span>
-<span class="fc" id="L33">			.addEntryPointFor(new ApiAuthenticationEntryPoint(), ApiRequests.API)</span>
-<span class="fc" id="L34">			.defaultEntryPoint(new LoginUrlAuthenticationEntryPoint(loginPage))</span>
-<span class="fc" id="L35">			.build();</span>
+<span class="fc" id="L35">		return DelegatingAuthenticationEntryPoint.builder()</span>
+<span class="fc" id="L36">			.addEntryPointFor(new ApiAuthenticationEntryPoint(), ApiRequests.API)</span>
+<span class="fc" id="L37">			.defaultEntryPoint(new LoginUrlAuthenticationEntryPoint(loginPage))</span>
+<span class="fc" id="L38">			.build();</span>
 	}
 
 	/** 403 ProblemDetail for {@code /api/**} (e.g. missing CSRF token), the error page elsewhere. */
 	public static AccessDeniedHandler accessDeniedHandler() {
-<span class="fc" id="L40">		LinkedHashMap&lt;RequestMatcher, AccessDeniedHandler&gt; handlers = new LinkedHashMap&lt;&gt;();</span>
-<span class="fc" id="L41">		handlers.put(ApiRequests.API, new ApiAccessDeniedHandler());</span>
-<span class="fc" id="L42">		return new RequestMatcherDelegatingAccessDeniedHandler(handlers, new AccessDeniedHandlerImpl());</span>
+<span class="fc" id="L43">		LinkedHashMap&lt;RequestMatcher, AccessDeniedHandler&gt; handlers = new LinkedHashMap&lt;&gt;();</span>
+<span class="fc" id="L44">		handlers.put(ApiRequests.API, new ApiAccessDeniedHandler());</span>
+<span class="fc" id="L45">		return new RequestMatcherDelegatingAccessDeniedHandler(handlers, new AccessDeniedHandlerImpl());</span>
+	}
+
+	static final String EXPIRED_DETAIL = &quot;Your session has ended because your account was changed by an administrator. &quot;
+			+ &quot;Sign in again: POST /login.&quot;;
+
+	/** Message key sent as {@code code} with the 401 of an expired session. */
+	static final String EXPIRED_CODE = &quot;login.expired.body&quot;;
+
+	/**
+	 * A request on a session the administrator ended ({@code UserSessionExpirer}): the
+	 * {@code ConcurrentSessionFilter} has already invalidated it. {@code /api/**} gets 401
+	 * ProblemDetail, every other URL a redirect to {@code expiredUrl} (the login page with a
+	 * message).
+	 */
+	public static SessionInformationExpiredStrategy expiredSessionStrategy(String expiredUrl) {
+<span class="fc" id="L61">		SessionInformationExpiredStrategy screens = new SimpleRedirectSessionInformationExpiredStrategy(expiredUrl);</span>
+<span class="fc" id="L62">		return event -&gt; {</span>
+<span class="fc bfc" id="L63" title="All 2 branches covered.">			if (ApiRequests.API.matches(event.getRequest())) {</span>
+<span class="fc" id="L64">				ProblemJson.write(event.getRequest(), event.getResponse(), HttpStatus.UNAUTHORIZED, EXPIRED_DETAIL,</span>
+						EXPIRED_CODE);
+			}
+			else {
+<span class="fc" id="L68">				screens.onExpiredSessionDetected(event);</span>
+			}
+<span class="fc" id="L70">		};</span>
 	}
 
 }

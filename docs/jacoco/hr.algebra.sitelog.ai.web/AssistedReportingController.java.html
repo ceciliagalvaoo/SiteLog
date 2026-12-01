@@ -1,0 +1,241 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>AssistedReportingController.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.ai.web</a> &gt; <span class="el_source">AssistedReportingController.java</span></div><h1>AssistedReportingController.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.ai.web;
+
+import java.time.Clock;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+import org.springframework.context.MessageSource;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
+import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
+import org.springframework.validation.BindingResult;
+import org.springframework.validation.SmartValidator;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+
+import hr.algebra.sitelog.ai.domain.IncidentDraftStatus;
+import hr.algebra.sitelog.ai.service.AiRequestLimitExceededException;
+import hr.algebra.sitelog.ai.service.IncidentDraftReviewService;
+import hr.algebra.sitelog.ai.service.IncidentDraftScreen;
+import hr.algebra.sitelog.ai.service.IncidentDraftService;
+import hr.algebra.sitelog.ai.service.IncidentDraftView;
+import hr.algebra.sitelog.common.exception.InvalidFieldException;
+import hr.algebra.sitelog.common.exception.MissingSeverityFieldsException;
+import hr.algebra.sitelog.common.web.Flash;
+import hr.algebra.sitelog.common.web.Pages;
+import hr.algebra.sitelog.crew.service.CrewService;
+import hr.algebra.sitelog.incident.domain.IncidentCategory;
+import hr.algebra.sitelog.incident.domain.Severity;
+import hr.algebra.sitelog.incident.service.IncidentService;
+import hr.algebra.sitelog.incident.web.HighSeverity;
+
+/**
+ * &quot;Assisted reporting&quot; screens (Figma 22-26): shift note -&gt; AI draft -&gt; supervisor review.
+ *
+ * &lt;ul&gt;
+ * &lt;li&gt;{@code GET /assisted-reporting} - the shift note form (site managers: their sites, the
+ * daily AI usage); other roles see the page without the form and a link to the drafts.&lt;/li&gt;
+ * &lt;li&gt;{@code POST /assisted-reporting} - &quot;Analyse note&quot;: stores a draft (never an incident) and
+ * redirects to it. Cap reached: error flash, back to the form, nothing stored.&lt;/li&gt;
+ * &lt;li&gt;{@code GET /assisted-reporting/drafts} - the drafts, open ones by default (review queue).&lt;/li&gt;
+ * &lt;li&gt;{@code GET /assisted-reporting/drafts/{id}} - note and proposal side by side; for a
+ * SAFETY_SUPERVISOR and an open draft, the review panel.&lt;/li&gt;
+ * &lt;li&gt;{@code POST .../drafts/{id}} &quot;Save draft&quot;, {@code .../accept} &quot;Sign and create incident&quot;,
+ * {@code .../reject} &quot;Reject&quot; - supervisor only ({@code @PreAuthorize} on the service).&lt;/li&gt;
+ * &lt;/ul&gt;
+ * Thin controller: every rule is in {@link IncidentDraftService} and
+ * {@link IncidentDraftReviewService} - including who sees the review panel and the manual form
+ * link ({@link IncidentDraftScreen}); POSTs end in a redirect with a flash (PRG), a refused
+ * form is re-rendered with its field errors.
+ */
+@Controller
+public class AssistedReportingController {
+
+	static final String SHIFT_NOTE_VIEW = &quot;ai/shift-note&quot;;
+
+	static final String DRAFTS_VIEW = &quot;ai/drafts&quot;;
+
+	static final String NOTE_FORM = &quot;shiftNoteForm&quot;;
+
+	static final String REVIEW_FORM = &quot;reviewForm&quot;;
+
+<span class="fc" id="L69">	static final Set&lt;String&gt; SORTABLE = Set.of(&quot;createdAt&quot;, &quot;status&quot;);</span>
+
+<span class="fc" id="L71">	static final Sort DEFAULT_SORT = Sort.by(Sort.Direction.DESC, &quot;createdAt&quot;);</span>
+
+	private final IncidentDraftService draftService;
+
+	private final IncidentDraftReviewService reviewService;
+
+	private final IncidentService incidentService;
+
+	private final CrewService crewService;
+
+	private final MessageSource messages;
+
+	private final SmartValidator validator;
+
+	private final Clock clock;
+
+	public AssistedReportingController(IncidentDraftService draftService, IncidentDraftReviewService reviewService,
+<span class="fc" id="L88">			IncidentService incidentService, CrewService crewService, MessageSource messages, SmartValidator validator, Clock clock) {</span>
+<span class="fc" id="L89">		this.draftService = draftService;</span>
+<span class="fc" id="L90">		this.reviewService = reviewService;</span>
+<span class="fc" id="L91">		this.incidentService = incidentService;</span>
+<span class="fc" id="L92">		this.crewService = crewService;</span>
+<span class="fc" id="L93">		this.messages = messages;</span>
+<span class="fc" id="L94">		this.validator = validator;</span>
+<span class="fc" id="L95">		this.clock = clock;</span>
+<span class="fc" id="L96">	}</span>
+
+	// ------------------------------------------------------------------ shift note (site manager)
+
+	@GetMapping(&quot;/assisted-reporting&quot;)
+	public String shiftNoteForm(@RequestParam(required = false) Long siteId, Model model) {
+<span class="fc" id="L102">		ShiftNoteForm form = new ShiftNoteForm();</span>
+<span class="fc" id="L103">		form.setSiteId(siteId);</span>
+<span class="fc" id="L104">		model.addAttribute(NOTE_FORM, form);</span>
+<span class="fc" id="L105">		return shiftNotePage(model);</span>
+	}
+
+	@PostMapping(&quot;/assisted-reporting&quot;)
+	public String analyse(@ModelAttribute(NOTE_FORM) ShiftNoteForm form, BindingResult result, Model model,
+			Locale locale, RedirectAttributes redirect) {
+<span class="fc" id="L111">		validator.validate(form, result);</span>
+<span class="fc bfc" id="L112" title="All 2 branches covered.">		if (!result.hasErrors()) {</span>
+			try {
+<span class="fc" id="L114">				IncidentDraftView draft = draftService.createFromShiftNote(form.getSiteId(), form.getShiftNote(),</span>
+						locale);
+<span class="fc bfc" id="L116" title="All 2 branches covered.">				Flash.success(redirect, draft.status() == IncidentDraftStatus.PENDING_REVIEW ? &quot;aiDraft.flash.created&quot;</span>
+<span class="fc" id="L117">						: &quot;aiDraft.flash.createdManual&quot;);</span>
+<span class="fc" id="L118">				return &quot;redirect:/assisted-reporting/drafts/&quot; + draft.id();</span>
+			}
+<span class="fc" id="L120">			catch (InvalidFieldException e) {</span>
+<span class="fc" id="L121">				result.rejectValue(e.getField(), e.getMessageKey());</span>
+			}
+<span class="fc" id="L123">			catch (AiRequestLimitExceededException e) {</span>
+<span class="fc" id="L124">				Flash.error(redirect, e.getMessageKey(), e.getLimit());</span>
+<span class="fc" id="L125">				return &quot;redirect:/assisted-reporting&quot;;</span>
+<span class="fc" id="L126">			}</span>
+		}
+<span class="fc" id="L128">		return shiftNotePage(model);</span>
+	}
+
+	// ------------------------------------------------------------------ drafts (every signed-in user)
+
+	@GetMapping(&quot;/assisted-reporting/drafts&quot;)
+	public String drafts(@RequestParam(required = false) Long siteId,
+			@RequestParam(required = false) IncidentDraftStatus status, @PageableDefault(size = 20) Pageable pageable,
+			Model model) {
+<span class="fc" id="L137">		model.addAttribute(&quot;page&quot;, draftService.list(siteId, status, Pages.restrict(pageable, SORTABLE, DEFAULT_SORT)));</span>
+<span class="fc" id="L138">		model.addAttribute(&quot;status&quot;, status);</span>
+<span class="fc" id="L139">		model.addAttribute(&quot;siteId&quot;, siteId);</span>
+<span class="fc" id="L140">		model.addAttribute(&quot;statuses&quot;, IncidentDraftStatus.values());</span>
+<span class="fc" id="L141">		return DRAFTS_VIEW;</span>
+	}
+
+	@GetMapping(&quot;/assisted-reporting/drafts/{id}&quot;)
+	public String draft(@PathVariable Long id, Model model, Locale locale) {
+<span class="fc" id="L146">		IncidentDraftScreen screen = draftService.getScreen(id);</span>
+<span class="fc bfc" id="L147" title="All 2 branches covered.">		if (screen.canReview()) {</span>
+<span class="fc" id="L148">			IncidentDraftView draft = screen.draft();</span>
+<span class="fc" id="L149">			model.addAttribute(REVIEW_FORM, DraftReviewForm.from(draft, immediateActionLine(draft, locale)));</span>
+		}
+<span class="fc" id="L151">		return draftPage(model, screen);</span>
+	}
+
+	// ------------------------------------------------------------------ review (safety supervisor)
+
+	@PostMapping(&quot;/assisted-reporting/drafts/{id}&quot;)
+	public String save(@PathVariable Long id, @ModelAttribute(REVIEW_FORM) DraftReviewForm form, BindingResult result,
+			Model model, RedirectAttributes redirect) {
+		// protected read first: a refused caller gets 403 before any validation detail
+<span class="fc" id="L160">		IncidentDraftView draft = reviewService.getForReview(id);</span>
+<span class="fc" id="L161">		validator.validate(form, result);</span>
+<span class="pc bpc" id="L162" title="1 of 2 branches missed.">		if (!result.hasErrors()) {</span>
+			try {
+<span class="fc" id="L164">				reviewService.update(id, form.toEdit());</span>
+<span class="fc" id="L165">				Flash.success(redirect, &quot;aiDraft.flash.saved&quot;);</span>
+<span class="fc" id="L166">				return &quot;redirect:/assisted-reporting/drafts/&quot; + id;</span>
+			}
+<span class="nc" id="L168">			catch (InvalidFieldException e) {</span>
+<span class="nc" id="L169">				result.rejectValue(e.getField(), e.getMessageKey());</span>
+			}
+		}
+<span class="nc" id="L172">		return draftPage(model, draftService.screenOf(draft));</span>
+	}
+
+	@PostMapping(&quot;/assisted-reporting/drafts/{id}/accept&quot;)
+	public String accept(@PathVariable Long id, @ModelAttribute(REVIEW_FORM) DraftReviewForm form,
+			BindingResult result, Model model, RedirectAttributes redirect) {
+<span class="fc" id="L178">		IncidentDraftView draft = reviewService.getForReview(id);</span>
+<span class="fc" id="L179">		validator.validate(form, result);</span>
+<span class="fc" id="L180">		validator.validate(form, result, DraftReviewForm.Accept.class);</span>
+<span class="fc bfc" id="L181" title="All 2 branches covered.">		if (form.requiresExtendedFields()) {</span>
+<span class="fc" id="L182">			validator.validate(form, result, HighSeverity.class);</span>
+		}
+<span class="fc bfc" id="L184" title="All 2 branches covered.">		if (!result.hasErrors()) {</span>
+			try {
+<span class="fc" id="L186">				Long incidentId = reviewService.accept(id, form.toAcceptance(clock.getZone()));</span>
+<span class="fc" id="L187">				Flash.success(redirect, &quot;aiDraft.flash.accepted&quot;, form.getTitle());</span>
+<span class="fc" id="L188">				return &quot;redirect:/incidents/&quot; + incidentId;</span>
+			}
+<span class="nc" id="L190">			catch (InvalidFieldException e) {</span>
+<span class="nc" id="L191">				result.rejectValue(e.getField(), e.getMessageKey());</span>
+			}
+<span class="fc" id="L193">			catch (MissingSeverityFieldsException e) {</span>
+<span class="fc" id="L194">				e.getFields().forEach(field -&gt; result.rejectValue(field, &quot;validation.incident.&quot; + field + &quot;.required&quot;));</span>
+<span class="nc" id="L195">			}</span>
+		}
+<span class="fc" id="L197">		return draftPage(model, draftService.screenOf(draft));</span>
+	}
+
+	@PostMapping(&quot;/assisted-reporting/drafts/{id}/reject&quot;)
+	public String reject(@PathVariable Long id, RedirectAttributes redirect) {
+<span class="fc" id="L202">		reviewService.reject(id);</span>
+<span class="fc" id="L203">		Flash.success(redirect, &quot;aiDraft.flash.rejected&quot;);</span>
+<span class="fc" id="L204">		return &quot;redirect:/assisted-reporting/drafts&quot;;</span>
+	}
+
+	// ------------------------------------------------------------------ helpers
+
+	private String shiftNotePage(Model model) {
+<span class="fc" id="L210">		model.addAttribute(&quot;sites&quot;, draftService.shiftNoteSites());</span>
+<span class="fc" id="L211">		model.addAttribute(&quot;usage&quot;, draftService.usageToday());</span>
+<span class="fc" id="L212">		return SHIFT_NOTE_VIEW;</span>
+	}
+
+	/** The draft screen; who sees the review panel and the manual form link is decided by the service. */
+	private String draftPage(Model model, IncidentDraftScreen screen) {
+<span class="fc" id="L217">		IncidentDraftView draft = screen.draft();</span>
+<span class="fc" id="L218">		model.addAttribute(&quot;draft&quot;, draft);</span>
+<span class="fc" id="L219">		model.addAttribute(&quot;contextTitle&quot;, draft.siteName());</span>
+<span class="fc" id="L220">		model.addAttribute(&quot;manualFormAllowed&quot;, screen.manualFormAllowed());</span>
+<span class="fc" id="L221">		DraftReviewForm form = (DraftReviewForm) model.getAttribute(REVIEW_FORM);</span>
+<span class="fc bfc" id="L222" title="All 2 branches covered.">		if (form != null) {</span>
+<span class="fc" id="L223">			model.addAttribute(&quot;crews&quot;, crewService.optionsIncluding(form.getAffectedCrewIds()));</span>
+<span class="fc" id="L224">			model.addAttribute(&quot;dailyLogs&quot;, incidentService.dailyLogOptions(draft.siteId()));</span>
+<span class="fc" id="L225">			model.addAttribute(&quot;severities&quot;, Severity.values());</span>
+<span class="fc" id="L226">			model.addAttribute(&quot;categories&quot;, IncidentCategory.values());</span>
+		}
+		else {
+<span class="fc" id="L229">			model.addAttribute(&quot;crews&quot;, List.of());</span>
+		}
+<span class="fc" id="L231">		return SHIFT_NOTE_VIEW;</span>
+	}
+
+	private String immediateActionLine(IncidentDraftView draft, Locale locale) {
+<span class="fc bfc" id="L235" title="All 2 branches covered.">		return draft.immediateAction() == null ? null</span>
+<span class="fc" id="L236">				: messages.getMessage(&quot;aiDraft.review.description.immediateAction&quot;,</span>
+<span class="fc" id="L237">						new Object[] { draft.immediateAction() }, locale);</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

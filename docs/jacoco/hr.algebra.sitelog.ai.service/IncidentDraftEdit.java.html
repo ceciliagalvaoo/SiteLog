@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>IncidentDraftEdit.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.ai.service</a> &gt; <span class="el_source">IncidentDraftEdit.java</span></div><h1>IncidentDraftEdit.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.ai.service;
+
+import java.util.List;
+
+import hr.algebra.sitelog.incident.domain.IncidentCategory;
+import hr.algebra.sitelog.incident.domain.Severity;
+
+/**
+ * The supervisor's correction of the four proposed fields of a draft (&quot;Save draft&quot;). Any field
+ * may be empty: a draft with severity, category and immediate action becomes PENDING_REVIEW,
+ * otherwise it stays (or becomes) NEEDS_MANUAL_INPUT.
+ * @param affectedCrewIds ids of crews (active, or already named on the draft)
+ */
+public record IncidentDraftEdit(Severity severity, IncidentCategory category, List&lt;Long&gt; affectedCrewIds,
+		String immediateAction) {
+
+<span class="fc" id="L17">	public IncidentDraftEdit {</span>
+<span class="fc bfc" id="L18" title="All 2 branches covered.">		affectedCrewIds = affectedCrewIds == null ? List.of() : List.copyOf(affectedCrewIds);</span>
+<span class="fc bfc" id="L19" title="All 4 branches covered.">		immediateAction = immediateAction == null || immediateAction.isBlank() ? null : immediateAction.strip();</span>
+<span class="fc" id="L20">	}</span>
+
+	/** Severity, category and immediate action are all there. */
+	public boolean complete() {
+<span class="pc bpc" id="L24" title="1 of 6 branches missed.">		return severity != null &amp;&amp; category != null &amp;&amp; immediateAction != null;</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

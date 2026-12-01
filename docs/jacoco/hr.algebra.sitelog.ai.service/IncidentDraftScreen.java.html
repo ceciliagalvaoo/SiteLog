@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>IncidentDraftScreen.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.ai.service</a> &gt; <span class="el_source">IncidentDraftScreen.java</span></div><h1>IncidentDraftScreen.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.ai.service;
+
+/**
+ * One draft plus what the signed-in user may do with it on the draft screen. The flags are
+ * decided by {@link IncidentDraftService#screenOf}; the controller and the template only read them.
+ *
+ * @param canReview the review panel is shown: the draft is still open and the user is a
+ * SAFETY_SUPERVISOR (the POSTs are still guarded by {@code @PreAuthorize} on
+ * {@link IncidentDraftReviewService})
+ * @param manualFormAllowed the &quot;fill in manually&quot; link is shown: the AI provider gave no answer
+ * and the user is the SITE_MANAGER of the draft's site (the only one who may report an incident
+ * there)
+ */
+<span class="fc" id="L14">public record IncidentDraftScreen(IncidentDraftView draft, boolean canReview, boolean manualFormAllowed) {</span>
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

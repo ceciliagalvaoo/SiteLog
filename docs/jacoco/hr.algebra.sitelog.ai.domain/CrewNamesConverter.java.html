@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>CrewNamesConverter.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.ai.domain</a> &gt; <span class="el_source">CrewNamesConverter.java</span></div><h1>CrewNamesConverter.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.ai.domain;
+
+import java.util.Arrays;
+import java.util.List;
+
+import jakarta.persistence.AttributeConverter;
+import jakarta.persistence.Converter;
+
+/**
+ * {@code incident_draft.affected_crews} (text) as a list of crew names, one per line.
+ *
+ * &lt;p&gt;The column holds the &lt;b&gt;names&lt;/b&gt; of the affected crews as they were when the draft was
+ * made (the V4 demo rows use the same form), not ids: a draft is a proposal to be reviewed, and
+ * the supervisor's form resolves the names back to the active crews ({@code crew.name} is
+ * unique). A line break separates the names because a crew name is a single-line field.
+ */
+@Converter
+<span class="fc" id="L18">public class CrewNamesConverter implements AttributeConverter&lt;List&lt;String&gt;, String&gt; {</span>
+
+	static final String SEPARATOR = &quot;\n&quot;;
+
+	@Override
+	public String convertToDatabaseColumn(List&lt;String&gt; names) {
+<span class="pc bpc" id="L24" title="1 of 4 branches missed.">		if (names == null || names.isEmpty()) {</span>
+<span class="fc" id="L25">			return null;</span>
+		}
+<span class="fc" id="L27">		return String.join(SEPARATOR, names);</span>
+	}
+
+	@Override
+	public List&lt;String&gt; convertToEntityAttribute(String column) {
+<span class="pc bpc" id="L32" title="1 of 4 branches missed.">		if (column == null || column.isBlank()) {</span>
+<span class="fc" id="L33">			return List.of();</span>
+		}
+<span class="pc bpc" id="L35" title="1 of 2 branches missed.">		return Arrays.stream(column.split(SEPARATOR)).map(String::strip).filter(name -&gt; !name.isEmpty()).toList();</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

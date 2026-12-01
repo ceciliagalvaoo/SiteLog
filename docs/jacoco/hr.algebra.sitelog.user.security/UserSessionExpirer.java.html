@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>UserSessionExpirer.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.user.security</a> &gt; <span class="el_source">UserSessionExpirer.java</span></div><h1>UserSessionExpirer.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.user.security;
+
+import org.springframework.security.core.session.SessionInformation;
+import org.springframework.security.core.session.SessionRegistry;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+/**
+ * Ends the open sessions of one user, so a change of the account that matters for security
+ * (deactivated, new role) is effective on the user's next request, not only at the next sign-in.
+ *
+ * &lt;p&gt;The sessions come from the {@link SessionRegistry} that {@code SecurityConfig} fills at
+ * every login. {@link SessionInformation#expireNow()} only marks the session; the
+ * {@code ConcurrentSessionFilter} sees the mark on the user's next request, invalidates the
+ * session and sends the user to {@code /login?expired} (screens) or answers 401 ProblemDetail
+ * ({@code /api/**}).
+ *
+ * &lt;p&gt;The sessions are expired &lt;b&gt;after the commit&lt;/b&gt; of the admin's transaction. Expiring
+ * earlier leaves a gap: the user could sign in again between the expiry and the commit, the
+ * login would still read {@code active = true}, and that new session would survive. After the
+ * commit every new login reads the new state, and a login that happened just before the commit
+ * is already in the registry and is expired with the others. A rolled-back change expires
+ * nothing.
+ */
+@Component
+public class UserSessionExpirer {
+
+	private final SessionRegistry sessionRegistry;
+
+<span class="fc" id="L31">	public UserSessionExpirer(SessionRegistry sessionRegistry) {</span>
+<span class="fc" id="L32">		this.sessionRegistry = sessionRegistry;</span>
+<span class="fc" id="L33">	}</span>
+
+	/** Expires the user's sessions when the current transaction commits (at once if there is none). */
+	public void expireAfterCommit(Long userId) {
+<span class="fc bfc" id="L37" title="All 2 branches covered.">		if (!TransactionSynchronizationManager.isSynchronizationActive()) {</span>
+<span class="fc" id="L38">			expireNow(userId);</span>
+<span class="fc" id="L39">			return;</span>
+		}
+<span class="fc" id="L41">		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {</span>
+			@Override
+			public void afterCommit() {
+<span class="fc" id="L44">				expireNow(userId);</span>
+<span class="fc" id="L45">			}</span>
+		});
+<span class="fc" id="L47">	}</span>
+
+	/** Marks every open session of the user as expired; returns how many there were. */
+	public int expireNow(Long userId) {
+<span class="fc" id="L51">		int expired = 0;</span>
+<span class="fc bfc" id="L52" title="All 2 branches covered.">		for (Object principal : sessionRegistry.getAllPrincipals()) {</span>
+<span class="pc bpc" id="L53" title="1 of 4 branches missed.">			if (principal instanceof AppUserPrincipal user &amp;&amp; userId.equals(user.getId())) {</span>
+<span class="fc bfc" id="L54" title="All 2 branches covered.">				for (SessionInformation session : sessionRegistry.getAllSessions(principal, false)) {</span>
+<span class="fc" id="L55">					session.expireNow();</span>
+<span class="fc" id="L56">					expired++;</span>
+<span class="fc" id="L57">				}</span>
+			}
+<span class="fc" id="L59">		}</span>
+<span class="fc" id="L60">		return expired;</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

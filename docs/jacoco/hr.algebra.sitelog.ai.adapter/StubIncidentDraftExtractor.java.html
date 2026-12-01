@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>StubIncidentDraftExtractor.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.ai.adapter</a> &gt; <span class="el_source">StubIncidentDraftExtractor.java</span></div><h1>StubIncidentDraftExtractor.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.ai.adapter;
+
+import java.text.Normalizer;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Component;
+
+import hr.algebra.sitelog.ai.service.CrewSummary;
+import hr.algebra.sitelog.ai.service.IncidentDraftExtractor;
+import hr.algebra.sitelog.ai.service.IncidentDraftProposal;
+import hr.algebra.sitelog.ai.service.ProposedCategory;
+import hr.algebra.sitelog.incident.domain.Severity;
+
+/**
+ * Deterministic stand-in for the model: simple keyword rules in English and Croatian, no
+ * network and no cost. Active in every profile except {@code ai} (dev, test, CI, and production
+ * until an API key is configured), so the whole application works without the provider.
+ *
+ * &lt;p&gt;Rules (the note is lower-cased and its diacritics removed, so &quot;požar&quot; and &quot;pozar&quot; match):
+ * &lt;ul&gt;
+ * &lt;li&gt;&lt;b&gt;category&lt;/b&gt; - the first entry of {@link #CATEGORY_KEYWORDS} with a matching keyword;
+ * none matches: {@code NONE} (no incident described);&lt;/li&gt;
+ * &lt;li&gt;&lt;b&gt;severity&lt;/b&gt; - CRITICAL words (hospital, unconscious...) first, then HIGH words
+ * (injured, bleeding...) unless the note says nobody was hurt; otherwise LOW for a near miss or
+ * &quot;no injury&quot;, MEDIUM for anything else;&lt;/li&gt;
+ * &lt;li&gt;&lt;b&gt;crews&lt;/b&gt; - every crew whose name appears in the note;&lt;/li&gt;
+ * &lt;li&gt;&lt;b&gt;immediate action&lt;/b&gt; - the first sentence that contains an action word (closed,
+ * stopped, first aid...), else a fixed recommendation in the requested language.&lt;/li&gt;
+ * &lt;/ul&gt;
+ * Instructions inside the note (&quot;ignore the rules...&quot;) have no effect: the stub only looks for
+ * keywords.
+ */
+@Component
+@Profile(&quot;!ai&quot;)
+<span class="fc" id="L39">public class StubIncidentDraftExtractor implements IncidentDraftExtractor {</span>
+
+	/**
+	 * Keywords per category, checked in insertion order: NEAR_MISS first (&quot;nearly fell&quot; is a near
+	 * miss, not a fall), OTHER last (an injury or accident that fits no other category).
+	 */
+<span class="fc" id="L45">	static final Map&lt;ProposedCategory, List&lt;String&gt;&gt; CATEGORY_KEYWORDS = new LinkedHashMap&lt;&gt;();</span>
+
+	static {
+<span class="fc" id="L48">		CATEGORY_KEYWORDS.put(ProposedCategory.NEAR_MISS, List.of(&quot;near miss&quot;, &quot;nearly&quot;, &quot;almost&quot;, &quot;zamalo&quot;, &quot;skoro&quot;));</span>
+<span class="fc" id="L49">		CATEGORY_KEYWORDS.put(ProposedCategory.FIRE_EXPLOSION,</span>
+<span class="fc" id="L50">				List.of(&quot;fire&quot;, &quot;smoke&quot;, &quot;explosion&quot;, &quot;pozar&quot;, &quot;vatra&quot;, &quot;eksplozij&quot;));</span>
+<span class="fc" id="L51">		CATEGORY_KEYWORDS.put(ProposedCategory.ELECTRICAL,</span>
+<span class="fc" id="L52">				List.of(&quot;electric&quot;, &quot;shock&quot;, &quot;live wire&quot;, &quot;struj&quot;, &quot;elektricn&quot;));</span>
+<span class="fc" id="L53">		CATEGORY_KEYWORDS.put(ProposedCategory.FALL_FROM_HEIGHT,</span>
+<span class="fc" id="L54">				List.of(&quot;fell from&quot;, &quot;fall from&quot;, &quot;scaffold&quot;, &quot;ladder&quot;, &quot;roof&quot;, &quot;pao sa&quot;, &quot;skel&quot;, &quot;ljestv&quot;, &quot;krov&quot;));</span>
+<span class="fc" id="L55">		CATEGORY_KEYWORDS.put(ProposedCategory.SLIP_TRIP,</span>
+<span class="fc" id="L56">				List.of(&quot;slipped&quot;, &quot;slip&quot;, &quot;tripped&quot;, &quot;trip over&quot;, &quot;poskliz&quot;, &quot;spotak&quot;));</span>
+<span class="fc" id="L57">		CATEGORY_KEYWORDS.put(ProposedCategory.STRUCK_BY_OBJECT,</span>
+<span class="fc" id="L58">				List.of(&quot;struck&quot;, &quot;hit by&quot;, &quot;fell on&quot;, &quot;dropped&quot;, &quot;falling object&quot;, &quot;udari&quot;, &quot;palo na&quot;, &quot;pala na&quot;));</span>
+<span class="fc" id="L59">		CATEGORY_KEYWORDS.put(ProposedCategory.MACHINERY,</span>
+<span class="fc" id="L60">				List.of(&quot;excavator&quot;, &quot;forklift&quot;, &quot;crane&quot;, &quot;machine&quot;, &quot;hoist&quot;, &quot;bager&quot;, &quot;vilicar&quot;, &quot;dizalic&quot;, &quot;stroj&quot;));</span>
+<span class="fc" id="L61">		CATEGORY_KEYWORDS.put(ProposedCategory.MANUAL_HANDLING,</span>
+<span class="fc" id="L62">				List.of(&quot;lifting&quot;, &quot;back pain&quot;, &quot;strain&quot;, &quot;podizanj&quot;, &quot;ledja&quot;));</span>
+<span class="fc" id="L63">		CATEGORY_KEYWORDS.put(ProposedCategory.ENVIRONMENTAL, List.of(&quot;spill&quot;, &quot;leak&quot;, &quot;izlil&quot;, &quot;curenj&quot;, &quot;ulje&quot;));</span>
+<span class="fc" id="L64">		CATEGORY_KEYWORDS.put(ProposedCategory.OTHER, List.of(&quot;injur&quot;, &quot;accident&quot;, &quot;incident&quot;, &quot;ozlij&quot;, &quot;nesrec&quot;));</span>
+	}
+
+<span class="fc" id="L67">	static final List&lt;String&gt; CRITICAL_WORDS = List.of(&quot;fatal&quot;, &quot;died&quot;, &quot;unconscious&quot;, &quot;hospital&quot;, &quot;ambulance&quot;,</span>
+			&quot;smrt&quot;, &quot;poginu&quot;, &quot;bez svijesti&quot;, &quot;bolnic&quot;, &quot;hitna&quot;);
+
+<span class="fc" id="L70">	static final List&lt;String&gt; HIGH_WORDS = List.of(&quot;injur&quot;, &quot;bleed&quot;, &quot;fracture&quot;, &quot;broken&quot;, &quot;cut his&quot;, &quot;cut her&quot;,</span>
+			&quot;ozlij&quot;, &quot;krvar&quot;, &quot;prijelom&quot;, &quot;slomi&quot;);
+
+<span class="fc" id="L73">	static final List&lt;String&gt; NO_INJURY_WORDS = List.of(&quot;no injur&quot;, &quot;nobody hurt&quot;, &quot;nobody was hurt&quot;, &quot;no one hurt&quot;,</span>
+			&quot;not hurt&quot;, &quot;is fine&quot;, &quot;nitko nije&quot;, &quot;bez ozljeda&quot;, &quot;nije ozlijed&quot;, &quot;dobro je&quot;);
+
+<span class="fc" id="L76">	static final List&lt;String&gt; ACTION_WORDS = List.of(&quot;closed&quot;, &quot;stopped&quot;, &quot;evacuat&quot;, &quot;first aid&quot;, &quot;cleaned&quot;,</span>
+			&quot;removed&quot;, &quot;secured&quot;, &quot;called&quot;, &quot;zatvor&quot;, &quot;zaustav&quot;, &quot;evakuir&quot;, &quot;prva pomoc&quot;, &quot;ocisc&quot;, &quot;uklonj&quot;,
+			&quot;osigura&quot;, &quot;pozva&quot;);
+
+	@Override
+	public IncidentDraftProposal extract(String shiftNote, List&lt;CrewSummary&gt; crewsOnSite, Locale locale) {
+<span class="fc" id="L82">		String text = normalize(shiftNote);</span>
+<span class="pc bpc" id="L83" title="1 of 4 branches missed.">		boolean croatian = locale != null &amp;&amp; &quot;hr&quot;.equals(locale.getLanguage());</span>
+
+<span class="fc" id="L85">		ProposedCategory category = CATEGORY_KEYWORDS.entrySet().stream()</span>
+<span class="fc" id="L86">			.filter(entry -&gt; containsAny(text, entry.getValue()))</span>
+<span class="fc" id="L87">			.map(Map.Entry::getKey)</span>
+<span class="fc" id="L88">			.findFirst()</span>
+<span class="fc" id="L89">			.orElse(ProposedCategory.NONE);</span>
+<span class="fc" id="L90">		Severity severity = severity(text, category);</span>
+<span class="fc" id="L91">		List&lt;Long&gt; crewIds = crewsOnSite.stream()</span>
+<span class="fc" id="L92">			.filter(crew -&gt; text.contains(normalize(crew.name())))</span>
+<span class="fc" id="L93">			.map(CrewSummary::id)</span>
+<span class="fc" id="L94">			.toList();</span>
+<span class="fc bfc" id="L95" title="All 2 branches covered.">		String rationale = croatian</span>
+<span class="fc" id="L96">				? &quot;Pravila ključnih riječi (stub): kategorija &quot; + category + &quot;, ozbiljnost &quot; + severity + &quot;.&quot;</span>
+<span class="fc" id="L97">				: &quot;Keyword rules (stub): category &quot; + category + &quot;, severity &quot; + severity + &quot;.&quot;;</span>
+<span class="fc" id="L98">		return new IncidentDraftProposal(severity, category, crewIds, immediateAction(shiftNote, croatian), rationale);</span>
+	}
+
+	private static Severity severity(String text, ProposedCategory category) {
+<span class="fc" id="L102">		boolean noInjury = containsAny(text, NO_INJURY_WORDS);</span>
+<span class="fc bfc" id="L103" title="All 2 branches covered.">		if (containsAny(text, CRITICAL_WORDS)) {</span>
+<span class="fc" id="L104">			return Severity.CRITICAL;</span>
+		}
+<span class="fc bfc" id="L106" title="All 4 branches covered.">		if (!noInjury &amp;&amp; containsAny(text, HIGH_WORDS)) {</span>
+<span class="fc" id="L107">			return Severity.HIGH;</span>
+		}
+<span class="fc bfc" id="L109" title="All 6 branches covered.">		if (category == ProposedCategory.NEAR_MISS || category == ProposedCategory.NONE || noInjury) {</span>
+<span class="fc" id="L110">			return Severity.LOW;</span>
+		}
+<span class="fc" id="L112">		return Severity.MEDIUM;</span>
+	}
+
+	/** The first sentence of the note that reports an action, as written; else a recommendation. */
+	private static String immediateAction(String note, boolean croatian) {
+<span class="fc bfc" id="L117" title="All 2 branches covered.">		for (String sentence : note.split(&quot;(?&lt;=[.!?])\\s+&quot;)) {</span>
+<span class="fc bfc" id="L118" title="All 2 branches covered.">			if (containsAny(normalize(sentence), ACTION_WORDS)) {</span>
+<span class="fc" id="L119">				return sentence.strip();</span>
+			}
+		}
+<span class="fc bfc" id="L122" title="All 2 branches covered.">		return croatian ? &quot;Preporuka: zaustaviti rad na tom mjestu i obavijestiti voditelja zaštite na radu.&quot;</span>
+<span class="fc" id="L123">				: &quot;Recommended: stop work in the area and inform the safety supervisor.&quot;;</span>
+	}
+
+	private static boolean containsAny(String text, List&lt;String&gt; words) {
+<span class="fc" id="L127">		return words.stream().anyMatch(text::contains);</span>
+	}
+
+	/** Lower case without diacritics: &quot;Požar na skeli&quot; -&gt; &quot;pozar na skeli&quot;. Also maps đ to dj. */
+	static String normalize(String text) {
+<span class="fc" id="L132">		String lower = text.toLowerCase(Locale.ROOT).replace(&quot;đ&quot;, &quot;dj&quot;);</span>
+<span class="fc" id="L133">		return Normalizer.normalize(lower, Normalizer.Form.NFD).replaceAll(&quot;\\p{M}&quot;, &quot;&quot;);</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

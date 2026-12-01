@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>IncidentDraftProposal.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.ai.service</a> &gt; <span class="el_source">IncidentDraftProposal.java</span></div><h1>IncidentDraftProposal.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.ai.service;
+
+import java.util.List;
+
+import com.fasterxml.jackson.annotation.JsonPropertyDescription;
+
+import hr.algebra.sitelog.incident.domain.Severity;
+
+/**
+ * The structured output of an {@link IncidentDraftExtractor}: what the model proposes for one
+ * shift note. Spring AI generates the JSON schema sent to the model from this record (field
+ * names, enum values and the descriptions below), and maps the answer back to it.
+ *
+ * &lt;p&gt;Nothing here is trusted: any field may be null, an enum the model invents arrives as null,
+ * and crew ids may not exist. {@link IncidentDraftProposalValidator} decides what can be kept.
+ *
+ * &lt;p&gt;To add a field: add it here (with a description), mention it in
+ * {@code prompts/incident-draft.st}, fill it in {@code StubIncidentDraftExtractor}, check it in
+ * the validator and store it on {@code IncidentDraft} (new migration for the column).
+ */
+<span class="fc" id="L21">public record IncidentDraftProposal(</span>
+		@JsonPropertyDescription(&quot;LOW, MEDIUM, HIGH or CRITICAL&quot;) Severity severity,
+		@JsonPropertyDescription(&quot;Incident category, or NONE when the note describes no incident&quot;) ProposedCategory category,
+		@JsonPropertyDescription(&quot;Ids of the affected crews, only from the given crew list&quot;) List&lt;Long&gt; affectedCrewIds,
+		@JsonPropertyDescription(&quot;Action taken on site, or the recommended one starting with 'Recommended:'&quot;) String immediateAction,
+		@JsonPropertyDescription(&quot;One or two sentences explaining the choice, for the reviewing supervisor&quot;) String rationale) {
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>
