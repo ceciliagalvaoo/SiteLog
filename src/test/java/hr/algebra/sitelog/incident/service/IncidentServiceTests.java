@@ -227,6 +227,72 @@ class IncidentServiceTests {
 			.isInstanceOf(NotFoundException.class);
 	}
 
+	// ------------------------------------------------------------------ created from an AI draft (M3-09)
+
+	@Test
+	void createSignedOffFromDraft_bornSignedOffByTheSupervisor_reportedByTheAuthorOfTheNote() {
+		signedInAs(supervisor);
+		when(users.getReferenceById(manager.getId())).thenReturn(manager);
+		when(sites.findById(SITE_ID)).thenReturn(Optional.of(site));
+		when(incidents.save(any())).thenAnswer(inv -> withId(inv.getArgument(0), ID));
+
+		Long id = service.createSignedOffFromDraft(SITE_ID, manager.getId(), command(Severity.HIGH, true, null, List.of()));
+
+		assertThat(id).isEqualTo(ID);
+		ArgumentCaptor<Incident> saved = ArgumentCaptor.forClass(Incident.class);
+		verify(incidents).save(saved.capture());
+		Incident incident = saved.getValue();
+		assertThat(incident.getStatus()).isEqualTo(IncidentStatus.SIGNED_OFF);
+		assertThat(incident.getSignedOffBy()).isSameAs(supervisor);
+		assertThat(incident.getSignedOffAt()).isEqualTo(NOW);
+		assertThat(incident.getReportedBy()).isSameAs(manager);
+		verify(notifications).notifyRole(RoleName.SAFETY_SUPERVISOR, NotificationType.HIGH_SEVERITY_INCIDENT,
+				"/incidents/30", "ZG-01", "HIGH", "Scaffold tube dropped");
+	}
+
+	@Test
+	void createSignedOffFromDraft_highWithoutTheAr2Fields_isRefusedLikeAReport_andNothingIsSaved() {
+		signedInAs(supervisor);
+		when(users.getReferenceById(manager.getId())).thenReturn(manager);
+		when(sites.findById(SITE_ID)).thenReturn(Optional.of(site));
+
+		assertThatThrownBy(() -> service.createSignedOffFromDraft(SITE_ID, manager.getId(),
+				command(Severity.CRITICAL, false, null, List.of())))
+			.isInstanceOfSatisfying(MissingSeverityFieldsException.class, e -> assertThat(e.getFields())
+				.containsExactly("rootCause", "witnesses", "medicalTreatment", "authorityNotified"));
+		verify(incidents, never()).save(any());
+		verifyNoInteractions(notifications);
+	}
+
+	@Test
+	void createSignedOffFromDraft_lowIncident_isSignedOffWithoutNotification() {
+		signedInAs(supervisor);
+		when(users.getReferenceById(manager.getId())).thenReturn(manager);
+		when(sites.findById(SITE_ID)).thenReturn(Optional.of(site));
+		when(incidents.save(any())).thenAnswer(inv -> withId(inv.getArgument(0), ID));
+
+		service.createSignedOffFromDraft(SITE_ID, manager.getId(), command(Severity.LOW, false, null, List.of()));
+
+		ArgumentCaptor<Incident> saved = ArgumentCaptor.forClass(Incident.class);
+		verify(incidents).save(saved.capture());
+		assertThat(saved.getValue().getStatus()).isEqualTo(IncidentStatus.SIGNED_OFF);
+		verifyNoInteractions(notifications);
+	}
+
+	@Test
+	void createSignedOffFromDraft_inTheFuture_isAFieldError() {
+		signedInAs(supervisor);
+		when(users.getReferenceById(manager.getId())).thenReturn(manager);
+		when(sites.findById(SITE_ID)).thenReturn(Optional.of(site));
+		IncidentCommand future = new IncidentCommand(NOW.plusSeconds(3600), "t", "d", Severity.LOW,
+				IncidentCategory.OTHER, null, List.of(), null, null, null, null);
+
+		assertThatThrownBy(() -> service.createSignedOffFromDraft(SITE_ID, manager.getId(), future))
+			.isInstanceOfSatisfying(InvalidFieldException.class,
+					e -> assertThat(e.getField()).isEqualTo("occurredAt"));
+		verify(incidents, never()).save(any());
+	}
+
 	// ------------------------------------------------------------------ update
 
 	@Test

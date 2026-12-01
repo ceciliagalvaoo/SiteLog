@@ -1,6 +1,6 @@
 package hr.algebra.sitelog.notification.domain;
 
-/** What produced the notification. Values match {@code ck_notification_type} in V6. */
+/** What produced the notification. Values match {@code ck_notification_type} (V6, extended in V10). */
 public enum NotificationType {
 	/** Scheduled job: a corrective action passed its due date. Sent to the assignee. */
 	CORRECTIVE_ACTION_OVERDUE,
@@ -9,7 +9,9 @@ public enum NotificationType {
 	/** Domain event: a site manager asked to reopen a signed-off log. Sent to safety supervisors. */
 	REOPEN_REQUESTED,
 	/** Domain event: a HIGH or CRITICAL incident was reported. Sent to safety supervisors. */
-	HIGH_SEVERITY_INCIDENT;
+	HIGH_SEVERITY_INCIDENT,
+	/** Domain event: a site manager's shift note became an AI incident draft. Sent to safety supervisors. */
+	AI_DRAFT_CREATED;
 
 	/** Message key of the title, {@code notification.type.<TYPE>}. */
 	public String titleKey() {

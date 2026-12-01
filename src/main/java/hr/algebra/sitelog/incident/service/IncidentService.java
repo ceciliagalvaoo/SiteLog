@@ -70,6 +70,8 @@ import hr.algebra.sitelog.user.service.CurrentUserProvider;
  * CRITICAL severity (otherwise a manager could downgrade and sign it himself).</li>
  * <li><b>Edit</b> - while REPORTED or UNDER_REVIEW; a site manager only while REPORTED (once
  * the review started, the supervisor owns the record).</li>
+ * <li><b>From an AI draft</b> - {@link #createSignedOffFromDraft}: only a SAFETY_SUPERVISOR, the
+ * incident is born SIGNED_OFF by him or her, with the same AR2 checks as report + sign-off.</li>
  * <li><b>Close</b> - only when every corrective action is DONE.</li>
  * <li><b>Delete</b> - only a REPORTED incident without corrective actions, by its site's manager.</li>
  * <li><b>Concurrency</b> - every change sends the version shown on the page; a stale one or a
@@ -191,6 +193,39 @@ public class IncidentService {
 				command.severity(), command.category(), users.getReferenceById(currentUser.currentUserId()));
 		apply(incident, command);
 		requireSeverityFields(incident);
+		Incident saved = incidents.save(incident);
+		if (saved.getSeverity().requiresExtendedFields()) {
+			notifyHighSeverity(saved);
+		}
+		return saved.getId();
+	}
+
+	/**
+	 * Creates the incident of an AI draft that a SAFETY_SUPERVISOR reviewed and signed (called
+	 * only by {@code IncidentDraftReviewService.accept}, inside its transaction). The supervisor's
+	 * signature is the sign-off: the incident is created directly as SIGNED_OFF, signed by the
+	 * caller, reported by the site manager who wrote the shift note. So an AI proposal never
+	 * exists as an incident before a supervisor signed it.
+	 *
+	 * <p>Same rules as {@link #report} and {@link #signOff}, nothing weaker: date not in the
+	 * future, daily log of the same site, active crews, and for HIGH / CRITICAL every AR2 field
+	 * ({@link MissingSeverityFieldsException}, 422) - checked before anything is stored. A HIGH /
+	 * CRITICAL incident still notifies the supervisors, as a reported one does.
+	 * @param reportedById the author of the shift note (the draft's {@code created_by})
+	 * @return the id of the new incident
+	 */
+	@PreAuthorize("hasRole('SAFETY_SUPERVISOR')")
+	@AuditedAction(value = DomainActionType.INCIDENT_CREATED_FROM_DRAFT, id = IdSource.RETURN_VALUE)
+	@Transactional
+	public Long createSignedOffFromDraft(Long siteId, Long reportedById, IncidentCommand command) {
+		Site site = sites.findById(siteId).orElseThrow(() -> new NotFoundException(Site.class, siteId));
+		Incident incident = new Incident(site, command.occurredAt(), command.title(), command.description(),
+				command.severity(), command.category(), users.getReferenceById(reportedById));
+		apply(incident, command);
+		requireSeverityFields(incident);
+		incident.setStatus(IncidentStatus.SIGNED_OFF);
+		incident.setSignedOffBy(users.getReferenceById(currentUser.currentUserId()));
+		incident.setSignedOffAt(Instant.now(clock));
 		Incident saved = incidents.save(incident);
 		if (saved.getSeverity().requiresExtendedFields()) {
 			notifyHighSeverity(saved);

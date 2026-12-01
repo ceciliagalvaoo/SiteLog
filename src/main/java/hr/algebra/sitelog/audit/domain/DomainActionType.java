@@ -2,7 +2,7 @@ package hr.algebra.sitelog.audit.domain;
 
 /**
  * The domain actions recorded by the {@code @AuditedAction} aspect, each tied to the kind of
- * record it changes. Values match {@code ck_domain_action_action} in V7. Corrective action
+ * record it changes. Values match {@code ck_domain_action_action} (V7, extended in V10). Corrective action
  * changes are recorded on their incident, so they appear in the incident's timeline.
  */
 public enum DomainActionType {
@@ -18,11 +18,18 @@ public enum DomainActionType {
 	INCIDENT_SIGNED_OFF(AuditedEntityType.INCIDENT),
 	INCIDENT_CLOSED(AuditedEntityType.INCIDENT),
 	INCIDENT_DELETED(AuditedEntityType.INCIDENT),
+	/** A safety supervisor signed an AI draft: the incident is created already SIGNED_OFF (V10). */
+	INCIDENT_CREATED_FROM_DRAFT(AuditedEntityType.INCIDENT),
 
 	CORRECTIVE_ACTION_ADDED(AuditedEntityType.INCIDENT),
 	CORRECTIVE_ACTION_UPDATED(AuditedEntityType.INCIDENT),
 	CORRECTIVE_ACTION_DONE(AuditedEntityType.INCIDENT),
-	CORRECTIVE_ACTION_DELETED(AuditedEntityType.INCIDENT);
+	CORRECTIVE_ACTION_DELETED(AuditedEntityType.INCIDENT),
+
+	/** Review of an AI incident draft by a safety supervisor (V10). */
+	INCIDENT_DRAFT_UPDATED(AuditedEntityType.INCIDENT_DRAFT),
+	INCIDENT_DRAFT_REJECTED(AuditedEntityType.INCIDENT_DRAFT),
+	INCIDENT_DRAFT_ACCEPTED(AuditedEntityType.INCIDENT_DRAFT);
 
 	private final AuditedEntityType entityType;
 
