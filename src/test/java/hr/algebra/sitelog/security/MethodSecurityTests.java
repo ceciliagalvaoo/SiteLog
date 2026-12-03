@@ -14,6 +14,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.security.test.context.support.WithUserDetails;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +24,7 @@ import hr.algebra.sitelog.crew.service.CrewService;
 import hr.algebra.sitelog.dailylog.domain.Weather;
 import hr.algebra.sitelog.dailylog.service.DailyLogCommand;
 import hr.algebra.sitelog.dailylog.service.DailyLogService;
+import hr.algebra.sitelog.report.service.ComplianceReportService;
 import hr.algebra.sitelog.site.service.SiteService;
 
 /**
@@ -45,6 +47,9 @@ class MethodSecurityTests {
 
 	@Autowired
 	JdbcTemplate jdbc;
+
+	@Autowired
+	ComplianceReportService complianceReportService;
 
 	private long siteId(String code) {
 		return jdbc.queryForObject("select id from site where code = ?", Long.class, code);
@@ -107,6 +112,28 @@ class MethodSecurityTests {
 	@WithUserDetails("supervisor@sitelog.test")
 	void everySignedInUserReadsSites() {
 		assertThatCode(() -> siteService.get(siteId("ZG-01"))).doesNotThrowAnyException();
+	}
+
+	// ---------------------------------------------------------------- AR3 compliance report (M4-01)
+
+	@Test
+	@WithUserDetails("inspector@sitelog.test")
+	void inspectorReadsTheComplianceReport() {
+		assertThatCode(() -> complianceReportService.report(siteId("ZG-01"), null, null)).doesNotThrowAnyException();
+		assertThatCode(() -> complianceReportService.report(null, null, null)).doesNotThrowAnyException();
+	}
+
+	@Test
+	void anonymousCallerCannotReadTheComplianceReport() {
+		assertThatThrownBy(() -> complianceReportService.report(null, null, null))
+			.isInstanceOf(AuthenticationCredentialsNotFoundException.class);
+	}
+
+	@Test
+	@WithMockUser(roles = "GUEST")
+	void aPrincipalWithoutOneOfTheFourRolesCannotReadTheComplianceReport() {
+		assertThatThrownBy(() -> complianceReportService.report(null, null, null))
+			.isInstanceOf(AccessDeniedException.class);
 	}
 
 }
