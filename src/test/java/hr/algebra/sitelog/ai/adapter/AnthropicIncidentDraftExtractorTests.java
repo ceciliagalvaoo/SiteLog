@@ -253,8 +253,59 @@ class AnthropicIncidentDraftExtractorTests {
 		String system = sentSystemText(Locale.ENGLISH);
 
 		assertThat(system).contains(
-				"If the note reports at least one action, immediateAction is that action, restated briefly from the note, and you add no advice of your own.",
+				"If the note reports at least one action, immediateAction contains only the reported actions, restated briefly from the note.",
 				"Only when the note reports no action at all, write the most urgent action you recommend and start it with \"Recommended:\".");
+	}
+
+	/** Run 2, case 7: the reported action came first, then a recommendation was appended. */
+	@Test
+	void prompt_actionRule_forbidsAppendingARecommendationToAReportedAction() {
+		String system = sentSystemText(Locale.ENGLISH);
+
+		assertThat(system).contains("Do not add a recommendation, the word \"Recommended:\" or any advice of your own, "
+				+ "not even after the reported actions");
+	}
+
+	/** Run 2, case 1: a pallet that hit nobody was classified STRUCK_BY_OBJECT. */
+	@Test
+	void prompt_categoryRule_objectThatHitNobodyIsANearMiss() {
+		String system = sentSystemText(Locale.ENGLISH);
+
+		assertThat(system).contains("Use NEAR_MISS when nobody was hurt and nothing was hit or damaged",
+				"This holds even if an object fell, dropped, slipped, swung or moved",
+				"an object that hit nobody and damaged nothing is a NEAR_MISS, not STRUCK_BY_OBJECT or MACHINERY",
+				"for example a spill (ENVIRONMENTAL)");
+	}
+
+	/**
+	 * Run 2, cases 2 and 8: a Croatian note in a Croatian UI was answered in English, copying an
+	 * example. The language rule is the last instruction and overrides note and examples.
+	 */
+	@Test
+	void prompt_languageRule_isTheLastInstructionAndOverridesNoteAndExamples() {
+		String system = sentSystemText(Locale.forLanguageTag("hr"));
+
+		String rule = "Answer language: Croatian\nWrite immediateAction and rationale in Croatian. "
+				+ "This rule overrides the language of the shift note (Croatian, English or a mix) and the language of the examples above.";
+		assertThat(system).contains(rule);
+		assertThat(system.indexOf(rule)).isGreaterThan(system.lastIndexOf("</example>"));
+		assertThat(system.substring(system.indexOf(rule) + rule.length()).strip())
+			.startsWith("Answer only with the JSON object");
+	}
+
+	@Test
+	void prompt_fewShotExamples_answerInTheirOwnDeclaredLanguage() {
+		String system = sentSystemText(Locale.ENGLISH);
+
+		assertThat(system).contains("Each example states its answer language, and its free text is written in that language.");
+		String[] examples = system.split("<example>");
+		assertThat(examples).hasSize(3);
+		assertThat(examples[1]).contains("Answer language: English", "Cable taped down");
+		assertThat(examples[2]).contains("Answer language: Croatian",
+				"\"immediateAction\":\"Radnik je dobio hladni oblog i odmor; od sada vreće cementa nose dvojica radnika.\"",
+				"\"rationale\":\"Zidar je istegnuo leđa");
+		List<String> answers = exampleAnswers(system);
+		assertThat(answers.get(1)).doesNotContain("carried", "first aid", "back injury");
 	}
 
 	@Test
@@ -262,7 +313,7 @@ class AnthropicIncidentDraftExtractorTests {
 		String system = sentSystemText(Locale.ENGLISH);
 
 		assertThat(system).contains("in plain language", "in one or two short sentences",
-				"Name crews by their name, never by their id", "do not mention field names");
+				"Name crews by their name; never mention ids or field names such as affectedCrewIds or immediateAction.");
 	}
 
 	@Test
@@ -270,7 +321,7 @@ class AnthropicIncidentDraftExtractorTests {
 		String system = sentSystemText(Locale.forLanguageTag("hr"));
 
 		assertThat(system).contains("Their crews (ids 101 to 103) are made up for the examples only",
-				"your free-text fields must be in Croatian",
+				"Answer language: English", "Answer language: Croatian",
 				"- id 102: Lift Tehnika (hoists and lifts)",
 				"tripped over a loose cable on the platform of the material hoist",
 				"The hoist is probably run by Lift Tehnika, but the note does not name that crew, so it is not affected.",
@@ -296,8 +347,8 @@ class AnthropicIncidentDraftExtractorTests {
 			ValidatedProposal validated = validator.validate(example, EXAMPLE_CREWS);
 
 			assertThat(validated.complete()).as("example answer %s", json).isTrue();
-			assertThat(example.immediateAction()).doesNotStartWith("Recommended:");
-			assertThat(example.rationale()).doesNotContain("101", "102", "103", "affectedCrewIds", "immediateAction");
+			assertThat(example.immediateAction()).doesNotContain("Recommended", "Preporuka");
+			assertThat(example.rationale()).doesNotContain("101", "102", "103", " id ", "affectedCrewIds", "immediateAction");
 		}
 		assertThat(exampleAnswers(system)).noneMatch(json -> json.contains("[102"));
 	}
@@ -306,7 +357,7 @@ class AnthropicIncidentDraftExtractorTests {
 	void prompt_templateComments_neverReachTheModel() {
 		String system = sentSystemText(Locale.ENGLISH);
 
-		assertThat(system).doesNotContain("{!", "!}", "Owner: Cecilia", "Technique:", "run 1", "case 2", "run 2");
+		assertThat(system).doesNotContain("{!", "!}", "Owner: Cecilia", "Technique:", "run 1", "case 2", "run 2", "Lesson", "Version 3", "Chosen.");
 		assertThat(system.lines().filter(line -> line.contains("{") || line.contains("}")))
 			.as("braces only in the JSON of the examples")
 			.allMatch(line -> line.startsWith("{\"severity\"") && line.endsWith("}"));
