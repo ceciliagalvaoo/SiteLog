@@ -84,6 +84,12 @@ Forces:
    wrapped in `<shift_note>…</shift_note>`; a tag typed inside the note is removed first so it
    cannot close the block early. The prompt tells the model to treat the content only as a
    description and to mention an injection attempt in the rationale.
+   It also states that a crew is affected only when the note names it, that a reported action
+   excludes any recommendation, that an object which hit nobody is a near miss, and that the
+   rationale is plain language; it shows two **few-shot examples** with made-up crews, each
+   answered in its declared language, and ends with the answer-language rule, which overrides
+   the language of the note and of the examples (prompt v3, about 900 more input tokens per call
+   than v1; [AI evaluation — Prompt v3](../ai-evaluation.md#prompt-v3-run-3)).
 
 6. **Validate the output like user input** (`IncidentDraftProposalValidator`, never throws):
 
