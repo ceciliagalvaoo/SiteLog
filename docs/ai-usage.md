@@ -511,3 +511,97 @@ I used focused prompts to support implementation and reduce repetitive work, sup
 By the end of the week, I had completed the M3 scope: role-based security, the REST API, both advanced workflows, and the AI-assisted reporting feature with provider isolation, a deterministic stub, and documented evaluation.
 
 AI assistance reduced repetitive coding, test preparation, and documentation effort. The architectural decisions, business rules, prompt review, security requirements, technical investigations, corrections, integration, and final validation remained under my responsibility.
+
+## Week 12 (done early, 2–3 Dec 2026) — M4: Compliance Report, Performance Measurement, and Prompt Engineering
+
+### My decisions and work
+
+This week, I developed the compliance report (AR3), measured the impact of two performance optimisations, and refined the incident extraction prompt through controlled evaluation. I focused on defining accurate reporting rules, verifying database behaviour with reproducible measurements, and accepting prompt changes based on observed results.
+
+- **Compliance report requirements.** I defined the report figures according to prototype frames 27 and 33: expected and recorded daily logs, incidents grouped by severity, status and category, and corrective actions that are open, overdue or completed on time. I established that all application roles may read the report.
+
+- **Reporting rules.** I defined expected logs as working days within the site’s active period. Corrective actions are included through incidents belonging to the selected period. Completion dates are interpreted in the Zagreb time zone before comparison with due dates, and the on-time percentage is calculated from actions rather than incidents.
+
+- **Aggregation architecture.** I designed the report around database aggregate queries and record projections, avoiding entity loading for summary calculations. I established a fixed query budget of three SQL statements, independent of the number of records included.
+
+- **Performance evaluation.** I selected two areas for measurement: N+1 behaviour on the daily log and incident detail screens, and the effect of composite indexes on report queries. I ran the measurement script against a disposable database containing 200 sites, approximately 118,000 daily logs, 50,000 incidents and 150,000 corrective actions, and recorded the results in `docs/performance.md`.
+
+- **Index strategy.** I evaluated index choices using execution plans, elapsed times and buffer usage. I selected indexes according to the actual filtering patterns and retained changes supported by the measurements, documenting alternatives that provided no measurable benefit.
+
+- **Prompt engineering.** I used the first evaluation run to identify weaknesses and defined revisions involving explicit rules, few-shot examples and stronger grounding in the supplied note. I kept the same ten-note evaluation set to compare behaviour across revisions. When version 2 introduced a language regression, I investigated the cause and developed a third revision.
+
+### Where AI assisted
+
+I used Claude Code selectively to support implementation based on the reporting rules, query strategy, measurement criteria and evaluation findings I had established.
+
+- **Implementation drafts.** AI assisted with initial query and service drafts, record and controller structures, repetitive template markup, and migration syntax. I reviewed these contributions against the reporting rules and measured database behaviour.
+
+- **Measurement tooling.** AI helped prepare dataset-generation routines, recurring `EXPLAIN (ANALYZE, BUFFERS)` commands, and SQL statement-count test structures. I ran the measurements and interpreted the results.
+
+- **Prompt editing support.** AI helped draft revised wording and examples from the failures I identified. I evaluated each revision and decided which changes to retain.
+
+- **Documentation refinement.** AI helped organise the performance procedure, result tables, evaluation sections, and architecture and database updates.
+
+I integrated and checked the supporting drafts through code review, automated tests, execution-plan analysis and real-model evaluation.
+
+### What I reviewed and corrected
+
+During implementation and measurement, I identified issues involving query structure, index selection, repeated authorisation checks and prompt-example consistency.
+
+- **Index-unfriendly optional filtering.** I identified that the condition `(? is null or site_id = ?)` prevented the site filter from becoming an index condition in a generic prepared plan. The measured plan removed 1,569 rows through filtering. I split the implementation into separate queries for a selected site and for all sites, eliminating those filtered rows in the measured comparison.
+
+- **Index selection and redundancy.** I retained the composite index `(site_id, occurred_at)`, placing the equality-filtered column first, and added an `occurred_at` index for reports across all sites. I removed the redundant single-column site index and rejected a covering index on corrective actions because it produced no measurable improvement.
+
+- **Hidden N+1 on incident details.** SQL statement counts exposed an authorisation query for every corrective action displayed. I changed the check to use information already loaded. The page now executes eight statements with either two or twelve actions.
+
+- **Prompt regression in version 2.** Although the second prompt fixed the invented crew in case 2, two Croatian cases received English answers. I traced the regression to a few-shot example pairing a Croatian note with an English response. I corrected the examples so they follow every rule and placed the language instruction last in version 3.
+
+- **Incomplete evaluation input.** I identified an incomplete paste in the first attempt at case 9. I repeated the evaluation with the full note before assessing the result.
+
+### What I verified
+
+I checked reporting correctness, query counts, performance changes and prompt behaviour using automated tests and reproducible evaluation procedures.
+
+- Executed `./mvnw clean verify` against PostgreSQL 17 using Testcontainers. All tests passed, and the JaCoCo coverage requirement was met.
+
+- Ran `scripts/perf/measure.sh` on my laptop and compared execution plans before and after the index migration. The incident report queries reduced buffer usage from **230 to 18 pages for one site** and from **1,602 to 51 pages for all sites**, with execution times improving by up to **4.6 times**.
+
+- Confirmed that the control query remained unchanged. I also documented that the two all-site corrective-action queries continued to use sequential scans under the measured conditions, reflecting the planner’s cost estimates.
+
+- Verified the daily log detail optimisation through statement-count tests. The baseline required **17 statements with 10 work entries** and **27 with 20**; the optimised query required **one statement**.
+
+- Verified that the incident detail query count remains constant as corrective actions are added, and that the compliance report executes three SQL statements.
+
+- Evaluated both revised prompts against the same ten cases using the real model. On cases 1–8, version 2 produced **4 Pass, 2 Partial and 2 Fail**, while version 3 produced **8 Pass**. Version 3 also passed case 9 and received Partial on case 10.
+
+- Verified that the documentation site builds successfully with strict broken-link validation.
+
+### Representative AI prompts (summarised)
+
+I supplied the technical decisions and expected behaviour before requesting implementation or editing support.
+
+1. **Report implementation support.** Assist with query drafts, projection records and recurring controller structures using my report figures, period rules, time-zone interpretation and percentage calculation.
+
+2. **Measurement tooling.** Help prepare dataset-loading routines and repeated measurement commands for my before-and-after procedure, including median execution times and buffer usage.
+
+3. **Statement-count tests.** Draft repetitive fixtures and assertions for the child-row counts and query budgets I specified.
+
+4. **Prompt editing.** Suggest wording and example revisions addressing the evaluation failures I identified, preserving the cases and assessment scale.
+
+5. **Documentation.** Organise the procedure and result tables so I can record my measurements, interpretations and evaluation judgements alongside the supporting evidence.
+
+### Review outcome
+
+- **Report correctness.** I reviewed the figures against the prototype and confirmed the expected-log calculation, incident groupings, corrective-action scope, Zagreb date interpretation and on-time percentage.
+
+- **Access and query budget.** I confirmed that every application role can read the report and that its aggregation requires three SQL statements.
+
+- **Performance.** I verified the improvements from my own measurements, including the reduced buffer usage and constant detail-screen query counts. I documented the queries that did not improve and the index alternative I rejected.
+
+- **Prompt quality.** I compared the evaluation runs case by case and retained version 3. It resolved the failures observed in the earlier runs while preserving successful cases. The remaining severity assessment in case 10 is documented as a candidate for further refinement.
+
+- **Documentation.** I reviewed the performance page, evaluation records, architecture and database updates against the implementation and measured results.
+
+By the end of the week, I had completed the compliance report, verified both performance optimisations, and selected a prompt revision supported by comparative evaluation.
+
+AI assistance reduced repetitive coding, measurement setup and documentation effort. The reporting rules, query and index decisions, execution and interpretation of measurements, investigation of regressions, evaluation judgements, integration and final validation remained under my responsibility.
