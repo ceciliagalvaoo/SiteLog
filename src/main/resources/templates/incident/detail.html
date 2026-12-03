@@ -11,7 +11,7 @@
     canHandle = hasRole('SAFETY_SUPERVISOR') or (hasRole('SITE_MANAGER') and @incidentAccess.isLowSeverityOnOwnSite(id))
   Only the next valid action for the status is shown (the prototype draws all three greyed out).
   Corrective actions: add / edit / remove for SAFETY_SUPERVISOR (until CLOSED); "Mark as done" also
-  for the assignee (@incidentAccess.isAssignee(actionId)). OVERDUE is shown for an open action past
+  for the assignee (@incidentAccess.isAssigneeOf(a): no query per row). OVERDUE is shown for an open action past
   its due date (a.overdue) even before the nightly job marks it.
   AR2: for HIGH / CRITICAL an amber notice says a supervisor sign-off is required and lists the
   missing fields (missingSeverityFields); those fields are marked "missing" in the investigation card.
@@ -175,7 +175,7 @@
 						<thead th:replace="~{fragments/table-row :: header(${ {'correctiveAction.field.description', 'correctiveAction.field.assignee', 'correctiveAction.field.dueDate', 'incident.field.status', ''} })}"></thead>
 						<tbody>
 						<tr th:each="a : ${incident.correctiveActions}"
-						    th:with="mayComplete=${incident.actionsEditable() and !a.done() and (isSupervisor or @incidentAccess.isAssignee(a.id))},
+						    th:with="mayComplete=${incident.actionsEditable() and !a.done() and (isSupervisor or @incidentAccess.isAssigneeOf(a))},
 						             mayChange=${isSupervisor and incident.actionsEditable() and !a.done()}">
 							<td th:replace="~{fragments/table-row :: cell(#{correctiveAction.field.description}, ${a.description}, 'strong')}"></td>
 							<td th:replace="~{fragments/table-row :: cell(#{correctiveAction.field.assignee}, ${a.assigneeName} ?: #{correctiveAction.unassigned}, null)}"></td>
