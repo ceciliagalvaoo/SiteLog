@@ -56,7 +56,9 @@ actions (AR2), the domain action aspect and the notifications for reopen request
 high-severity incidents (`V7`). From M3 week 11: the AI incident draft (shift note → draft with
 Claude or the stub, request cap, supervisor review that creates the signed incident, `V8`, `V10`),
 stricter non-blank constraints (`V9`) and session expiry when an admin deactivates a user or
-changes the role. The compliance report and the scheduled jobs (M4) follow.
+changes the role. From M4 week 12: the compliance report (AR3) on screens and REST, with
+the indexes of `V11` and the N+1 fixes of the detail pages ([Performance](./performance.md)).
+The scheduled jobs follow.
 
 ## Where to go next
 

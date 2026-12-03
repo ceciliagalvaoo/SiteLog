@@ -1,7 +1,7 @@
 ---
 title: Database schema
 sidebar_position: 3
-description: Physical PostgreSQL schema created by the Flyway migrations V1–V10 — tables, constraints, indexes, lock triggers, append-only audit tables (Envers and domain actions), notifications, AI drafts and the AI request cap, demo data.
+description: Physical PostgreSQL schema created by the Flyway migrations V1–V11 — tables, constraints, indexes (including the compliance report indexes), lock triggers, append-only audit tables (Envers and domain actions), notifications, AI drafts and the AI request cap, demo data.
 ---
 
 # Database schema
@@ -16,7 +16,9 @@ repository queries and the two `CHECK` constraints are tested (`NotificationRepo
 `ReopenDecisionNoteConstraintTests`; V8 by `AiRequestUsageRepositoryTests` (the upsert) and the AI
 service tests; V9 by `NonBlankTextConstraintTests` (every recreated constraint refuses
 whitespace-only text and no `CHECK` still uses `btrim`); V10 through the AI review flow
-(`IncidentDraftFlowTests`, `IncidentDraftHttpFlowTests`) and `NotificationConstraintTests`.
+(`IncidentDraftFlowTests`, `IncidentDraftHttpFlowTests`) and `NotificationConstraintTests`; V11
+(indexes only) by the compliance report tests and the `EXPLAIN` plans in
+[Performance](../performance.md#2-composite-index-for-the-compliance-report).
 The JPA entities and the Envers mappings are checked by Hibernate against this schema at startup
 (`ddl-auto=validate`). `incident_draft` is mapped by the `IncidentDraft` entity since M3 week 11;
 `ai_request_usage` has no entity on purpose (one atomic upsert through `JdbcClient`, see below).
@@ -40,8 +42,9 @@ Related pages: [domain model](./domain-model.md) (entities, roles, state machine
 | `V8__ai_draft_reason_and_request_usage.sql` | `incident_draft.rationale` and `manual_input_reason` (+ `ck_incident_draft_manual_input_reason`, `ck_incident_draft_manual_input`, index `ix_incident_draft_status`); table `ai_request_usage` (request cap). Fills the reason of the one `NEEDS_MANUAL_INPUT` seed draft. |
 | `V9__non_blank_text_checks.sql` | Recreates five "not blank" `CHECK`s with `~ '\S'` instead of `btrim(...) <> ''` (same names); data fix for rows the new rules would refuse ([Non-blank text](#non-blank-text-v9)). |
 | `V10__ai_draft_review_actions_and_notification.sql` | Only `CHECK` values: `ck_domain_action_action` (+ `INCIDENT_CREATED_FROM_DRAFT`, `INCIDENT_DRAFT_UPDATED`, `_REJECTED`, `_ACCEPTED`), `ck_domain_action_entity_type` (+ `INCIDENT_DRAFT`), `ck_notification_type` (+ `AI_DRAFT_CREATED`). |
+| `V11__compliance_indexes.sql` | Indexes for the compliance report (AR3): `ix_incident_site_occurred_at`, `ix_incident_occurred_at`, `ix_daily_log_log_date`; drops `ix_incident_site` ([Indexes for the compliance report](#indexes-for-the-compliance-report-v11)). |
 
-Committed migrations are never edited; a change to the schema is a new `V11__...` file. V9 and
+Committed migrations are never edited; a change to the schema is a new file; the next one is `V12__...`. V9 and
 V10 change constraints of earlier migrations by dropping and adding them again with the same
 name, inside the migration's transaction.
 
@@ -276,7 +279,7 @@ cannot look at another table.
 |---|---|---|---|
 | `id` | `bigint` identity | NN | PK |
 | `site_id` | `bigint` | NN | `fk_daily_log_site` → `site(id)`; covered by `uk_daily_log_site_date` |
-| `log_date` | `date` | NN | `uk_daily_log_site_date (site_id, log_date)`: one log per site and day |
+| `log_date` | `date` | NN | `uk_daily_log_site_date (site_id, log_date)`: one log per site and day; index `ix_daily_log_log_date` (V11) |
 | `status` | `varchar(20)` | NN | default `'DRAFT'`; `ck_daily_log_status`: `DRAFT`, `SIGNED_OFF`, `REOPENED` |
 | `revision` | `integer` | NN | default `0`; `ck_daily_log_revision`: `>= 0`; +1 on each approved reopen |
 | `weather` | `varchar(20)` | null | `ck_daily_log_weather`: `SUNNY`, `CLOUDY`, `RAIN`, `SNOW`, `WIND`, `FOG` |
@@ -320,9 +323,9 @@ Trigger `trg_crew_assignment_lock` (V3).
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | `id` | `bigint` identity | NN | PK |
-| `site_id` | `bigint` | NN | `fk_incident_site` → `site(id)`; index `ix_incident_site` |
+| `site_id` | `bigint` | NN | `fk_incident_site` → `site(id)`; covered by `ix_incident_site_occurred_at (site_id, occurred_at)` (V11, replaces `ix_incident_site` of V3) |
 | `daily_log_id` | `bigint` | null | `fk_incident_daily_log` → `daily_log(id)`; index `ix_incident_daily_log`; optional relation |
-| `occurred_at` | `timestamptz` | NN | |
+| `occurred_at` | `timestamptz` | NN | index `ix_incident_occurred_at` (V11) |
 | `title` | `varchar(200)` | NN | |
 | `description` | `text` | NN | |
 | `severity` | `varchar(10)` | NN | `ck_incident_severity`: `LOW`, `MEDIUM`, `HIGH`, `CRITICAL` |
@@ -496,6 +499,32 @@ One row per call of a service method annotated with `@AuditedAction`
 
 `revinfo`, `daily_log_aud`, `work_entry_aud`, `crew_assignment_aud`: described in
 [Audit tables (Envers)](#audit-tables-envers).
+
+## Indexes for the compliance report (V11)
+
+The compliance report ([Architecture — AR3](./overview.md#16-ar3-compliance-report)) filters by a
+period (30 days by default, at most 366) and optionally by one site. Before V11 `incident` had only
+`(site_id)` and `daily_log` only `(site_id, log_date)`: for one site every incident of the site was
+read and the period applied as a row filter; for every site `incident` and `daily_log` were read
+in full (sequential scan).
+
+| Index | Columns | Serves |
+|---|---|---|
+| `ix_incident_site_occurred_at` | `incident (site_id, occurred_at)` | One site and a period: equality on `site_id`, then the range on `occurred_at`. Also the incident list of a site and the foreign key. |
+| `ix_incident_occurred_at` | `incident (occurred_at)` | Every site and a period: the composite index above cannot serve a range on its second column. |
+| `ix_daily_log_log_date` | `daily_log (log_date)` | Daily log counters of every site for a period; one site keeps using `uk_daily_log_site_date`. |
+
+- **Dropped:** `ix_incident_site (site_id)` (V3). `site_id` is the leading column of
+  `ix_incident_site_occurred_at`, which serves every query the old index served; keeping both
+  only costs writes and space.
+- **Evaluated and rejected:** `corrective_action (incident_id, status, due_date) INCLUDE
+  (completed_at, id)`. The join already uses `ix_corrective_action_incident` (about three actions
+  per incident); the covering index gave an index-only scan but no measurable gain on the dataset,
+  and it did not change the plan of the all-sites query.
+
+The incident and corrective action queries of the report are written once for one site and once
+for every site, so the site index is used even under a generic plan. Plans and numbers before and
+after: [Performance — section 2](../performance.md#2-composite-index-for-the-compliance-report).
 
 ## Integrity rules in the database
 

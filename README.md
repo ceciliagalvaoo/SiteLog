@@ -55,15 +55,15 @@ Domain model, roles and state machines: [`docs/architecture/domain-model.md`](do
 |---|---|---|---|
 | M1 | week 4 (delivered week 5, 2026-11-01) | Domain model, ADR-0001, empty project running with PostgreSQL in Docker, CI, low-fi wireframes, hosting and AI provider chosen | Done |
 | M2 | week 8 (2026-11-22) | Architecture and database design, migrations + seed, parent-child CRUD on screens, hi-fi prototype and component set | Implemented; checkpoint 2026-11-22 |
-| M3 | week 11 (2026-12-13) | Security with all roles, REST API + OpenAPI, audited reopen and severity workflow, AI feature behind a port with stub + evaluation cases, first deployment | In progress. Week 9 done: login, roles and method-level authorization, user administration and password change, production profile, Dockerfile, Render Blueprint, app + database in Docker Compose, first deployment on Render + Supabase. Week 10 done early (24–25 Nov 2026, during the calendar week of week 9): REST API with OpenAPI and ProblemDetail, audited reopen (AR1) with revision history, incident severity workflow (AR2) with corrective actions, domain action aspect, notifications for reopen requests and high-severity incidents (migration V7). Week 11 done early (29 Nov – 1 Dec 2026): AI incident draft behind the `IncidentDraftExtractor` port with Anthropic Claude (Spring AI 2.0.3, profile `ai`) and a deterministic stub, output validation, per-user daily request cap (V8), supervisor review that creates the signed incident (V10), non-blank constraints with `~ '\S'` (V9), session expiry when an admin deactivates a user or changes the role, ADR-0002, eight AI evaluation cases prepared (real outputs pending). |
-| M4 | week 14 (2027-01-03) | Compliance report, test coverage, i18n (en/hr), scheduled jobs, performance measurement, final deployment | Planned |
+| M3 | week 11 (2026-12-13) | Security with all roles, REST API + OpenAPI, audited reopen and severity workflow, AI feature behind a port with stub + evaluation cases, first deployment | In progress. Week 9 done: login, roles and method-level authorization, user administration and password change, production profile, Dockerfile, Render Blueprint, app + database in Docker Compose, first deployment on Render + Supabase. Week 10 done early (24–25 Nov 2026, during the calendar week of week 9): REST API with OpenAPI and ProblemDetail, audited reopen (AR1) with revision history, incident severity workflow (AR2) with corrective actions, domain action aspect, notifications for reopen requests and high-severity incidents (migration V7). Week 11 done early (29 Nov – 1 Dec 2026): AI incident draft behind the `IncidentDraftExtractor` port with Anthropic Claude (Spring AI 2.0.3, profile `ai`) and a deterministic stub, output validation, per-user daily request cap (V8), supervisor review that creates the signed incident (V10), non-blank constraints with `~ '\S'` (V9), session expiry when an admin deactivates a user or changes the role, ADR-0002, eight AI evaluation cases run against the real model (6 Pass, 1 Partial, 1 Fail), Claude enabled in production. |
+| M4 | week 14 (2027-01-03) | Compliance report, test coverage, i18n (en/hr), scheduled jobs, performance measurement, final deployment | In progress. Week 12 done early (2 Dec 2026): compliance report (AR3) on screens and REST, N+1 measurements on the daily log and incident detail, composite indexes for the report (V11), prompt v2 for the AI draft with evaluation cases 9–10. |
 | Final | week 15 (2027-01-10) | Everything, including the 10-minute video | Planned |
 
-What exists today (M1, M2 and M3):
+What exists today (M1, M2, M3 and M4 week 12):
 
-- Flyway migrations `V1`–`V10`: domain tables with constraints, lock triggers for signed-off
+- Flyway migrations `V1`–`V11`: domain tables with constraints, lock triggers for signed-off
   daily logs, append-only audit tables (Envers and `domain_action`), notifications, AI drafts and
-  the AI request counter, and demo data
+  the AI request counter, demo data, and the indexes of the compliance report
   ([database schema](docs/architecture/database.md)). Hibernate runs with `ddl-auto=validate`.
 - JPA entities for the whole model; Hibernate Envers audits
   `DailyLog`, `WorkEntry` and `CrewAssignment` with the user in `revinfo`
@@ -87,6 +87,13 @@ What exists today (M1, M2 and M3):
     reported incident without actions.
   - **Corrective actions** (on the incident detail): add, edit, delete (Safety Supervisor), *mark
     as done* (Safety Supervisor or the assignee).
+  - **Compliance report** (AR3) `/reports/compliance` (every site, or one with the *Site*
+    filter) and the site's *Compliance* tab `/sites/{id}/compliance`: daily log compliance
+    (expected working days, recorded, signed off, days without a log), incidents by severity,
+    category and status, corrective actions with the share closed on time, and the action table
+    (*All / Open / Done / Overdue*). Period defaults to the last 30 days, at most 366 days. Every
+    role reads it; *Export report* downloads the JSON of the REST endpoint
+    ([Architecture — AR3](docs/architecture/overview.md#16-ar3-compliance-report)).
   - **Crews** `/crews`: list, create, edit, deactivate, delete only if never used.
   - **Notifications** `/notifications` and the bell in the top bar: unread counter, mark as read.
     Created for every active Safety Supervisor when a reopen is requested and when a `HIGH` /
@@ -104,7 +111,7 @@ What exists today (M1, M2 and M3):
   refuses the call anyway (403). Details: [Architecture — Security](docs/architecture/overview.md#8-security)
   and the [permission matrix](docs/architecture/domain-model.md#permissions).
 - **REST API** `/api/v1` for sites, daily logs, work entries, crew assignments, incidents,
-  corrective actions, reopen requests and revisions, with OpenAPI / Swagger UI and RFC 9457
+  corrective actions, reopen requests, revisions, AI drafts and the compliance report, with OpenAPI / Swagger UI and RFC 9457
   `ProblemDetail` errors (see [REST API](#rest-api)).
 - **Audit trail** in three layers: reopen requests (why, who decided), Hibernate Envers (what
   changed, before / after) and the `@AuditedAction` aspect, which records sign-off, reopen
@@ -207,6 +214,7 @@ use the same credentials. Flyway creates the schema and the demo data on the fir
 | http://localhost:8080/incidents | Incidents of all sites (filters: status, severity) |
 | http://localhost:8080/reopen-requests | Pending reopen requests (Safety Supervisor only) |
 | http://localhost:8080/assisted-reporting | Shift note → AI incident draft (site manager); review queue at `/assisted-reporting/drafts` (safety supervisor signs or rejects) |
+| http://localhost:8080/reports/compliance | Compliance report (AR3), every role; a site's report at `/sites/{id}/compliance` |
 | http://localhost:8080/crews | Crews |
 | http://localhost:8080/notifications | Notifications |
 | http://localhost:8080/profile | My profile: name, language, password |
@@ -214,6 +222,7 @@ use the same credentials. Flyway creates the schema and the demo data on the fir
 | http://localhost:8080/swagger-ui.html | Swagger UI of the REST API (signed-in users only) |
 | http://localhost:8080/v3/api-docs | OpenAPI document (JSON, signed-in users only) |
 | http://localhost:8080/api/v1/incident-drafts | REST: `POST` shift note → draft (201, 429 over the cap), `GET` list / `{id}` / `usage`; supervisor `PUT {id}`, `POST {id}/reject`, `POST {id}/accept` (201, Location of the incident) |
+| http://localhost:8080/api/v1/reports/compliance | REST: compliance report (`siteId`, `from`, `to`); action table at `/api/v1/reports/compliance/corrective-actions` (`status`, paged) |
 | http://localhost:8080/actuator/health | Health check (public) |
 | `?lang=hr` / `?lang=en` on any page | Switch the language (kept in a cookie) |
 
@@ -385,7 +394,7 @@ the account's preferred language.
 | `SITE_MANAGER` | `manager@sitelog.test` | `ZG-01`, `ZG-02` | **Only on ZG-01 and ZG-02:** create, edit and delete draft or reopened daily logs, work entries and crew rows; sign off logs; request a reopen; report incidents, edit them while reported, move `LOW` / `MEDIUM` incidents through review, sign-off and close, delete a reported incident without actions. Marks as done the corrective actions assigned to them. Reads every site. |
 | `SITE_MANAGER` | `manager.split@sitelog.test` | `ST-01` | The same on ST-01 only; a write on ZG-01 or ZG-02 answers 403 (shows the own-sites rule). |
 | `SAFETY_SUPERVISOR` | `supervisor@sitelog.test` | — (acts on every site) | Approves or rejects reopen requests (queue `/reopen-requests`); reviews, signs off and closes incidents of any severity (the only role for `HIGH` / `CRITICAL`) and edits them until sign-off; manages corrective actions. Receives the reopen and high-severity notifications. Reads everything. |
-| `INSPECTOR` | `inspector@sitelog.test` | — | Reads everything (including the revision history and the API); writes nothing. |
+| `INSPECTOR` | `inspector@sitelog.test` | — | Reads everything (including the revision history, the compliance report and the API); writes nothing. |
 
 Every account can read its notifications and change its own name, language and password
 (`/profile`; current password required, new one at least 12 characters and at most 72 bytes). The full matrix
@@ -407,7 +416,7 @@ What else the seed contains: [Database schema — Demo data](docs/architecture/d
 | ADR-0003 Reopen audit trail (Hibernate Envers) | [`docs/adr/0003-reopen-audit-trail.md`](docs/adr/0003-reopen-audit-trail.md) |
 | Wireframes and review | [`docs/design/wireframes.md`](docs/design/wireframes.md) |
 | Hi-fi prototype and design rationale | [`docs/prototype.pdf`](docs/prototype.pdf) · [`docs/design-rationale.md`](docs/design-rationale.md) |
-| Performance (N+1 on the daily log list) | [`docs/performance.md`](docs/performance.md) |
+| Performance (N+1 on the daily log list and detail, incident detail; composite indexes for the compliance report) | [`docs/performance.md`](docs/performance.md) |
 | AI usage log | [`docs/ai-usage.md`](docs/ai-usage.md) |
 | Deployment (Render + Supabase, env vars, redeploy, cold start) | [`docs/operations/deployment.md`](docs/operations/deployment.md) |
 
@@ -418,13 +427,14 @@ The site is live at https://ceciliagalvaoo.github.io/SiteLog/. It is deployed by
 ```
 .
 ├── src/main/java/hr/algebra/sitelog/   application code by feature: site, crew, dailylog, incident,
-│                                       notification, user (+ user/security: login), audit (aspect);
+│                                       notification, user (+ user/security: login), audit (aspect), ai,
+│                                       report (compliance, AR3);
 │                                       api/ (REST /api/v1); common/ and config/
 ├── src/main/resources/
 │   ├── application.yml                 shared settings (HikariCP, ddl-auto=validate, Envers, actuator, springdoc)
 │   ├── application-dev.yml             local PostgreSQL from .env
 │   ├── application-prod.yml            Render + Supabase, all values from environment variables
-│   ├── db/migration/                   Flyway migrations V1–V10 (schema, triggers, audit, seed, notifications, domain actions, AI drafts)
+│   ├── db/migration/                   Flyway migrations V1–V11 (schema, triggers, audit, seed, notifications, domain actions, AI drafts, report indexes)
 │   ├── templates/                      Thymeleaf screens, fragments/, error/
 │   ├── static/                         css/app.css, img/icons.svg, js/app.js
 │   └── messages.properties, messages_hr.properties   UI texts (en, hr)
@@ -483,20 +493,20 @@ is cosmetic: the services refuse the same calls with 403.
 | 12 Mobile 390 – Sites list | `site/list.html` | Same template; cards in one column below 640 px. |
 | 13 Mobile 390 – Daily logs as cards | `site/detail.html` (`?tab=logs`) | The same table becomes cards (date block, date, weather · entries, status chip) through CSS. The status filter pills are not implemented: one log per day keeps the list short, it is paged and sorted by date, and each card carries its status chip. |
 | 14 Mobile 390 – New daily log form, sticky Save | `dailylog/form.html` | One column; the *Log summary* card turns into the sticky bar with the work entry count and *Save daily log*. Crew rows stack Crew / Hours + Workers / Task as drawn. |
-| 15 Incidents – Incidents list | `incident/list.html` (`/incidents`) | Same columns and chips; the row title links the whole row, the sub-line shows site code and reporter (there is no incident number such as INC-1042). Filters are *Status* and *Severity* (GET, kept by the pager) instead of search and site: the AR2 questions are "what is open" and "what is serious". The KPI strip is left to the compliance report (AR3, M4). *Report incident* is on the site's list only, because an incident belongs to the site it is reported from. Below 640 px the table becomes cards. |
+| 15 Incidents – Incidents list | `incident/list.html` (`/incidents`) | Same columns and chips; the row title links the whole row, the sub-line shows site code and reporter (there is no incident number such as INC-1042). Filters are *Status* and *Severity* (GET, kept by the pager) instead of search and site: the AR2 questions are "what is open" and "what is serious". The KPI strip is left to the compliance report (AR3, frame 27). *Report incident* is on the site's list only, because an incident belongs to the site it is reported from. Below 640 px the table becomes cards. |
 | 16–18 Report incident – Low, High, High with errors | `incident/form.html` | One template for new and edit. The *Investigation* section is always present: grey and optional for Low / Medium, amber "Investigation required" with `*` markers for High / Critical. The server renders the state from the submitted severity; `app.js` only switches it while the select changes. Errors as drawn (title, occurred at, description, root cause, witnesses, treatment, "Select Yes or No"). *Site* is read-only (from the URL), *Authority notified?* is a Yes / No segmented control instead of a select, affected crews are checkbox chips. *Cancel* added. |
 | 19 Incidents – Incident detail with corrective actions | `incident/detail.html` | Same summary strip, *What happened*, *Investigation*, *Corrective actions* and *Status timeline*. Only the next valid action is rendered (Start review → Sign off → Close) and only for a role that may do it; *Sign off* stays visible but disabled while AR2 fields are missing, and an amber notice lists them (each one is also marked "Missing" in the investigation card). *Close* is disabled while an action is open, with the reason. A *Timeline* card lists every recorded action (aspect, `@AuditedAction`). *Delete incident* (Site Manager, reported and without actions) asks for confirmation. *Mark as done* for the supervisor and the assignee; *Edit* / *Remove* for the supervisor. |
 | 20–21 Add corrective action modal (+ errors) | `correctiveaction/form.html` | Drawn as its own page with the modal's card (icon, eyebrow, title, subtitle, *Cancel* / *Add action*): the form needs the assignee list and must show its errors after the POST without JavaScript. Same page for *Edit corrective action*. Safety Supervisor only. |
 | 22–26 Assisted reporting (idle, loading, draft, manual input, unavailable) | `ai/shift-note.html` (+ `fragments/flash :: banner`, `static/js/app.js`) | Same two steps, *Human review required* banner (no ×: the rule stays visible) and amber *Needs supervisor signature* notice. The proposal sits in a lavender **AI suggestion** box with the model's rationale, so it never looks like a signed record. Step 1 adds the *Site* select and the daily AI usage instead of "processed securely" (the note is sent to the AI provider); when the cap is used up *Analyse note* is disabled with a notice. Loading: spinner and skeleton are shown by `app.js` (`aria-busy`), the button is disabled against double requests; without JS the form just submits. A draft has its own URL; the editable review panel is rendered only for the Safety Supervisor on an open draft (others see it read-only); *Edit* became *Save draft*; the panel adds *Incident to create* (pre-filled from the note) and the incident form's Investigation section, required for High / Critical (AR2). Frame 25: "could not extract this field" under each missing value, but *Sign* stays enabled and the server lists every missing field. Frame 26: reason + *Open the manual incident form →* for the manager of the draft's site; the supervisor gets the empty review form. Accepted / rejected drafts show a notice and the read-only values. |
 | — Incident drafts (no frame) | `ai/drafts.html` | Built from the incidents list (p. 15): note excerpt with site and author, written, proposed severity, category, status chip; whole row is the link; open drafts by default with a status filter; empty state; cards below 640 px. *Assisted reporting* in the menu opens this review queue for every role except the Site Manager, who gets the shift note form. |
-| 27 Compliance report | `report/compliance.html` | M3/M4 (AR3). |
+| 27 Compliance report | `report/compliance.html` (`/reports/compliance`) | Same filter card, four KPI cards (severity bars, categories, corrective actions, *Closed on time* "5 of 6 actions" counting actions) and the corrective action table with *All / Open / Done / Overdue* segments. Added: the applied period under the filter (empty dates = last 30 days), an *Incidents by status* strip, a *Daily logs* card (expected working days, recorded, signed off, awaiting sign-off, corrected after sign-off, days without a log) with a per-site table and an *All sites* total, the site code under the incident, "Closed …, on time / late" under a *Done* chip, a pager. Incident shown as `INC-{id} · title`; severity bars show the share of the period's incidents. *Export report* downloads the JSON of `GET /api/v1/reports/compliance` with the same applied filter (no separate export endpoint). Invalid period: error on the date field and a summary, no figures. Every role reads it; no action buttons. Below 640 px one column and both tables as cards. |
 | 28 Sites – Sites list | `site/list.html` | Card statistics (daily logs, open incidents, city) replaced by *Site manager*, *Started*, *End date*: counts per card would cost queries per site and are shown on the site overview; there is no city field. *Project status* offers All / Active / Finished (derived from the end date, there is no status column); search matches code or name. |
 | 29 Sites – Site detail – overview | `site/detail.html` | KPI captions say what is counted ("Draft or reopened logs", "Open or overdue") instead of illustrative values; a *Site details* card shows code, manager, dates and description; *Delete site* added (see the modal row). |
 | 30 Sites – Site settings | `site/form.html` | Same template as New site (`siteId` set); required fields are marked with `*`. |
 | 31 Site detail – daily logs list | `site/detail.html` (`?tab=logs`) | Columns Date, Weather, Work entries, Crews, Crew hours, Status come from one aggregate query (no N+1). "Workers" and "Created by" are not columns of that query; search and month filter replaced by paging. |
 | 31b Site detail – daily logs empty | `site/detail.html` + `fragments/table-row :: emptyState` | Same title and text, plus the *New daily log* button in the empty state. |
 | 32 Site detail – incidents | `incident/list.html` (`/sites/{id}/incidents`) | The *Incidents* tab links to the site's incident list, which repeats the site header and tab bar with *Incidents* current; the count is the number of incidents in the list. KPI strip and search as on p. 15. `?tab=incidents` still answers with a link to the list. |
-| 33 Site detail – compliance | `site/detail.html` (`?tab=compliance`) | Empty state with the number of open corrective actions; the report arrives in M3/M4. |
+| 33 Site detail – compliance | `report/compliance.html` (`/sites/{id}/compliance`) | Same template with the site header, breadcrumbs and tab bar (*Compliance* current); no *Site* select; the export carries `siteId`; the *Daily logs* card shows the site's figures without the per-site table. Tab counts of the frame omitted (one more query per page). `?tab=compliance` redirects here. |
 | 34 Sites – New site form | `site/form.html` | Error summary (Flash component) when the form has errors; the end date error is shown on *End date*. |
 | 35 Account – My profile (user menu open) | `user/profile.html` + `fragments/navbar :: userMenu` | Identity card shows e-mail and managed sites instead of *Last sign-in* (not stored). The e-mail is read-only: it is the login and only the Admin changes it. Language is the segmented control (English / Croatian) and applies at once. A *Change password* card is added below, with its own errors (current password wrong, too short, confirmation mismatch); passwords are never sent back to the browser. |
 | 36 Administration – Users list | `user/list.html` | *Role* and *Status* filter selects replaced by a text search (name or e-mail) and sortable *Name*, *E-mail* and *Status* columns. *Assigned sites* column omitted (one more query per row; the sites are on the user page); *Language* column added. Admin only. |

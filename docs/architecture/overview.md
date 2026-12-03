@@ -88,7 +88,7 @@ flowchart LR
 
 Base package `hr.algebra.sitelog`, split **by feature**, each feature split **by layer**
 (`domain`, `repository`, `service`, `web`). The diagram shows the packages that exist today
-(solid) and the ones planned for M3–M4 (dashed).
+(solid) and the ones still planned (dashed).
 
 ```mermaid
 flowchart TB
@@ -130,8 +130,9 @@ flowchart TB
         config["config<br/>SecurityConfig, MethodSecurityConfig,<br/>AuditConfig, WebConfig (locale)"]
     end
 
+    report["report<br/>ComplianceReportService,<br/>ComplianceReportRepository (aggregate<br/>queries into records), screens"]
+
     subgraph planned["planned"]
-        report["report: compliance, AR3 (M4)"]:::planned
         jobs["scheduled jobs + ShedLock (M4)"]:::planned
     end
 
@@ -139,6 +140,7 @@ flowchart TB
     api --> incident
     api --> site
     api --> ai_service
+    api --> report
     ai_service -->|"accept: createSignedOffFromDraft"| incident
     ai_service --> notification
     audit -.-> ai_service
@@ -172,9 +174,9 @@ flowchart TB
 | `incident` | `Incident`, `CorrectiveAction`, enums, repositories; `IncidentStatsService` (open incident counter in the sidebar); `IncidentService` (report, edit, start review, sign-off, close, delete), `CorrectiveActionService`, `IncidentAccess` (`@incidentAccess` bean of the record-level rules), `IncidentRules` (AR2 field check, version check); `IncidentController`, `CorrectiveActionController` and their forms. | M2 (entities); M3 week 10 (workflow and screens). |
 | `notification` | `Notification` entity, bell data, list page, *mark as read*, *mark all as read*, *open*; `NotificationPublisher` (creates notifications as message key + arguments); `MessageArgsConverter` (`body_args` column). | M2 (reading); M3 week 10 (producers, [section 14](#14-notifications)). |
 | `audit` | `aspect`: `@AuditedAction`, `DomainActionAspect`. `domain`: `DomainAction`, `DomainActionType`, `ActionOutcome`, `AuditedEntityType`. `service`: `DomainActionRecorder` (writes the row), `DomainActionService` (timeline of one record). | M3 week 10 ([section 13](#13-domain-action-aspect)). |
-| `api` | One package for the REST API, split by resource: `api.site`, `api.dailylog`, `api.incident`, `api.reopen`, `api.ai` (controllers, request and response records; `api.ai` holds `IncidentDraftApiController`); `api.common` (`ApiPaging`, `PageResponse`); `api.error` (`ApiExceptionHandler`, `FieldViolation`); `api.security` (`CsrfTokenController`, `ApiSecurityHandlers`: 401/403 and expired session as ProblemDetail); `api.docs` (`OpenApiConfig`, example bodies). | M3 week 10 ([section 10](#10-rest-api)); `api.ai` M3 week 11. |
+| `api` | One package for the REST API, split by resource: `api.site`, `api.dailylog`, `api.incident`, `api.reopen`, `api.ai`, `api.report` (controllers, request and response records; `api.ai` holds `IncidentDraftApiController`, `api.report` holds `ComplianceReportApiController`); `api.common` (`ApiPaging`, `PageResponse`); `api.error` (`ApiExceptionHandler`, `FieldViolation`); `api.security` (`CsrfTokenController`, `ApiSecurityHandlers`: 401/403 and expired session as ProblemDetail); `api.docs` (`OpenApiConfig`, example bodies). | M3 week 10 ([section 10](#10-rest-api)); `api.ai` M3 week 11; `api.report` M4 week 12. |
 | `ai` | `domain`: `IncidentDraft` (entity of `incident_draft`), `IncidentDraftStatus`, `ManualInputReason`, `CrewNamesConverter`. `service`: port `IncidentDraftExtractor` with `IncidentDraftProposal` / `ProposedCategory`, `IncidentDraftProposalValidator`, `IncidentDraftService` (create from shift note, read, list, usage), `IncidentDraftReviewService` (update, reject, accept), `AiRequestCap`. `adapter`: `AnthropicIncidentDraftExtractor` (`ai`), `StubIncidentDraftExtractor` (`!ai`). `repository`: `IncidentDraftRepository` (`FOR UPDATE` for the review), `AiRequestUsageRepository` (`JdbcClient` upsert). `config`: `AiConfig`, `AiProperties`. `web`: `AssistedReportingController` (`/assisted-reporting`), `ShiftNoteForm`, `DraftReviewForm`. | M3 week 11 ([section 15](#15-ai-incident-drafts)). |
-| `report` | Compliance report per site and period (AR3). | M4. |
+| `report` | Compliance report per site and period (AR3). `repository`: `ComplianceReportRepository` (aggregate JPQL queries with constructor expressions) and its records `SiteLogCounts`, `IncidentCount`, `CorrectiveActionCounts`, `ComplianceActionRow`, `ReportSiteOption`. `service`: `ComplianceReportService`, `CompliancePeriod` (defaults, limits, working days), `InvalidReportPeriodException`, `ActionFilter` and the view records (`ComplianceReport`, `LogCompliance`, `SiteLogCompliance`, `IncidentSummary`, `ActionSummary`, `CategoryCount`, `ComplianceActionItem`, `ReportSite`). `web`: `ComplianceReportController`, `ComplianceFilterForm`. | M4 week 12 ([section 16](#16-ar3-compliance-report)). |
 | Scheduled jobs | Overdue corrective actions, unsigned log reminder; lock strategy in ADR-0004. | M4. |
 
 ## 4. Layering rules
@@ -337,8 +339,8 @@ Status: implemented in M2 for sign-off and child edits — version check in the 
 (`DailyLogRules.requireVersion`), `OPTIMISTIC_FORCE_INCREMENT` (`findForChildUpdateById`),
 triggers, 409 page. The stale-version and lock cases are tested against PostgreSQL in `DailyLogAggregateFlowTests`
 (`childChangeBumpsTheLogVersionAndAStaleVersionIsRefused`, `signOffLocksTheLogAndItsChildren`).
-The reopen workflow is implemented (M3 week 10); a test with two threads signing off at the
-same time is M4.
+The reopen workflow is implemented (M3 week 10); `ConcurrentDecisionTests` (M3 week 11) signs
+off and decides reopen requests from two threads at the same time.
 
 ### 6.3 Shift note → AI draft → supervisor review
 
@@ -566,6 +568,7 @@ Base path `/api/v1`. The full list with request and response schemas is the Open
 | Corrective actions | `GET` / `POST /incidents/{incidentId}/corrective-actions`, `GET` / `PUT` / `DELETE .../corrective-actions/{id}`, `POST .../corrective-actions/{id}/done` |
 | Reopen requests | `GET` / `POST /daily-logs/{id}/reopen-requests`, `GET .../reopen-requests/{requestId}`, `POST .../{requestId}/approve`, `POST .../{requestId}/reject`; supervisor queue `GET /reopen-requests` |
 | Revisions | `GET /daily-logs/{id}/revisions` (Envers history with before/after) |
+| Compliance report (AR3) | `GET /reports/compliance` (filter `siteId`, `from`, `to`), `GET /reports/compliance/corrective-actions` (paged, `status` = `ALL` / `OPEN` / `DONE` / `OVERDUE`) — [section 16](#16-ar3-compliance-report) |
 | Incident drafts (AI) | `POST /incident-drafts` (shift note → draft, 201 + `Location` of the draft), `GET /incident-drafts` (paged; open drafts by default, filter `siteId`, `status`), `GET /incident-drafts/usage`, `GET /incident-drafts/{id}`; supervisor review `PUT /incident-drafts/{id}`, `POST .../{id}/reject`, `POST .../{id}/accept` (201 + `Location` of the **incident**) — [section 15](#15-ai-incident-drafts) |
 | CSRF token | `GET /csrf` (public) |
 
@@ -887,3 +890,85 @@ Tests (stub or fake extractor only): `IncidentDraftProposalValidatorTests`,
 `IncidentDraftReviewServiceTests`, `IncidentDraftFlowTests`, `StubIncidentDraftExtractorTests`,
 `AnthropicIncidentDraftExtractorTests`, `AssistedReportingControllerTests`,
 `IncidentDraftApiControllerTests`, `IncidentDraftHttpFlowTests`.
+
+## 16. AR3: compliance report
+
+Implemented in M4 week 12, packages `hr.algebra.sitelog.report` and `api.report`.
+
+### What it shows
+
+For one site or for every site active in the period:
+
+| Block | Figures |
+|---|---|
+| Daily logs | Expected working days, logs recorded, signed off, awaiting sign-off (draft), reopened, corrected after sign-off (`revision > 0`), days without a log. Global report: one row per site plus the *All sites* total. |
+| Incidents | Count by severity, by category and by status for incidents that occurred in the period. |
+| Corrective actions | Actions of the period's incidents: total, open, done, done on time, done late, overdue, and *closed on time* in % (`doneOnTime ÷ done`, empty when nothing is done). |
+| Action table | One page of those actions (incident, site, assignee, due date, status, completion), filtered *All / Open / Done / Overdue* by the status as of today, sortable by `dueDate`, `status`, `description`, `id`. |
+
+The counting rules are in [Domain model — Compliance report](./domain-model.md#compliance-report-ar3).
+
+### Queries
+
+`ComplianceReportRepository` only has aggregate JPQL queries with a constructor expression into
+a record (`select new ...SiteLogCounts(...)`): the database counts, no entity is loaded, nothing
+is summed row by row in Java. One report is **three statements** whatever the data volume:
+
+| # | Query | Result |
+|---|---|---|
+| 1 | `dailyLogCountsBySite`: `Site left join DailyLog` in the period, grouped by site, `sum(case ...)` per status | `SiteLogCounts` per site (a site without logs still gets a row of zeros) |
+| 2 | `incidentCounts`: incidents in the period grouped by severity, category, status | `IncidentCount` rows (at most 4 × 10 × 4) |
+| 3 | `correctiveActionCounts`: actions joined to the period's incidents, one row of `sum(case ...)` | `CorrectiveActionCounts` |
+
+A page of the action table adds two statements (rows + count). `ComplianceReportQueryCountTests`
+asserts the statement count with Hibernate statistics.
+
+**One site and every site are separate queries** for incidents and corrective actions
+(`...OfSite` with `and i.site.id = :siteId`, `...OfAllSites` without it; a `default` method
+picks one). A single query with `(:siteId is null or i.site.id = :siteId)` cannot use the site
+index once pgJDBC switches to a server-side prepared statement (from the fifth execution) and
+PostgreSQL picks a generic plan, built without knowing whether the parameter is null. Query 1
+keeps the `is null` form: there it only filters the small `site` table, and the join to
+`daily_log` is served by an index in both cases. Measured in
+[Performance — section 2](../performance.md#2-composite-index-for-the-compliance-report).
+
+### Period and time zone
+
+- Dates `from` and `to`, both included. Defaults: `to` = today, `from` = 29 days before `to`
+  (30 days). At most 366 days; `from` after `to` or a longer period → `InvalidReportPeriodException`
+  (400 on the API, field error on the screen, no figures).
+- The sites' time zone is the `Clock` bean (`sitelog.time-zone`, Europe/Zagreb). The period
+  becomes the half-open instant range `[from 00:00, to + 1 day 00:00)` in that zone, so an
+  incident at 23:30 in Zagreb belongs to that day.
+- "On time" compares the completion date in Zagreb with the due date:
+  `cast(function('timezone', :zone, ca.completedAt) as LocalDate) <= ca.dueDate`.
+
+### Screens, REST and permissions
+
+| Entry point | Path | Notes |
+|---|---|---|
+| Screen, every site (Figma 27) | `GET /reports/compliance?siteId=&from=&to=&actions=&page=&sort=` | Sidebar *Compliance*. GET form, no POST. |
+| Screen, one site (Figma 33) | `GET /sites/{id}/compliance` | Site header and tabs; `/sites/{id}?tab=compliance` redirects here. |
+| REST report | `GET /api/v1/reports/compliance?siteId=&from=&to=` | `ComplianceReportResponse`; 400 invalid period, 404 unknown site. |
+| REST action table | `GET /api/v1/reports/compliance/corrective-actions?status=&page=&size=&sort=` | `PageResponse<ComplianceActionResponse>`. |
+
+*Export report* on the screen is a link to the REST report with the applied filter: the
+download is that JSON, there is no separate export endpoint. Screen and API call the same
+`ComplianceReportService`, so the figures are identical.
+
+`ComplianceReportService` is `@PreAuthorize("hasAnyRole('ADMIN', 'SITE_MANAGER',
+'SAFETY_SUPERVISOR', 'INSPECTOR')")`: every role reads the report of every site; the report has
+no write action.
+
+### Performance
+
+The report's indexes (V11: `ix_incident_site_occurred_at`, `ix_incident_occurred_at`,
+`ix_daily_log_log_date`) are described in
+[Database schema — Indexes for the compliance report](./database.md#indexes-for-the-compliance-report-v11).
+`EXPLAIN (ANALYZE, BUFFERS)` before and after on a large dataset (`scripts/perf/`), and the
+N+1 fixes of the daily log and incident detail pages (`IncidentAccess.isAssigneeOf`), are in
+[Performance](../performance.md).
+
+Tests: `ComplianceReportRepositoryTests`, `ComplianceReportServiceTests`,
+`ComplianceReportControllerTests`, `ComplianceReportApiControllerTests`,
+`ComplianceReportQueryCountTests`.

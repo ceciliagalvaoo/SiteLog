@@ -394,15 +394,15 @@ place since M2 (`@Audited` on the aggregate, revision entity `AuditRevision` wit
 
 ## Roles and capabilities
 
-Confirmed on 2026-11-24. Target capabilities of each role; the AI draft is implemented in M3
-week 11, the compliance report follows in M4.
+Confirmed on 2026-11-24. Capabilities of each role; the AI draft is implemented in M3 week 11,
+the compliance report in M4 week 12.
 
 | Role | Can | Cannot |
 |---|---|---|
 | `ADMIN` | Manage sites, crews and users (users are only deactivated, never deleted). Read everything. | Write daily logs, reopen requests, incidents or corrective actions. |
 | `SITE_MANAGER` | On the sites they manage: create, edit and delete daily logs, work entries and crew rows; sign off a log; request a reopen (with reason); report incidents; edit an own-site incident while `REPORTED`; start review, sign off and close `LOW` / `MEDIUM` incidents of the own site; delete a `REPORTED` incident without corrective actions; write shift notes for the AI draft (M3 week 11). Mark as done a corrective action assigned to them. Read every site. | Edit a signed-off log; approve or reject a reopen; move a `HIGH` / `CRITICAL` incident through the workflow or lower its severity; manage corrective actions; accept AI drafts. |
 | `SAFETY_SUPERVISOR` | On every site: approve or reject reopen requests (own queue); start review, sign off and close incidents of any severity (only role for `HIGH` / `CRITICAL`); edit incidents while `REPORTED` or `UNDER_REVIEW`, including lowering a `HIGH` / `CRITICAL` severity; create, edit, assign, mark as done and delete corrective actions; review and accept AI drafts (M3 week 11). Read everything. | Manage users, sites and crews; write daily logs; report incidents. |
-| `INSPECTOR` | Read logs, incidents, revision history; view the compliance report (M4). | Any write operation. |
+| `INSPECTOR` | Read logs, incidents, revision history; view the compliance report. | Any write operation. |
 
 Authorization is enforced on service methods (`@PreAuthorize`), and the Thymeleaf security
 dialect hides actions the current user cannot perform. Hiding is cosmetic; the service check is
@@ -437,6 +437,7 @@ signed-in user.
 | Write a shift note → AI draft (`/assisted-reporting`, `POST /api/v1/incident-drafts`), within the daily cap | no | own sites only | no | no |
 | Read AI drafts and the review queue; own AI usage of the day | yes | yes | yes | yes |
 | Edit, reject or sign an AI draft (signing creates the incident, already signed off) | no | no | yes | no |
+| Read the compliance report of every site or one site (`/reports/compliance`, `/sites/{id}/compliance`, `GET /api/v1/reports/compliance`), including *Export report* | yes | yes, every site | yes | yes |
 | Own profile: name, preferred language, password | yes | yes | yes | yes |
 | Own notifications: read, mark as read | yes | yes | yes | yes |
 
@@ -497,6 +498,25 @@ Implemented in M3 week 11 (`IncidentDraftService`, `IncidentDraftReviewService`;
 | Signing creates the incident already `SIGNED_OFF` by the supervisor, reported by the note's author, with every AR2 rule of report + sign-off; draft `ACCEPTED` in the same transaction. | `IncidentService.createSignedOffFromDraft` (422 for missing `HIGH` / `CRITICAL` fields), `ck_incident_draft_incident`, `uk_incident_draft_incident`. |
 | Every active safety supervisor is told about a new draft. | `NotificationPublisher` (`AI_DRAFT_CREATED`). |
 | The review actions are recorded. | `@AuditedAction` (`INCIDENT_DRAFT_UPDATED`, `_REJECTED`, `_ACCEPTED`, `INCIDENT_CREATED_FROM_DRAFT`). |
+
+### Compliance report (AR3)
+
+Implemented in M4 week 12 (`ComplianceReportService`, `CompliancePeriod`,
+`ComplianceReportRepository`; [Architecture — AR3](./overview.md#16-ar3-compliance-report)).
+The report only reads; every rule below is a counting rule.
+
+| Rule | Where it is applied |
+|---|---|
+| Period: `from` and `to` both included; defaults `to` = today, `from` = 30 days ending on `to`; `from` after `to` or more than 366 days is refused (field error on the screen, 400 on the API). | `CompliancePeriod.resolve` (`InvalidReportPeriodException`). |
+| Days are days in the sites' time zone (Europe/Zagreb): an incident belongs to the period when `occurred_at` is in `[from 00:00, to + 1 day 00:00)` Zagreb time. | `CompliancePeriod.start` / `endExclusive` with the `Clock` zone. |
+| Global report: the sites active at some point of the period (`start_date <= to` and no `end_date` or `end_date >= from`). | `ComplianceReportRepository.dailyLogCountsBySite`. |
+| **Expected daily logs** = working days (Monday to Friday) of the period on which the site is active (from its start date to its end date, if any), not after today. Public holidays are not excluded. | `ComplianceReportService.siteLogs`, `CompliancePeriod.workingDays`. |
+| **Days without a log** = expected days minus the logs written on such days (one log per site and day, so a day is never counted twice). A log on a weekend counts as recorded but does not reduce the missing days. | `ComplianceReportService.siteLogs`, `dailyLogCountsBySite`. |
+| Log figures by status: signed off, awaiting sign-off (`DRAFT`), reopened, corrected after sign-off (`revision > 0`). | `dailyLogCountsBySite`. |
+| **Corrective actions are counted through their incident**: the actions of the incidents that occurred in the period, whatever the action's due date or completion date. | `correctiveActionCounts`, `correctiveActions`. |
+| Status as of today: *open* = `OPEN` with due date today or later; *overdue* = `OVERDUE`, or `OPEN` with the due date passed (the nightly job has not marked it yet); *done* = `DONE`. | Same `case` expressions in the counts and in the *Open / Done / Overdue* filter of the table. |
+| **On time** = `DONE` and the completion date, taken in Zagreb time, is on or before the due date; otherwise *done late*. | `timezone(zone, completed_at)` cast to a date in `ACTION_COUNTS`. |
+| **Closed on time %** = done on time ÷ done (actions, not incidents), rounded; no value when no action is done. | `ActionSummary.of`. |
 
 ### User accounts
 

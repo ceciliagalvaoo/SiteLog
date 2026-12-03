@@ -343,7 +343,7 @@ per screen, is the Figma frame → template table in the README.
 | 19–21 | Incident detail, corrective action modal, with errors | `incident/detail.html`, `correctiveaction/form.html` |
 | 22–26 | Assisted reporting – idle, loading, populated, manual input, unavailable | `ai/shift-note.html` (see [Assisted reporting](#assisted-reporting-frames-2226)) |
 | — | Incident drafts (review queue, no frame) | `ai/drafts.html` |
-| 27, 33 | Compliance report (global and site tab) | `report/compliance.html` |
+| 27, 33 | Compliance report (global and site tab; frame 33 is PDF page 34) | `report/compliance.html` (see [Compliance report](#compliance-report-frames-27-and-33)) |
 | 28 | Sites list | `site/list.html` |
 | 29, 31, 31b | Site detail – overview, daily logs (with data and empty) | `site/detail.html` |
 | 32 | Site detail – incidents | `incident/list.html` (site's list with the site tabs) |
@@ -378,6 +378,26 @@ Contrast of the new pairs (WCAG AA, same method as above): AI suggestion title `
 "could not extract" `#991B1B` on `#FBFAFF` 8.00:1; signature notice title `#8A4B0F` on `#FFF8EC`
 6.43:1 and text `#54625D` 6.06:1. The amber left border (`#D97706`, 3.19:1) is a non-text
 element (3:1 required).
+
+## Compliance report (frames 27 and 33)
+
+One template for both frames: `/reports/compliance` (sidebar *Compliance*, every site or one site
+through the *Site* select) and `/sites/{id}/compliance` (the site's *Compliance* tab, which repeats
+the site header and tab bar). Every role reads it; the page has no action buttons. The filter is a
+GET form, so a report can be bookmarked and the pager and segments keep the period.
+
+| Frame (PDF page) | Template | Deviation from the frame and reason |
+|---|---|---|
+| 27 Compliance report (p. 27) | `report/compliance.html` (`GET /reports/compliance`) | Same header, filter card (Site, From, To, *Apply filters*), four KPI cards (severity bars, categories, corrective actions Open / Done / Overdue, *Closed on time* with "5 of 6 actions" and the purple bar) and the corrective action table with *All / Open / Done / Overdue* segments. **Added:** the applied period under the filter ("1 Oct 2026 – 15 Nov 2026 (46 days)"), because empty dates mean the last 30 days; an *Incidents by status* strip (AR2 workflow); a **Daily logs** card (expected working days, logs recorded, signed off, awaiting sign-off, corrected after sign-off, days without a log) with a per-site table and an *All sites* total, because AR3 is also about log compliance and the frame draws none of it; the site code under the incident on the global page; "Closed 30 Oct 2026, on time / late" under a *Done* chip; a pager. **Changed:** the incident is shown as `INC-{id} · title` (there is no incident number column); severity bars show the share of the period's incidents (count / total), the number beside the bar is the value and the bar is decorative. **Export report** downloads the JSON of the existing REST endpoint `GET /api/v1/reports/compliance` with the same applied filter (`download="compliance-report-…json"`, labelled *JSON*): same service and figures, the browser session authenticates the call, and no new export endpoint is invented; a CSV or PDF export is not built. Empty dates of the frame (dd/mm/yyyy) are filled with the applied period. |
+| 33 Site detail – compliance (p. 34) | `report/compliance.html` (`GET /sites/{id}/compliance`) | Same breadcrumbs, `ST-01 · Safety intelligence` eyebrow, tab bar with *Compliance* current and filter without *Site*. The tab counts of the frame ("Daily logs 18", "Incidents 3") are not repeated here: they would cost one more query per page. The Daily logs card shows the site's figures without the per-site table (it would be one row). The export carries `siteId`. |
+| — Invalid period (no frame) | `report/compliance.html` | "To must be on or after From" / "The period can be at most one year (366 days)" on the date field (`aria-invalid`, `aria-describedby`) and an error summary (*Check the period*) below the filter; no figures and no export while the period is invalid. |
+| — Empty period (no frame) | `report/compliance.html` | Each card keeps its place and says why it is empty: "No incidents in this period.", "No action closed yet" with "–" instead of a percentage, "No site was active in this period.", "No corrective actions match this filter." |
+| — 390 px (no frame) | `report/compliance.html` + `app.css` (M4-01 block) | Filter fields and *Apply filters* in one column, KPI cards stacked, the daily log figures in a 2 × 2 grid, segments in a 2 × 2 grid, both tables as stacked cards (`table--stack`). No horizontal scroll at 390 px (checked in Chromium). |
+
+Contrast of the new pairs (WCAG AA): active segment white on `#167059` 6.01:1, inactive segment
+`#54625D` on `#FBFBFB` 6.2:1; alert figures (overdue, days without log) `#991B1B` on white 8.3:1;
+bar labels `#21312B` on white 13.9:1. The orange severity bars and the purple progress line are
+non-text and decorative: the value is always printed next to them.
 
 ## Clickable flow
 
