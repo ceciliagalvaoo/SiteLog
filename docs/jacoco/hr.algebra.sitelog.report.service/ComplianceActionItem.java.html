@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ComplianceActionItem.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.report.service</a> &gt; <span class="el_source">ComplianceActionItem.java</span></div><h1>ComplianceActionItem.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.report.service;
+
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+
+import hr.algebra.sitelog.incident.domain.CorrectiveActionStatus;
+import hr.algebra.sitelog.report.repository.ComplianceActionRow;
+
+/**
+ * One row of the report's corrective action table (Action, Incident, Assignee, Due date, Status).
+ *
+ * @param status       as of today: an OPEN action past its due date shows as OVERDUE even before
+ *                     the nightly job has marked it
+ * @param assigneeName {@code null} when nobody is assigned
+ * @param completedAt  in the sites' time zone, {@code null} unless DONE
+ * @param onTime       DONE on or before the due date; {@code null} unless DONE
+ */
+<span class="fc" id="L19">public record ComplianceActionItem(Long id, String description, Long incidentId, String incidentTitle, Long siteId,</span>
+		String siteCode, String assigneeName, LocalDate dueDate, CorrectiveActionStatus status,
+		ZonedDateTime completedAt, Boolean onTime) {
+
+	static ComplianceActionItem of(ComplianceActionRow row, LocalDate today, ZoneId zone) {
+<span class="fc bfc" id="L24" title="All 4 branches covered.">		CorrectiveActionStatus status = row.status() == CorrectiveActionStatus.OPEN &amp;&amp; row.dueDate().isBefore(today)</span>
+<span class="fc" id="L25">				? CorrectiveActionStatus.OVERDUE : row.status();</span>
+<span class="fc bfc" id="L26" title="All 2 branches covered.">		ZonedDateTime completedAt = row.completedAt() == null ? null : row.completedAt().atZone(zone);</span>
+<span class="fc bfc" id="L27" title="All 4 branches covered.">		Boolean onTime = completedAt == null ? null : !completedAt.toLocalDate().isAfter(row.dueDate());</span>
+<span class="fc" id="L28">		return new ComplianceActionItem(row.id(), row.description(), row.incidentId(), row.incidentTitle(),</span>
+<span class="fc" id="L29">				row.siteId(), row.siteCode(), row.assigneeName(), row.dueDate(), status, completedAt, onTime);</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

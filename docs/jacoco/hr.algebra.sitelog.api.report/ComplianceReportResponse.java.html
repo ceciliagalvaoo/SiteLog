@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ComplianceReportResponse.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.api.report</a> &gt; <span class="el_source">ComplianceReportResponse.java</span></div><h1>ComplianceReportResponse.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.api.report;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+
+import hr.algebra.sitelog.incident.domain.IncidentCategory;
+import hr.algebra.sitelog.incident.domain.IncidentStatus;
+import hr.algebra.sitelog.incident.domain.Severity;
+import hr.algebra.sitelog.report.service.ActionSummary;
+import hr.algebra.sitelog.report.service.ComplianceReport;
+import hr.algebra.sitelog.report.service.IncidentSummary;
+import hr.algebra.sitelog.report.service.LogCompliance;
+import hr.algebra.sitelog.report.service.ReportSite;
+import hr.algebra.sitelog.report.service.SiteLogCompliance;
+import io.swagger.v3.oas.annotations.media.Schema;
+
+/** The compliance report (AR3) as JSON: the same figures as the screen. */
+@Schema(description = &quot;Compliance report of one site or of every site for a period&quot;)
+<span class="fc" id="L20">public record ComplianceReportResponse(</span>
+		@Schema(nullable = true, description = &quot;The site; null for the report over every site&quot;) SiteRef site,
+		@Schema(description = &quot;First day of the applied period (default: 29 days before 'to')&quot;) LocalDate from,
+		@Schema(description = &quot;Last day of the applied period, included (default: today)&quot;) LocalDate to,
+		@Schema(description = &quot;Days in the period, both ends included&quot;) long days,
+		@Schema(description = &quot;Daily log compliance, added up over the sites&quot;) DailyLogs dailyLogs,
+		@Schema(description = &quot;Daily log compliance per site (one row for a site report)&quot;) List&lt;SiteDailyLogs&gt; sites,
+		Incidents incidents,
+		CorrectiveActions correctiveActions) {
+
+	@Schema(description = &quot;A site&quot;)
+<span class="fc" id="L31">	public record SiteRef(Long id, String code, String name) {</span>
+
+		static SiteRef of(ReportSite site) {
+<span class="fc bfc" id="L34" title="All 2 branches covered.">			return site == null ? null : new SiteRef(site.id(), site.code(), site.name());</span>
+		}
+
+	}
+
+	@Schema(description = &quot;Daily logs of the period&quot;)
+<span class="fc" id="L40">	public record DailyLogs(</span>
+			@Schema(description = &quot;Working days (Monday to Friday) on which the site was active, up to today&quot;)
+			long expectedDays,
+			@Schema(description = &quot;Logs dated in the period&quot;) long total,
+			long signedOff,
+			long draft,
+			@Schema(description = &quot;Reopened and not yet signed off again&quot;) long reopened,
+			@Schema(description = &quot;Corrected at least once after sign-off (revision &gt; 0)&quot;) long revised,
+			@Schema(description = &quot;Expected days without a log&quot;) long daysWithoutLog) {
+
+		static DailyLogs of(LogCompliance logs) {
+<span class="fc" id="L51">			return new DailyLogs(logs.expectedDays(), logs.total(), logs.signedOff(), logs.draft(), logs.reopened(),</span>
+<span class="fc" id="L52">					logs.revised(), logs.daysWithoutLog());</span>
+		}
+
+	}
+
+	@Schema(description = &quot;Daily logs of one site&quot;)
+<span class="fc" id="L58">	public record SiteDailyLogs(SiteRef site, DailyLogs dailyLogs) {</span>
+
+		static SiteDailyLogs of(SiteLogCompliance row) {
+<span class="fc" id="L61">			return new SiteDailyLogs(SiteRef.of(row.site()), DailyLogs.of(row.logs()));</span>
+		}
+
+	}
+
+	@Schema(description = &quot;Incidents that occurred in the period&quot;)
+<span class="fc" id="L67">	public record Incidents(</span>
+			long total,
+			@Schema(description = &quot;REPORTED or UNDER_REVIEW&quot;) long open,
+			@Schema(description = &quot;Every severity, zeros included&quot;) Map&lt;Severity, Long&gt; bySeverity,
+			@Schema(description = &quot;Every workflow status, zeros included&quot;) Map&lt;IncidentStatus, Long&gt; byStatus,
+			@Schema(description = &quot;Categories that occurred, most frequent first&quot;) List&lt;CategoryCount&gt; byCategory) {
+
+		static Incidents of(IncidentSummary incidents) {
+<span class="fc" id="L75">			return new Incidents(incidents.total(), incidents.open(), incidents.bySeverity(), incidents.byStatus(),</span>
+<span class="fc" id="L76">					incidents.byCategory().stream().map(c -&gt; new CategoryCount(c.category(), c.count())).toList());</span>
+		}
+
+	}
+
+	@Schema(description = &quot;Incidents of one category&quot;)
+<span class="fc" id="L82">	public record CategoryCount(IncidentCategory category, long count) {</span>
+	}
+
+	@Schema(description = &quot;Corrective actions of the period's incidents, as of today&quot;)
+<span class="fc" id="L86">	public record CorrectiveActions(</span>
+			long total,
+			@Schema(description = &quot;Not done, due today or later&quot;) long open,
+			long done,
+			@Schema(description = &quot;Done on or before the due date&quot;) long doneOnTime,
+			@Schema(description = &quot;Done after the due date&quot;) long doneLate,
+			@Schema(description = &quot;Not done and past the due date&quot;) long overdue,
+			@Schema(nullable = true, description = &quot;doneOnTime / done in %, rounded; null while nothing is done&quot;)
+			Integer onTimePercent) {
+
+		static CorrectiveActions of(ActionSummary actions) {
+<span class="fc" id="L97">			return new CorrectiveActions(actions.total(), actions.open(), actions.done(), actions.doneOnTime(),</span>
+<span class="fc" id="L98">					actions.doneLate(), actions.overdue(), actions.onTimePercent());</span>
+		}
+
+	}
+
+	static ComplianceReportResponse of(ComplianceReport report) {
+<span class="fc" id="L104">		return new ComplianceReportResponse(SiteRef.of(report.site()), report.period().from(), report.period().to(),</span>
+<span class="fc" id="L105">				report.period().days(), DailyLogs.of(report.logs()),</span>
+<span class="fc" id="L106">				report.sites().stream().map(SiteDailyLogs::of).toList(), Incidents.of(report.incidents()),</span>
+<span class="fc" id="L107">				CorrectiveActions.of(report.actions()));</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

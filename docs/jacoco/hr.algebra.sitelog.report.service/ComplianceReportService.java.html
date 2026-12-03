@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ComplianceReportService.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.report.service</a> &gt; <span class="el_source">ComplianceReportService.java</span></div><h1>ComplianceReportService.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.report.service;
+
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Set;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import hr.algebra.sitelog.common.exception.NotFoundException;
+import hr.algebra.sitelog.report.repository.ComplianceReportRepository;
+import hr.algebra.sitelog.report.repository.ReportSiteOption;
+import hr.algebra.sitelog.report.repository.SiteLogCounts;
+import hr.algebra.sitelog.site.domain.Site;
+
+/**
+ * Compliance report per site and period (AR3): daily log discipline, incidents by severity /
+ * category / status, and corrective actions with the share closed on time.
+ *
+ * &lt;p&gt;Reading only, for every role ({@code hasAnyRole} lists the four on purpose: the INSPECTOR,
+ * who may do nothing else, is the main audience). Every number comes from an aggregate query of
+ * {@link ComplianceReportRepository}; this class only applies the period rules, works out the
+ * expected days of each site and adds the per-site rows up. One report = three SQL statements
+ * whatever the amount of data (proved by {@code ComplianceReportQueryCountTests}).
+ *
+ * &lt;p&gt;Same rules for the screen and {@code GET /api/v1/reports/compliance}: both call this service.
+ */
+@Service
+@Transactional(readOnly = true)
+@PreAuthorize(&quot;hasAnyRole('ADMIN', 'SITE_MANAGER', 'SAFETY_SUPERVISOR', 'INSPECTOR')&quot;)
+public class ComplianceReportService {
+
+	/** Properties the action table can be sorted by. */
+<span class="fc" id="L41">	public static final Set&lt;String&gt; ACTION_SORT = Set.of(&quot;dueDate&quot;, &quot;status&quot;, &quot;description&quot;, &quot;id&quot;);</span>
+
+	/** Earliest due date first; the id keeps the order stable between pages. */
+<span class="fc" id="L44">	public static final Sort DEFAULT_ACTION_SORT = Sort.by(&quot;dueDate&quot;, &quot;id&quot;);</span>
+
+	private final ComplianceReportRepository reports;
+
+	private final Clock clock;
+
+<span class="fc" id="L50">	public ComplianceReportService(ComplianceReportRepository reports, Clock clock) {</span>
+<span class="fc" id="L51">		this.reports = reports;</span>
+<span class="fc" id="L52">		this.clock = clock;</span>
+<span class="fc" id="L53">	}</span>
+
+	/**
+	 * The report of one site ({@code siteId}) or of every site active in the period
+	 * ({@code siteId = null}). Missing dates take the defaults of {@link CompliancePeriod}.
+	 *
+	 * @throws InvalidReportPeriodException {@code from} after {@code to}, or more than a year
+	 * @throws NotFoundException            no site with this id
+	 */
+	public ComplianceReport report(Long siteId, LocalDate from, LocalDate to) {
+<span class="fc" id="L63">		LocalDate today = LocalDate.now(clock);</span>
+<span class="fc" id="L64">		ZoneId zone = clock.getZone();</span>
+<span class="fc" id="L65">		CompliancePeriod period = CompliancePeriod.resolve(from, to, today);</span>
+
+<span class="fc" id="L67">		List&lt;SiteLogCounts&gt; rows = reports.dailyLogCountsBySite(siteId, period.from(), period.to(), today);</span>
+<span class="fc bfc" id="L68" title="All 4 branches covered.">		if (siteId != null &amp;&amp; rows.isEmpty()) {</span>
+<span class="fc" id="L69">			throw new NotFoundException(Site.class, siteId);</span>
+		}
+<span class="fc" id="L71">		List&lt;SiteLogCompliance&gt; sites = rows.stream().map(row -&gt; siteLogs(row, period, today)).toList();</span>
+<span class="fc" id="L72">		LogCompliance logs = sites.stream().map(SiteLogCompliance::logs).reduce(LogCompliance.EMPTY, LogCompliance::plus);</span>
+
+<span class="fc" id="L74">		IncidentSummary incidents = IncidentSummary</span>
+<span class="fc" id="L75">			.of(reports.incidentCounts(siteId, period.start(zone), period.endExclusive(zone)));</span>
+<span class="fc" id="L76">		ActionSummary actions = ActionSummary.of(reports.correctiveActionCounts(siteId, period.start(zone),</span>
+<span class="fc" id="L77">				period.endExclusive(zone), today, zone.getId()));</span>
+
+<span class="fc bfc" id="L79" title="All 2 branches covered.">		ReportSite site = siteId == null ? null : sites.getFirst().site();</span>
+<span class="fc" id="L80">		return new ComplianceReport(site, period, logs, sites, incidents, actions);</span>
+	}
+
+	/**
+	 * One page of the corrective action table of the report. Sort properties are those of
+	 * {@code CorrectiveAction} ({@link #ACTION_SORT}, checked by the controllers); unsorted means
+	 * {@link #DEFAULT_ACTION_SORT}, earliest due date first. Same period rules as {@link #report}.
+	 */
+	public Page&lt;ComplianceActionItem&gt; correctiveActions(Long siteId, LocalDate from, LocalDate to, ActionFilter filter,
+			Pageable pageable) {
+<span class="fc" id="L90">		LocalDate today = LocalDate.now(clock);</span>
+<span class="fc" id="L91">		ZoneId zone = clock.getZone();</span>
+<span class="fc" id="L92">		CompliancePeriod period = CompliancePeriod.resolve(from, to, today);</span>
+<span class="fc bfc" id="L93" title="All 2 branches covered.">		Pageable page = pageable.getSort().isSorted() ? pageable</span>
+<span class="fc" id="L94">				: PageRequest.of(pageable.getPageNumber(), pageable.getPageSize(), DEFAULT_ACTION_SORT);</span>
+<span class="fc" id="L95">		return reports</span>
+<span class="fc" id="L96">			.correctiveActions(siteId, period.start(zone), period.endExclusive(zone), today,</span>
+<span class="fc bfc" id="L97" title="All 2 branches covered.">					(filter == null ? ActionFilter.ALL : filter).name(), page)</span>
+<span class="fc" id="L98">			.map(row -&gt; ComplianceActionItem.of(row, today, zone));</span>
+	}
+
+	/** Choices of the site filter of the report screen. */
+	public List&lt;ReportSiteOption&gt; siteOptions() {
+<span class="fc" id="L103">		return reports.siteOptions();</span>
+	}
+
+	/**
+	 * Expected days of a site: the working days of the period on which it was active (from its
+	 * start date to its end date, if any) and that are not in the future. Days without a log =
+	 * expected days minus the logs written on such days (one log per site and day, so no day is
+	 * counted twice).
+	 */
+	private static SiteLogCompliance siteLogs(SiteLogCounts row, CompliancePeriod period, LocalDate today) {
+<span class="fc" id="L113">		LocalDate start = max(period.from(), row.siteStartDate());</span>
+<span class="fc" id="L114">		LocalDate end = min(period.to(), today);</span>
+<span class="fc bfc" id="L115" title="All 2 branches covered.">		if (row.siteEndDate() != null) {</span>
+<span class="fc" id="L116">			end = min(end, row.siteEndDate());</span>
+		}
+<span class="fc" id="L118">		long expected = CompliancePeriod.workingDays(start, end);</span>
+<span class="fc" id="L119">		long missing = Math.max(0, expected - row.workingDayLogs());</span>
+<span class="fc" id="L120">		LogCompliance logs = new LogCompliance(expected, row.total(), row.signedOff(), row.draft(), row.reopened(),</span>
+<span class="fc" id="L121">				row.revised(), missing);</span>
+<span class="fc" id="L122">		return new SiteLogCompliance(new ReportSite(row.siteId(), row.siteCode(), row.siteName()), logs);</span>
+	}
+
+	private static LocalDate max(LocalDate a, LocalDate b) {
+<span class="fc bfc" id="L126" title="All 2 branches covered.">		return a.isAfter(b) ? a : b;</span>
+	}
+
+	private static LocalDate min(LocalDate a, LocalDate b) {
+<span class="fc bfc" id="L130" title="All 2 branches covered.">		return a.isBefore(b) ? a : b;</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

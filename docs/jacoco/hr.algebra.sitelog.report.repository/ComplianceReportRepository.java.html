@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ComplianceReportRepository.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.report.repository</a> &gt; <span class="el_source">ComplianceReportRepository.java</span></div><h1>ComplianceReportRepository.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.report.repository;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.Repository;
+import org.springframework.data.repository.query.Param;
+
+import hr.algebra.sitelog.site.domain.Site;
+
+/**
+ * Read-only queries of the compliance report (AR3). Every method is an aggregate JPQL query with a
+ * constructor expression into a record: the database counts, no entity is loaded and nothing is
+ * summed row by row in Java. The report therefore costs a fixed number of statements (three for
+ * the summary, two for a page of the action table), however many logs, incidents and actions
+ * the period holds.
+ *
+ * &lt;p&gt;{@code siteId = null} means &quot;every site&quot;. The incident period is half-open
+ * ({@code from &lt;= occurredAt &lt; toExclusive}) and given as instants: the service converts the
+ * report's dates with the sites' time zone, so an incident at 23:30 in Zagreb belongs to that day.
+ *
+ * &lt;p&gt;A {@link Repository} of {@link Site} only because Spring Data needs a domain type; the
+ * queries read sites, daily logs, incidents and corrective actions.
+ */
+public interface ComplianceReportRepository extends Repository&lt;Site, Long&gt; {
+
+	/**
+	 * Daily log counters per site. {@code from Site left join DailyLog ... on}: a site without any
+	 * log in the period still gets its row (all zeros), which the service needs to count its days
+	 * without a log. With a {@code siteId} the row is returned whatever the site's dates are (no row
+	 * = no such site, 404); without one, only the sites active at some point of the period.
+	 *
+	 * &lt;p&gt;{@code extract(day of week ...)} is 1 = Sunday ... 7 = Saturday in HQL, so 2-6 are Monday to
+	 * Friday.
+	 *
+	 * &lt;p&gt;Unlike the incident queries below, one query serves both cases: its &quot;is null&quot; condition
+	 * only filters the small {@code site} table, and the join to {@code daily_log} is served by
+	 * {@code uk_daily_log_site_date (site_id, log_date)} for one site and by
+	 * {@code ix_daily_log_log_date} (V11) for every site, whatever plan PostgreSQL picks.
+	 */
+	@Query(&quot;&quot;&quot;
+			select new hr.algebra.sitelog.report.repository.SiteLogCounts(
+			    s.id, s.code, s.name, s.startDate, s.endDate,
+			    count(d),
+			    sum(case when d.status = hr.algebra.sitelog.dailylog.domain.LogStatus.SIGNED_OFF then 1 else 0 end),
+			    sum(case when d.status = hr.algebra.sitelog.dailylog.domain.LogStatus.DRAFT then 1 else 0 end),
+			    sum(case when d.status = hr.algebra.sitelog.dailylog.domain.LogStatus.REOPENED then 1 else 0 end),
+			    sum(case when d.revision &gt; 0 then 1 else 0 end),
+			    sum(case when extract(day of week from d.logDate) between 2 and 6
+			              and d.logDate &gt;= s.startDate
+			              and (s.endDate is null or d.logDate &lt;= s.endDate)
+			              and d.logDate &lt;= :today
+			         then 1 else 0 end))
+			from Site s
+			left join DailyLog d on d.site = s and d.logDate between :from and :to
+			where s.id = :siteId
+			   or (:siteId is null and s.startDate &lt;= :to and (s.endDate is null or s.endDate &gt;= :from))
+			group by s.id, s.code, s.name, s.startDate, s.endDate
+			order by s.name, s.id&quot;&quot;&quot;)
+	List&lt;SiteLogCounts&gt; dailyLogCountsBySite(@Param(&quot;siteId&quot;) Long siteId, @Param(&quot;from&quot;) LocalDate from,
+			@Param(&quot;to&quot;) LocalDate to, @Param(&quot;today&quot;) LocalDate today);
+
+	// ------------------------------------------------------------------ incidents and corrective actions
+	//
+	// One query for ONE site (&quot;... and i.site.id = :siteId&quot;) and one for EVERY site (no site
+	// condition), chosen by the default methods below, instead of a single query with
+	// &quot;(:siteId is null or i.site.id = :siteId)&quot;. The JDBC driver turns a statement run 5 times
+	// into a server-side prepared statement, and PostgreSQL may then use a generic plan, made
+	// without knowing whether the parameter is null: the OR cannot become an index condition and
+	// the composite index ix_incident_site_occurred_at (V11) is not used. Measured in
+	// docs/performance.md section 2 (scripts/perf/queries/_generic-plan.sql).
+
+	/**
+	 * Incidents of the period counted per severity, category and status (at most 4 x 10 x 4 rows);
+	 * {@code siteId = null} means every site.
+	 */
+	default List&lt;IncidentCount&gt; incidentCounts(Long siteId, Instant from, Instant toExclusive) {
+<span class="fc bfc" id="L82" title="All 2 branches covered.">		return siteId == null ? incidentCountsOfAllSites(from, toExclusive)</span>
+<span class="fc" id="L83">				: incidentCountsOfSite(siteId, from, toExclusive);</span>
+	}
+
+	/** {@link #incidentCounts} of one site: served by {@code ix_incident_site_occurred_at}. */
+	@Query(INCIDENT_COUNTS + &quot; and i.site.id = :siteId&quot; + INCIDENT_GROUPS)
+	List&lt;IncidentCount&gt; incidentCountsOfSite(@Param(&quot;siteId&quot;) Long siteId, @Param(&quot;from&quot;) Instant from,
+			@Param(&quot;toExclusive&quot;) Instant toExclusive);
+
+	/** {@link #incidentCounts} of every site: served by {@code ix_incident_occurred_at}. */
+	@Query(INCIDENT_COUNTS + INCIDENT_GROUPS)
+	List&lt;IncidentCount&gt; incidentCountsOfAllSites(@Param(&quot;from&quot;) Instant from,
+			@Param(&quot;toExclusive&quot;) Instant toExclusive);
+
+	String INCIDENT_COUNTS = &quot;&quot;&quot;
+			select new hr.algebra.sitelog.report.repository.IncidentCount(i.severity, i.category, i.status, count(i))
+			from Incident i
+			where i.occurredAt &gt;= :from and i.occurredAt &lt; :toExclusive&quot;&quot;&quot;;
+
+	String INCIDENT_GROUPS = &quot; group by i.severity, i.category, i.status&quot;;
+
+	/**
+	 * Corrective actions of the period's incidents, counted in one row; {@code siteId = null}
+	 * means every site. &quot;On time&quot;: completed on or before the due date, the completion instant
+	 * taken as a date in the sites' time zone ({@code timezone(zone, completed_at)} in
+	 * PostgreSQL). {@code coalesce} because {@code sum} over no rows is NULL.
+	 */
+	default CorrectiveActionCounts correctiveActionCounts(Long siteId, Instant from, Instant toExclusive,
+			LocalDate today, String zone) {
+<span class="fc bfc" id="L111" title="All 2 branches covered.">		return siteId == null ? correctiveActionCountsOfAllSites(from, toExclusive, today, zone)</span>
+<span class="fc" id="L112">				: correctiveActionCountsOfSite(siteId, from, toExclusive, today, zone);</span>
+	}
+
+	/** {@link #correctiveActionCounts} of one site. */
+	@Query(ACTION_COUNTS + &quot; and i.site.id = :siteId&quot;)
+	CorrectiveActionCounts correctiveActionCountsOfSite(@Param(&quot;siteId&quot;) Long siteId, @Param(&quot;from&quot;) Instant from,
+			@Param(&quot;toExclusive&quot;) Instant toExclusive, @Param(&quot;today&quot;) LocalDate today, @Param(&quot;zone&quot;) String zone);
+
+	/** {@link #correctiveActionCounts} of every site. */
+	@Query(ACTION_COUNTS)
+	CorrectiveActionCounts correctiveActionCountsOfAllSites(@Param(&quot;from&quot;) Instant from,
+			@Param(&quot;toExclusive&quot;) Instant toExclusive, @Param(&quot;today&quot;) LocalDate today, @Param(&quot;zone&quot;) String zone);
+
+	String ACTION_COUNTS = &quot;&quot;&quot;
+			select new hr.algebra.sitelog.report.repository.CorrectiveActionCounts(
+			    count(ca),
+			    coalesce(sum(case when ca.status = hr.algebra.sitelog.incident.domain.CorrectiveActionStatus.OPEN
+			                       and ca.dueDate &gt;= :today then 1 else 0 end), 0L),
+			    coalesce(sum(case when ca.status = hr.algebra.sitelog.incident.domain.CorrectiveActionStatus.DONE
+			                 then 1 else 0 end), 0L),
+			    coalesce(sum(case when ca.status = hr.algebra.sitelog.incident.domain.CorrectiveActionStatus.DONE
+			                       and cast(function('timezone', :zone, ca.completedAt) as LocalDate) &lt;= ca.dueDate
+			                 then 1 else 0 end), 0L),
+			    coalesce(sum(case when ca.status = hr.algebra.sitelog.incident.domain.CorrectiveActionStatus.OVERDUE
+			                       or (ca.status = hr.algebra.sitelog.incident.domain.CorrectiveActionStatus.OPEN
+			                           and ca.dueDate &lt; :today)
+			                 then 1 else 0 end), 0L))
+			from CorrectiveAction ca
+			join ca.incident i
+			where i.occurredAt &gt;= :from and i.occurredAt &lt; :toExclusive&quot;&quot;&quot;;
+
+	/**
+	 * The action table of the report: one page of the period's corrective actions in the order of
+	 * the {@link Pageable} (property names of {@code CorrectiveAction}, alias {@code ca}), filtered by
+	 * the status as of today ({@code ALL}, {@code OPEN}, {@code DONE},
+	 * {@code OVERDUE} - the same rule as {@link #correctiveActionCounts}); {@code siteId = null}
+	 * means every site. Assignee is a left join (optional relation).
+	 */
+	default Page&lt;ComplianceActionRow&gt; correctiveActions(Long siteId, Instant from, Instant toExclusive,
+			LocalDate today, String filter, Pageable pageable) {
+<span class="fc bfc" id="L152" title="All 2 branches covered.">		return siteId == null ? correctiveActionsOfAllSites(from, toExclusive, today, filter, pageable)</span>
+<span class="fc" id="L153">				: correctiveActionsOfSite(siteId, from, toExclusive, today, filter, pageable);</span>
+	}
+
+	/** {@link #correctiveActions} of one site. */
+	@Query(value = ACTION_ROWS + &quot; and i.site.id = :siteId&quot; + ACTION_FILTER,
+			countQuery = ACTION_ROW_COUNT + &quot; and i.site.id = :siteId&quot; + ACTION_FILTER)
+	Page&lt;ComplianceActionRow&gt; correctiveActionsOfSite(@Param(&quot;siteId&quot;) Long siteId, @Param(&quot;from&quot;) Instant from,
+			@Param(&quot;toExclusive&quot;) Instant toExclusive, @Param(&quot;today&quot;) LocalDate today,
+			@Param(&quot;filter&quot;) String filter, Pageable pageable);
+
+	/** {@link #correctiveActions} of every site. */
+	@Query(value = ACTION_ROWS + ACTION_FILTER, countQuery = ACTION_ROW_COUNT + ACTION_FILTER)
+	Page&lt;ComplianceActionRow&gt; correctiveActionsOfAllSites(@Param(&quot;from&quot;) Instant from,
+			@Param(&quot;toExclusive&quot;) Instant toExclusive, @Param(&quot;today&quot;) LocalDate today,
+			@Param(&quot;filter&quot;) String filter, Pageable pageable);
+
+	String ACTION_ROWS = &quot;&quot;&quot;
+			select new hr.algebra.sitelog.report.repository.ComplianceActionRow(
+			    ca.id, ca.description, i.id, i.title, s.id, s.code, a.fullName, ca.dueDate, ca.status, ca.completedAt)
+			from CorrectiveAction ca
+			join ca.incident i
+			join i.site s
+			left join ca.assignee a
+			where i.occurredAt &gt;= :from and i.occurredAt &lt; :toExclusive&quot;&quot;&quot;;
+
+	String ACTION_ROW_COUNT = &quot;&quot;&quot;
+			select count(ca)
+			from CorrectiveAction ca
+			join ca.incident i
+			where i.occurredAt &gt;= :from and i.occurredAt &lt; :toExclusive&quot;&quot;&quot;;
+
+	/** Starts with a line break: it is appended right after a condition. */
+	String ACTION_FILTER = &quot;&quot;&quot;
+
+			and (:filter = 'ALL'
+			       or (:filter = 'DONE' and ca.status = hr.algebra.sitelog.incident.domain.CorrectiveActionStatus.DONE)
+			       or (:filter = 'OPEN' and ca.status = hr.algebra.sitelog.incident.domain.CorrectiveActionStatus.OPEN
+			           and ca.dueDate &gt;= :today)
+			       or (:filter = 'OVERDUE'
+			           and (ca.status = hr.algebra.sitelog.incident.domain.CorrectiveActionStatus.OVERDUE
+			                or (ca.status = hr.algebra.sitelog.incident.domain.CorrectiveActionStatus.OPEN
+			                    and ca.dueDate &lt; :today))))&quot;&quot;&quot;;
+
+	/** Choices of the site filter, by name. */
+	@Query(&quot;select new hr.algebra.sitelog.report.repository.ReportSiteOption(s.id, s.code, s.name) &quot;
+			+ &quot;from Site s order by s.name, s.id&quot;)
+	List&lt;ReportSiteOption&gt; siteOptions();
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

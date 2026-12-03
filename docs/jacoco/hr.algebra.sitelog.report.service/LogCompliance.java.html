@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>LogCompliance.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.report.service</a> &gt; <span class="el_source">LogCompliance.java</span></div><h1>LogCompliance.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.report.service;
+
+/**
+ * Daily log compliance of one site, or of every site added up.
+ *
+ * @param expectedDays   working days (Monday to Friday) of the period on which the site was active,
+ *                       up to today: one log is expected per such day
+ * @param total          logs dated in the period (weekend logs included)
+ * @param signedOff      currently signed off (legally final, AR1)
+ * @param draft          never signed off
+ * @param reopened       reopened for a correction and not signed off again yet
+ * @param revised        corrected at least once after sign-off (revision &amp;gt; 0)
+ * @param daysWithoutLog expected days that have no log
+ */
+<span class="fc" id="L15">public record LogCompliance(long expectedDays, long total, long signedOff, long draft, long reopened, long revised,</span>
+		long daysWithoutLog) {
+
+<span class="fc" id="L18">	static final LogCompliance EMPTY = new LogCompliance(0, 0, 0, 0, 0, 0, 0);</span>
+
+	LogCompliance plus(LogCompliance other) {
+<span class="fc" id="L21">		return new LogCompliance(expectedDays + other.expectedDays, total + other.total, signedOff + other.signedOff,</span>
+				draft + other.draft, reopened + other.reopened, revised + other.revised,
+				daysWithoutLog + other.daysWithoutLog);
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

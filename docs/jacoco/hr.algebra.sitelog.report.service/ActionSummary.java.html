@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ActionSummary.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.report.service</a> &gt; <span class="el_source">ActionSummary.java</span></div><h1>ActionSummary.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.report.service;
+
+import hr.algebra.sitelog.report.repository.CorrectiveActionCounts;
+
+/**
+ * Corrective actions of the period's incidents (card &quot;Corrective actions&quot; and the KPI &quot;Closed on
+ * time&quot; of Figma 27 / 33). The KPI counts &lt;b&gt;actions&lt;/b&gt;, not incidents (design rationale: the
+ * caption reads &quot;5 of 6 actions&quot;): {@code doneOnTime} of {@code done}.
+ *
+ * @param open           not done, due date today or later
+ * @param overdue        not done, due date passed (status OVERDUE, or OPEN not yet marked by the job)
+ * @param doneLate       done after the due date
+ * @param onTimePercent  {@code doneOnTime * 100 / done} rounded, {@code null} when nothing is done yet
+ */
+<span class="fc" id="L15">public record ActionSummary(long total, long open, long done, long doneOnTime, long doneLate, long overdue,</span>
+		Integer onTimePercent) {
+
+	static ActionSummary of(CorrectiveActionCounts counts) {
+<span class="fc bfc" id="L19" title="All 2 branches covered.">		Integer percent = counts.done() == 0 ? null : (int) Math.round(counts.doneOnTime() * 100.0 / counts.done());</span>
+<span class="fc" id="L20">		return new ActionSummary(counts.total(), counts.open(), counts.done(), counts.doneOnTime(),</span>
+<span class="fc" id="L21">				counts.done() - counts.doneOnTime(), counts.overdue(), percent);</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

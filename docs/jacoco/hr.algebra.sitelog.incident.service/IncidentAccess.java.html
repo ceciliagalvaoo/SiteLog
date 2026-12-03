@@ -3,6 +3,7 @@
 import java.util.EnumSet;
 
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import hr.algebra.sitelog.incident.domain.Severity;
@@ -18,7 +19,9 @@ import hr.algebra.sitelog.user.service.CurrentUserProvider;
  * &lt;li&gt;{@link #isOnOwnSite} - the incident is on a site the signed-in SITE_MANAGER manages;&lt;/li&gt;
  * &lt;li&gt;{@link #isLowSeverityOnOwnSite} - the same, and the incident is LOW or MEDIUM: a site
  * manager handles those himself, HIGH / CRITICAL need the SAFETY_SUPERVISOR (AR2);&lt;/li&gt;
- * &lt;li&gt;{@link #isAssignee} - the signed-in user is the assignee of the corrective action.&lt;/li&gt;
+ * &lt;li&gt;{@link #isAssignee} - the signed-in user is the assignee of the corrective action;
+ * {@link #isAssigneeOf} answers the same for an action the page has already loaded, without a
+ * query.&lt;/li&gt;
  * &lt;/ul&gt;
  * As in {@code SiteAccess}, an id that does not exist answers {@code true}, so the service
  * reports the normal 404 instead of a misleading 403.
@@ -27,7 +30,7 @@ import hr.algebra.sitelog.user.service.CurrentUserProvider;
 @Transactional(readOnly = true)
 public class IncidentAccess {
 
-<span class="fc" id="L30">	static final EnumSet&lt;Severity&gt; LOW_SEVERITIES = EnumSet.of(Severity.LOW, Severity.MEDIUM);</span>
+<span class="fc" id="L33">	static final EnumSet&lt;Severity&gt; LOW_SEVERITIES = EnumSet.of(Severity.LOW, Severity.MEDIUM);</span>
 
 	private final IncidentRepository incidents;
 
@@ -36,33 +39,49 @@ public class IncidentAccess {
 	private final CurrentUserProvider currentUser;
 
 	public IncidentAccess(IncidentRepository incidents, CorrectiveActionRepository actions,
-<span class="fc" id="L39">			CurrentUserProvider currentUser) {</span>
-<span class="fc" id="L40">		this.incidents = incidents;</span>
-<span class="fc" id="L41">		this.actions = actions;</span>
-<span class="fc" id="L42">		this.currentUser = currentUser;</span>
-<span class="fc" id="L43">	}</span>
+<span class="fc" id="L42">			CurrentUserProvider currentUser) {</span>
+<span class="fc" id="L43">		this.incidents = incidents;</span>
+<span class="fc" id="L44">		this.actions = actions;</span>
+<span class="fc" id="L45">		this.currentUser = currentUser;</span>
+<span class="fc" id="L46">	}</span>
 
 	public boolean isOnOwnSite(Long incidentId) {
-<span class="fc bfc" id="L46" title="All 2 branches covered.">		if (incidentId == null) {</span>
-<span class="fc" id="L47">			return false;</span>
+<span class="fc bfc" id="L49" title="All 2 branches covered.">		if (incidentId == null) {</span>
+<span class="fc" id="L50">			return false;</span>
 		}
-<span class="fc bfc" id="L49" title="All 2 branches covered.">		return incidents.existsByIdAndSite_Manager_Id(incidentId, currentUser.currentUserId())</span>
-<span class="fc bfc" id="L50" title="All 2 branches covered.">				|| !incidents.existsById(incidentId);</span>
+<span class="fc bfc" id="L52" title="All 2 branches covered.">		return incidents.existsByIdAndSite_Manager_Id(incidentId, currentUser.currentUserId())</span>
+<span class="fc bfc" id="L53" title="All 2 branches covered.">				|| !incidents.existsById(incidentId);</span>
 	}
 
 	public boolean isLowSeverityOnOwnSite(Long incidentId) {
-<span class="fc bfc" id="L54" title="All 2 branches covered.">		if (incidentId == null) {</span>
-<span class="fc" id="L55">			return false;</span>
+<span class="fc bfc" id="L57" title="All 2 branches covered.">		if (incidentId == null) {</span>
+<span class="fc" id="L58">			return false;</span>
 		}
-<span class="fc bfc" id="L57" title="All 2 branches covered.">		return incidents.existsByIdAndSite_Manager_IdAndSeverityIn(incidentId, currentUser.currentUserId(),</span>
-<span class="pc bpc" id="L58" title="1 of 2 branches missed.">				LOW_SEVERITIES) || !incidents.existsById(incidentId);</span>
+<span class="fc bfc" id="L60" title="All 2 branches covered.">		return incidents.existsByIdAndSite_Manager_IdAndSeverityIn(incidentId, currentUser.currentUserId(),</span>
+<span class="pc bpc" id="L61" title="1 of 2 branches missed.">				LOW_SEVERITIES) || !incidents.existsById(incidentId);</span>
 	}
 
 	public boolean isAssignee(Long actionId) {
-<span class="fc bfc" id="L62" title="All 2 branches covered.">		if (actionId == null) {</span>
-<span class="fc" id="L63">			return false;</span>
+<span class="fc bfc" id="L65" title="All 2 branches covered.">		if (actionId == null) {</span>
+<span class="fc" id="L66">			return false;</span>
 		}
-<span class="pc bpc" id="L65" title="1 of 4 branches missed.">		return actions.existsByIdAndAssignee_Id(actionId, currentUser.currentUserId()) || !actions.existsById(actionId);</span>
+<span class="pc bpc" id="L68" title="1 of 4 branches missed.">		return actions.existsByIdAndAssignee_Id(actionId, currentUser.currentUserId()) || !actions.existsById(actionId);</span>
+	}
+
+	/**
+	 * Is the signed-in user the assignee of this action, which the incident detail has already
+	 * loaded (with its assignee id)? Used by the template once per row of the action table.
+	 * Calling {@link #isAssignee(Long)} there cost one or two queries per row - an N+1 that grew
+	 * with the number of actions (docs/performance.md section 3). The answer is the same for an
+	 * action that exists; the security check of &quot;mark as done&quot; itself stays on
+	 * {@link #isAssignee(Long)} in {@code CorrectiveActionService}.
+	 *
+	 * &lt;p&gt;{@code SUPPORTS}: no database access, so no transaction is started for each row.
+	 */
+	@Transactional(propagation = Propagation.SUPPORTS)
+	public boolean isAssigneeOf(CorrectiveActionView action) {
+<span class="fc bfc" id="L83" title="All 4 branches covered.">		return action != null &amp;&amp; action.assigneeId() != null</span>
+<span class="fc bfc" id="L84" title="All 2 branches covered.">				&amp;&amp; action.assigneeId().equals(currentUser.currentUserId());</span>
 	}
 
 }

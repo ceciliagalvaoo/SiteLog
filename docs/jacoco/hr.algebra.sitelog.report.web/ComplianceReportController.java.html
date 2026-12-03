@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ComplianceReportController.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.report.web</a> &gt; <span class="el_source">ComplianceReportController.java</span></div><h1>ComplianceReportController.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.report.web;
+
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
+import org.springframework.stereotype.Controller;
+import org.springframework.ui.Model;
+import org.springframework.validation.BindingResult;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.util.UriComponentsBuilder;
+
+import hr.algebra.sitelog.common.exception.InvalidFieldException;
+import hr.algebra.sitelog.common.web.Pages;
+import hr.algebra.sitelog.report.service.ActionFilter;
+import hr.algebra.sitelog.report.service.ComplianceReport;
+import hr.algebra.sitelog.report.service.ComplianceReportService;
+import hr.algebra.sitelog.site.service.SiteListItem;
+import hr.algebra.sitelog.site.service.SiteService;
+
+/**
+ * Compliance report screens (AR3): every site ({@code /reports/compliance}, Figma 27, the sidebar's
+ * &quot;Compliance&quot;) and the Compliance tab of a site ({@code /sites/{id}/compliance}, Figma 33; the
+ * old {@code /sites/{id}?tab=compliance} redirects here). Read-only GET pages: the filter is a GET
+ * form, so there is no POST and no PRG; an invalid period re-renders the page with the error next
+ * to the date and no figures.
+ */
+@Controller
+public class ComplianceReportController {
+
+	static final String VIEW = &quot;report/compliance&quot;;
+
+	static final String FILTER = &quot;filter&quot;;
+
+	private final ComplianceReportService reportService;
+
+	private final SiteService siteService;
+
+<span class="fc" id="L41">	public ComplianceReportController(ComplianceReportService reportService, SiteService siteService) {</span>
+<span class="fc" id="L42">		this.reportService = reportService;</span>
+<span class="fc" id="L43">		this.siteService = siteService;</span>
+<span class="fc" id="L44">	}</span>
+
+	@GetMapping(&quot;/reports/compliance&quot;)
+	public String report(@Validated @ModelAttribute(FILTER) ComplianceFilterForm filter, BindingResult result,
+			@RequestParam(name = &quot;actions&quot;, required = false) String actions,
+			@PageableDefault(size = 20) Pageable pageable, Model model) {
+<span class="fc" id="L50">		model.addAttribute(&quot;sites&quot;, reportService.siteOptions());</span>
+<span class="fc" id="L51">		return render(filter, result, ActionFilter.fromParam(actions), pageable, &quot;/reports/compliance&quot;, model);</span>
+	}
+
+	@GetMapping(&quot;/sites/{siteId}/compliance&quot;)
+	public String siteReport(@PathVariable Long siteId, @Validated @ModelAttribute(FILTER) ComplianceFilterForm filter,
+			BindingResult result, @RequestParam(name = &quot;actions&quot;, required = false) String actions,
+			@PageableDefault(size = 20) Pageable pageable, Model model) {
+<span class="fc" id="L58">		SiteListItem site = siteService.getSummary(siteId);</span>
+<span class="fc" id="L59">		filter.setSiteId(siteId);</span>
+<span class="fc" id="L60">		model.addAttribute(&quot;site&quot;, site);</span>
+<span class="fc" id="L61">		model.addAttribute(&quot;contextTitle&quot;, site.name());</span>
+<span class="fc" id="L62">		return render(filter, result, ActionFilter.fromParam(actions), pageable, &quot;/sites/&quot; + siteId + &quot;/compliance&quot;,</span>
+				model);
+	}
+
+	private String render(ComplianceFilterForm filter, BindingResult result, ActionFilter actionFilter,
+			Pageable pageable, String path, Model model) {
+<span class="fc" id="L68">		model.addAttribute(&quot;actionFilter&quot;, actionFilter);</span>
+<span class="fc" id="L69">		model.addAttribute(&quot;actionFilters&quot;, ActionFilter.values());</span>
+<span class="fc bfc" id="L70" title="All 2 branches covered.">		if (!result.hasErrors()) {</span>
+			try {
+<span class="fc" id="L72">				ComplianceReport report = reportService.report(filter.getSiteId(), filter.getFrom(), filter.getTo());</span>
+<span class="fc" id="L73">				model.addAttribute(&quot;report&quot;, report);</span>
+<span class="fc" id="L74">				model.addAttribute(&quot;actions&quot;, reportService.correctiveActions(filter.getSiteId(),</span>
+<span class="fc" id="L75">						report.period().from(), report.period().to(), actionFilter,</span>
+<span class="fc" id="L76">						Pages.restrict(pageable, ComplianceReportService.ACTION_SORT,</span>
+								ComplianceReportService.DEFAULT_ACTION_SORT)));
+<span class="fc" id="L78">				model.addAttribute(&quot;filterUrl&quot;, filterUrl(path, filter.getSiteId(), report, null));</span>
+<span class="fc" id="L79">				model.addAttribute(&quot;pageUrl&quot;, filterUrl(path, filter.getSiteId(), report, actionFilter));</span>
+			}
+<span class="fc" id="L81">			catch (InvalidFieldException e) {</span>
+<span class="fc" id="L82">				result.rejectValue(e.getField(), e.getMessageKey());</span>
+<span class="fc" id="L83">			}</span>
+		}
+<span class="fc" id="L85">		return VIEW;</span>
+	}
+
+	/**
+	 * URL of this page with the applied period (and site on the global page): the base of the
+	 * All / Open / Done / Overdue links ({@code actions == null}) and of the pager (with
+	 * {@code actions}). The resolved dates are used, so a link keeps the period even when the
+	 * user left the dates empty.
+	 */
+	private static String filterUrl(String path, Long siteId, ComplianceReport report, ActionFilter actions) {
+<span class="fc" id="L95">		UriComponentsBuilder url = UriComponentsBuilder.fromPath(path);</span>
+<span class="fc bfc" id="L96" title="All 4 branches covered.">		if (siteId != null &amp;&amp; path.startsWith(&quot;/reports&quot;)) {</span>
+<span class="fc" id="L97">			url.queryParam(&quot;siteId&quot;, siteId);</span>
+		}
+<span class="fc" id="L99">		url.queryParam(&quot;from&quot;, report.period().from()).queryParam(&quot;to&quot;, report.period().to());</span>
+<span class="fc bfc" id="L100" title="All 2 branches covered.">		if (actions != null) {</span>
+<span class="fc" id="L101">			url.queryParam(&quot;actions&quot;, actions);</span>
+		}
+<span class="fc" id="L103">		return url.build().toUriString();</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>
