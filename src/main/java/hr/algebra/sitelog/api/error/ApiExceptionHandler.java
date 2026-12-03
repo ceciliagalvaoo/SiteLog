@@ -40,6 +40,7 @@ import hr.algebra.sitelog.common.exception.NotFoundException;
 import hr.algebra.sitelog.common.web.WebExceptionHandler;
 import hr.algebra.sitelog.incident.domain.CorrectiveAction;
 import hr.algebra.sitelog.incident.domain.Incident;
+import hr.algebra.sitelog.report.service.InvalidReportPeriodException;
 import jakarta.validation.ConstraintViolation;
 
 /**
@@ -51,7 +52,7 @@ import jakarta.validation.ConstraintViolation;
  * <table>
  * <caption>Status codes</caption>
  * <tr><td>400</td><td>Bean Validation of the request body, malformed JSON, wrong parameter type,
- * missing {@code version} parameter, unknown sort property</td></tr>
+ * missing {@code version} parameter, unknown sort property, invalid report period (AR3)</td></tr>
  * <tr><td>403</td><td>{@code @PreAuthorize} of the service refused the call (wrong role, not the
  * manager of the site)</td></tr>
  * <tr><td>404</td><td>record not found</td></tr>
@@ -146,6 +147,19 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	@ExceptionHandler(NotFoundException.class)
 	public ResponseEntity<Object> notFound(NotFoundException ex) {
 		return domainProblem(HttpStatus.NOT_FOUND, ex);
+	}
+
+	/**
+	 * AR3: the report period is unusable ({@code from} after {@code to}, more than a year). A
+	 * malformed query, not a refused business operation: 400, with the field in {@code errors}.
+	 * Declared before {@link #invalidField} only for reading; Spring picks the closest exception
+	 * type, so this subclass of {@code InvalidFieldException} never gets the 422.
+	 */
+	@ExceptionHandler(InvalidReportPeriodException.class)
+	public ResponseEntity<Object> invalidReportPeriod(InvalidReportPeriodException ex) {
+		String text = text(ex.getMessageKey(), ex.getArgs());
+		return problem(HttpStatus.BAD_REQUEST, text, ex.getMessageKey(),
+				List.of(new FieldViolation(ex.getField(), ex.getMessageKey(), text)));
 	}
 
 	/** A business rule on one field: 422 with the field in {@code errors} (same key as the form shows). */

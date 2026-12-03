@@ -50,8 +50,8 @@ public class OpenApiConfig {
 
 	static final String DESCRIPTION = """
 			REST API of SiteLog: the Site -> DailyLog -> WorkEntry -> Crew aggregate, the audited \
-			reopen of signed-off logs (AR1) and the Incident -> CorrectiveAction aggregate with its \
-			severity workflow (AR2).
+			reopen of signed-off logs (AR1), the Incident -> CorrectiveAction aggregate with its \
+			severity workflow (AR2) and the compliance report per site and period (AR3).
 
 			**Authentication.** The API uses the same session as the web screens (no tokens, no Basic):
 			1. `GET /api/v1/csrf` (public) - returns a CSRF token and creates a session (`JSESSIONID` cookie).

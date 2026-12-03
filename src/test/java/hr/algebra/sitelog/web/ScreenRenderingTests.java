@@ -91,7 +91,10 @@ class ScreenRenderingTests {
 		long assignment = id("select min(id) from crew_assignment where work_entry_id = " + entry);
 		return List.of("/sites", "/sites?status=ACTIVE", "/sites?status=FINISHED", "/sites?q=nothing-matches",
 				"/sites/" + zg01, "/sites/" + zg01 + "?tab=logs", "/sites/" + zg01 + "?tab=incidents",
-				"/sites/" + zg01 + "?tab=compliance", "/sites/" + zg01 + "/daily-logs/new", "/daily-logs/" + signed, "/daily-logs/" + reopened,
+				"/sites/" + zg01 + "/compliance",
+				"/sites/" + zg01 + "/compliance?from=2026-10-01&to=2026-11-15&actions=DONE", "/reports/compliance",
+				"/reports/compliance?siteId=" + zg01 + "&from=2026-10-01&to=2026-11-15&actions=OVERDUE",
+				"/reports/compliance?from=2026-11-10&to=2026-10-01", "/reports/compliance?from=2024-01-01&to=2026-11-15", "/sites/" + zg01 + "/daily-logs/new", "/daily-logs/" + signed, "/daily-logs/" + reopened,
 				"/daily-logs/" + draft, "/daily-logs/" + draft + "/edit", "/daily-logs/" + draft + "/work-entries/new",
 				"/daily-logs/" + draft + "/work-entries/" + entry + "/edit",
 				"/daily-logs/" + draft + "/work-entries/" + entry + "/crew-assignments/new",
@@ -415,6 +418,92 @@ class ScreenRenderingTests {
 			.andExpect(status().isOk())
 			.andExpect(content().string(containsString("No drafts to show.")))
 			.andExpect(content().string(containsString("No draft has this status.")));
+	}
+
+	// ------------------------------------------------------------------ M4-01: compliance report (Figma 27, 33)
+
+	private static final String PERIOD = "from=2026-10-01&to=2026-11-15";
+
+	@ParameterizedTest
+	@ValueSource(strings = { "en", "hr" })
+	void complianceReportFollowsThePrototypeInBothLanguages(String lang) throws Exception {
+		boolean en = "en".equals(lang);
+		mvc.perform(get("/reports/compliance?" + PERIOD).cookie(new Cookie("lang", lang)))
+			.andExpect(status().isOk())
+			.andExpect(view().name("report/compliance"))
+			.andExpect(content().string(not(containsString("??"))))
+			.andExpect(content().string(containsString(en ? "Compliance report" : "Izvješće o usklađenosti")))
+			// filter card: Site | From | To | Apply filters, a GET form
+			.andExpect(content().string(containsString("name=\"siteId\"")))
+			.andExpect(content().string(containsString("value=\"2026-10-01\"")))
+			// the four KPI cards, the bars and the "X of Y actions" caption
+			.andExpect(content().string(containsString("class=\"report-kpis\"")))
+			.andExpect(content().string(containsString(en ? "Incidents by severity" : "Incidenti po ozbiljnosti")))
+			.andExpect(content().string(containsString("bars__fill")))
+			.andExpect(content().string(containsString("kpi kpi--purple")))
+			// daily logs per site, the current segment, export of the same filter
+			.andExpect(content().string(containsString(en ? "Daily logs by site" : "Dnevnici po gradilištu")))
+			.andExpect(content().string(containsString("table--report-sites")))
+			.andExpect(content().string(containsString("href=\"/reports/compliance?from=2026-10-01&amp;to=2026-11-15&amp;actions=ALL#actions\" aria-current=\"page\"")))
+			.andExpect(content().string(containsString("href=\"/api/v1/reports/compliance?from=2026-10-01&amp;to=2026-11-15\"")))
+			.andExpect(content().string(containsString("download=\"compliance-report-2026-10-01-2026-11-15.json\"")))
+			.andExpect(content().string(containsString(en ? "Export report" : "Izvezi izvješće")));
+	}
+
+	@Test
+	void siteComplianceTabRepeatsTheSiteHeaderAndExportsTheSiteReport() throws Exception {
+		long zg01 = siteId("ZG-01");
+		mvc.perform(get("/sites/{id}/compliance?" + PERIOD, zg01))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("class=\"tabs\"")))
+			.andExpect(content().string(containsString("href=\"/sites/" + zg01 + "/compliance\" aria-current=\"page\"")))
+			.andExpect(content().string(containsString("ZG-01 · Safety intelligence")))
+			.andExpect(content().string(containsString("href=\"/api/v1/reports/compliance?siteId=" + zg01 + "&amp;from=2026-10-01&amp;to=2026-11-15\"")))
+			.andExpect(content().string(containsString("download=\"compliance-report-ZG-01-2026-10-01-2026-11-15.json\"")))
+			// one site: the figures, no per-site table and no Site select
+			.andExpect(content().string(containsString("class=\"report-stats\"")))
+			.andExpect(content().string(not(containsString("table--report-sites"))))
+			.andExpect(content().string(not(containsString("name=\"siteId\""))));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "en", "hr" })
+	void invalidPeriodShowsTheErrorOnTheFieldAndNoFigures(String lang) throws Exception {
+		boolean en = "en".equals(lang);
+		mvc.perform(get("/reports/compliance?from=2026-11-10&to=2026-10-01").cookie(new Cookie("lang", lang)))
+			.andExpect(status().isOk())
+			.andExpect(content().string(not(containsString("??"))))
+			.andExpect(content().string(containsString(en ? "Check the period" : "Provjerite razdoblje")))
+			.andExpect(content().string(containsString("role=\"alert\"")))
+			.andExpect(content().string(containsString("id=\"to-error\"")))
+			.andExpect(content().string(containsString("field--error")))
+			.andExpect(content().string(not(containsString("class=\"report-kpis\""))))
+			.andExpect(content().string(not(containsString("/api/v1/reports/compliance"))));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "en", "hr" })
+	void periodWithoutActivityShowsTheEmptyStates(String lang) throws Exception {
+		boolean en = "en".equals(lang);
+		// every seed site starts in 2026: nothing to report for January 2025
+		mvc.perform(get("/reports/compliance?from=2025-01-01&to=2025-01-31").cookie(new Cookie("lang", lang)))
+			.andExpect(status().isOk())
+			.andExpect(content().string(not(containsString("??"))))
+			.andExpect(content().string(containsString(en ? "No site was active in this period." : "Nijedno gradilište nije bilo aktivno u ovom razdoblju.")))
+			.andExpect(content().string(containsString(en ? "No incidents in this period." : "Nema incidenata u ovom razdoblju.")))
+			.andExpect(content().string(containsString(en ? "No action closed yet" : "Još nijedna mjera nije zatvorena")))
+			.andExpect(content().string(containsString(en ? "No corrective actions match this filter." : "Nijedna korektivna mjera ne odgovara ovom filtru.")))
+			.andExpect(content().string(not(containsString("progress__fill"))));
+	}
+
+	@Test
+	void doneSegmentShowsWhenEachActionWasClosed() throws Exception {
+		mvc.perform(get("/reports/compliance?" + PERIOD + "&actions=DONE"))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("chip--action-done")))
+			.andExpect(content().string(containsString("Closed 30 Oct 2026, on time")))
+			.andExpect(content().string(not(containsString("chip--action-open"))))
+			.andExpect(content().string(containsString("actions=DONE#actions\" aria-current=\"page\"")));
 	}
 
 	@ParameterizedTest

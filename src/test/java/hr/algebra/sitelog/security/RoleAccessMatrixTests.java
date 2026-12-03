@@ -187,6 +187,12 @@ class RoleAccessMatrixTests {
 		ASSISTED_REPORTING(GET, EVERYONE, ids -> get("/assisted-reporting")),
 		AI_DRAFT_LIST(GET, EVERYONE, ids -> get("/assisted-reporting/drafts")),
 		AI_DRAFT_DETAIL(GET, EVERYONE, ids -> get("/assisted-reporting/drafts/{id}", ids.drafts().zgPending())),
+		/** AR3 (M4-01): every role reads the compliance report - the INSPECTOR is its main audience. */
+		COMPLIANCE_REPORT(GET, EVERYONE, ids -> get("/reports/compliance")),
+		COMPLIANCE_REPORT_FILTERED(GET, EVERYONE, ids -> get("/reports/compliance")
+			.param("siteId", String.valueOf(ids.st01())).param("from", "2026-10-01").param("to", "2026-11-30")
+			.param("actions", "OVERDUE")),
+		SITE_COMPLIANCE_REPORT(GET, EVERYONE, ids -> get("/sites/{id}/compliance", ids.zg01())),
 
 		// ---------------------------------------------------------------- actions (POST + CSRF)
 		SITE_CREATE(POST, Set.of(ADMIN), ids -> post("/sites")

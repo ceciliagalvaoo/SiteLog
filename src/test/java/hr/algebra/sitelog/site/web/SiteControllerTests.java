@@ -108,6 +108,15 @@ class SiteControllerTests extends WebSliceTest {
 	}
 
 	@Test
+	void detail_complianceTab_redirectsToTheSiteComplianceReport() throws Exception {
+		mvc.perform(get("/sites/3").param("tab", "compliance"))
+			.andExpect(status().isFound())
+			.andExpect(redirectedUrl("/sites/3/compliance"));
+
+		verify(siteService, never()).get(any());
+	}
+
+	@Test
 	void detail_withUnknownTab_showsOverview() throws Exception {
 		when(siteService.get(3L)).thenReturn(details(3L));
 		when(dailyLogService.listForSite(eq(3L), any()))

@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<!--/*
+  Compliance report (AR3). Figma p. 27 (every site, sidebar "Compliance") and p. 33 (site detail,
+  Compliance tab; PDF page 34 because of page 31b). Read-only: every signed-in role, no action buttons.
+
+  Routes (ComplianceReportController, GET only - the filter is a GET form, so a report can be
+  bookmarked; no POST, no PRG):
+    /reports/compliance?siteId=&from=&to=&actions=&page=   every site, or one site via siteId (active='compliance')
+    /sites/{id}/compliance?from=&to=&actions=&page=        the site's Compliance tab, header + tabs (active='sites')
+    /sites/{id}?tab=compliance                             redirects to the line above
+
+  Model:
+    filter        ComplianceFilterForm (siteId, from, to) - the form object, with its field errors
+    sites         List<ReportSiteOption(id, code, name)> - global page only (Site select)
+    site          SiteListItem (id, code, name, ...) - site tab only (header, breadcrumbs, tabs)
+    contextTitle  site name (site tab only)
+    actionFilter  ActionFilter (ALL | OPEN | DONE | OVERDUE) - current segment of the action table
+    actionFilters ActionFilter.values()
+    report        ComplianceReport, ABSENT when the filter has errors:
+      report.site            ReportSite(id, code, name) or null (every site); report.global()
+      report.period          CompliancePeriod(from, to) - the APPLIED dates (defaults resolved:
+                             last 30 days ending today); days()
+      report.logs            LogCompliance(expectedDays, total, signedOff, draft, reopened, revised,
+                             daysWithoutLog) - added up over the sites
+      report.sites           List<SiteLogCompliance(site, logs)> - one row per site active in the period
+      report.incidents       IncidentSummary(total, open, bySeverity Map<Severity,Long> all 4 keys,
+                             byStatus Map<IncidentStatus,Long> all 4 keys,
+                             byCategory List<CategoryCount(category, count)> non-zero, most frequent first)
+      report.actions         ActionSummary(total, open, done, doneOnTime, doneLate, overdue,
+                             onTimePercent Integer or null when nothing is done)
+    actions       Page<ComplianceActionItem(id, description, incidentId, incidentTitle, siteId, siteCode,
+                  assigneeName|null, dueDate, status (as of today: OPEN|DONE|OVERDUE),
+                  completedAt ZonedDateTime|null, onTime Boolean|null)>, absent with errors
+    filterUrl     context-relative URL of this page with the applied period (+ siteId): base of
+                  the All / Open / Done / Overdue links (add &actions=...)
+    pageUrl       the same with &actions=...: base of the pager
+
+  Layout (top to bottom, as the frames): header (+ Export) | tabs (site) | filter card |
+  four KPI cards (severity bars, categories, corrective actions, closed on time) | incidents by
+  status | daily logs (expected vs recorded vs signed off; per-site table on the global page) |
+  corrective actions with the All / Open / Done / Overdue segments and the pager.
+
+  KPI "Closed on time" = actions.onTimePercent, caption "{doneOnTime} of {done} actions"
+  (counts ACTIONS, not incidents - design-rationale). Segment counts: All = actions.total,
+  Open = actions.open, Done = actions.done, Overdue = actions.overdue.
+  Severity bars: width = share of the period's incidents (count / total); the number next to the
+  bar is the value, the bar is decorative (aria-hidden).
+
+  "Export report": there is no export endpoint; the button downloads the JSON of the REST endpoint
+  GET /api/v1/reports/compliance with the SAME applied filter (siteId, from, to). Same service,
+  same figures; the browser session authenticates the request (no token). Only with a valid report.
+
+  States: invalid period (field error + error summary, no figures), no site active, no incidents,
+  no action closed yet, no action for the segment.
+*/-->
+<html xmlns:th="http://www.thymeleaf.org"
+      th:replace="~{layout :: layout(~{::title}, ~{::#content}, ${site != null} ? 'sites' : 'compliance')}">
+<head><title th:text="(${site != null} ? ${site.name} + ' · ' : '') + #{report.compliance.title} + ' · ' + #{app.name}">Compliance report · SiteLog</title></head>
+<body>
+<div id="content" class="stack report"
+     th:with="dateFormat=${#messages.msg('format.date')}">
+	<nav class="breadcrumbs" th:if="${site != null}" th:aria-label="#{nav.label}">
+		<a th:href="@{/sites}" th:text="#{nav.sites}">Sites</a>
+		<span class="breadcrumbs__sep" aria-hidden="true">/</span>
+		<a th:href="@{/sites/{id}(id=${site.id})}" th:text="${site.name}">Residential Complex Lanište</a>
+		<span class="breadcrumbs__sep" aria-hidden="true">/</span>
+		<span aria-current="page" th:text="#{report.compliance.title}">Compliance report</span>
+	</nav>
+
+	<div class="page-header">
+		<div class="page-header__text">
+			<p class="eyebrow" th:text="${site != null} ? #{report.compliance.eyebrow.site(${site.code})} : #{report.compliance.eyebrow}">Safety intelligence</p>
+			<h1 th:text="${site != null} ? ${site.name} : #{report.compliance.title}">Compliance report</h1>
+			<p class="lead" th:text="${site != null} ? #{report.compliance.lead.site} : #{report.compliance.lead}">Performance and corrective action outcomes across active projects.</p>
+		</div>
+		<!--/* Export: the JSON of GET /api/v1/reports/compliance with the applied filter (see the header comment) */-->
+		<div class="page-header__actions" th:if="${report != null}">
+			<a class="btn btn--secondary"
+			   th:href="${report.site != null}
+			            ? @{/api/v1/reports/compliance(siteId=${report.site.id}, from=${report.period.from}, to=${report.period.to})}
+			            : @{/api/v1/reports/compliance(from=${report.period.from}, to=${report.period.to})}"
+			   th:attr="download=${'compliance-report-' + (report.site != null ? report.site.code + '-' : '') + #temporals.format(report.period.from, 'yyyy-MM-dd') + '-' + #temporals.format(report.period.to, 'yyyy-MM-dd') + '.json'}"
+			   th:title="#{report.compliance.export.hint}">
+				<svg th:replace="~{fragments/icon :: icon('export')}"></svg>
+				<span th:text="#{report.compliance.export}">Export report</span>
+				<span class="btn__note" th:text="#{report.compliance.export.format}">JSON</span>
+			</a>
+		</div>
+	</div>
+
+	<!--/* site tab: the site detail tab bar with "Compliance" current (p. 33) */-->
+	<nav class="tabs" th:if="${site != null}" th:aria-label="#{site.detail.tabs}">
+		<a class="tabs__link" th:href="@{/sites/{id}(id=${site.id})}" th:text="#{site.tab.overview}">Overview</a>
+		<a class="tabs__link" th:href="@{/sites/{id}(id=${site.id}, tab='logs')}" th:text="#{site.tab.logs}">Daily logs</a>
+		<a class="tabs__link" th:href="@{/sites/{id}/incidents(id=${site.id})}" th:text="#{site.tab.incidents}">Incidents</a>
+		<a class="tabs__link" th:href="@{/sites/{id}/compliance(id=${site.id})}" aria-current="page" th:text="#{site.tab.compliance}">Compliance</a>
+	</nav>
+
+	<!--/* filters (Figma: Site | From | To | Apply filters); Site only on the global page */-->
+	<form class="report-filter" method="get" role="search" th:object="${filter}" novalidate
+	      th:classappend="${site != null} ? 'report-filter--site'"
+	      th:action="${site != null} ? @{/sites/{id}/compliance(id=${site.id})} : @{/reports/compliance}"
+	      th:aria-label="#{report.compliance.filter.label}">
+		<div class="report-filter__fields">
+			<div class="field" th:if="${site == null}">
+				<label class="field__label" for="siteId" th:text="#{report.compliance.filter.site}">Site</label>
+				<select class="control" th:field="*{siteId}">
+					<option value="" th:text="#{report.compliance.filter.allSites}">All sites</option>
+					<option th:each="s : ${sites}" th:value="${s.id}" th:text="${s.code + ' · ' + s.name}">ZG-01 · Residential Complex Lanište</option>
+				</select>
+			</div>
+			<div class="field" th:classappend="${#fields.hasErrors('from')} ? 'field--error'">
+				<label class="field__label" for="from" th:text="#{report.compliance.filter.from}">From</label>
+				<input class="control" type="date" th:field="*{from}"
+				       th:attr="aria-invalid=${#fields.hasErrors('from')} ? 'true', aria-describedby=${#fields.hasErrors('from')} ? 'from-error'">
+				<p class="field__error" id="from-error" th:if="${#fields.hasErrors('from')}" th:errors="*{from}">The period can be at most one year</p>
+			</div>
+			<div class="field" th:classappend="${#fields.hasErrors('to')} ? 'field--error'">
+				<label class="field__label" for="to" th:text="#{report.compliance.filter.to}">To</label>
+				<input class="control" type="date" th:field="*{to}"
+				       th:attr="aria-invalid=${#fields.hasErrors('to')} ? 'true', aria-describedby=${#fields.hasErrors('to')} ? 'to-error'">
+				<p class="field__error" id="to-error" th:if="${#fields.hasErrors('to')}" th:errors="*{to}">To must be on or after From</p>
+			</div>
+			<button type="submit" class="btn btn--primary report-filter__apply" th:text="#{report.compliance.filter.apply}">Apply filters</button>
+		</div>
+		<p class="report-filter__period" th:if="${report != null}">
+			<svg th:replace="~{fragments/icon :: iconSm('calendar')}"></svg>
+			<span th:text="#{report.compliance.period(${#temporals.format(report.period.from, dateFormat)}, ${#temporals.format(report.period.to, dateFormat)}, ${report.period.days()})}">26 Oct 2026 – 24 Nov 2026 (30 days)</span>
+		</p>
+	</form>
+
+	<!--/* invalid period: the summary under the filter, the message on the date field, no figures */-->
+	<th:block th:if="${report == null}">
+		<div th:replace="~{fragments/flash :: flash('error', #{report.compliance.invalid.title}, #{report.compliance.invalid.body})}"></div>
+	</th:block>
+
+	<th:block th:if="${report != null}">
+		<!--/* the four KPI cards of the frames */-->
+		<div class="report-kpis">
+			<section class="kpi kpi--teal" aria-labelledby="kpi-severity">
+				<h2 class="kpi__label" id="kpi-severity" th:text="#{report.compliance.incidentsBySeverity}">Incidents by severity</h2>
+				<ul class="bars" th:with="total=${report.incidents.total}">
+					<li class="bars__row" th:each="entry : ${report.incidents.bySeverity}">
+						<span class="bars__label" th:text="#{${'status.severity.' + entry.key}}">Low</span>
+						<span class="bars__value" th:text="${#numbers.formatInteger(entry.value, 1)}">8</span>
+						<span class="bars__track" aria-hidden="true"><span class="bars__fill"
+						      th:style="'width:' + ${total == 0 ? 0 : entry.value * 100 / total} + '%'"></span></span>
+					</li>
+				</ul>
+				<p class="kpi__caption" th:if="${report.incidents.total == 0}" th:text="#{report.compliance.noIncidents}">No incidents in this period.</p>
+			</section>
+
+			<section class="kpi kpi--teal" aria-labelledby="kpi-category">
+				<h2 class="kpi__label" id="kpi-category" th:text="#{report.compliance.incidentsByCategory}">Incidents by category</h2>
+				<p class="kpi__caption" th:if="${report.incidents.byCategory.empty}" th:text="#{report.compliance.noIncidents}">No incidents in this period.</p>
+				<dl class="tally" th:unless="${report.incidents.byCategory.empty}">
+					<div class="tally__item" th:each="c : ${report.incidents.byCategory}">
+						<dt th:text="#{${'incident.category.' + c.category}}">Near miss</dt>
+						<dd th:text="${#numbers.formatInteger(c.count, 1)}">7</dd>
+					</div>
+				</dl>
+			</section>
+
+			<section class="kpi kpi--teal" aria-labelledby="kpi-actions">
+				<h2 class="kpi__label" id="kpi-actions" th:text="#{report.compliance.correctiveActions}">Corrective actions</h2>
+				<dl class="tally">
+					<div class="tally__item"><dt th:text="#{status.action.OPEN}">Open</dt><dd th:text="${#numbers.formatInteger(report.actions.open, 1)}">12</dd></div>
+					<div class="tally__item"><dt th:text="#{status.action.DONE}">Done</dt><dd th:text="${#numbers.formatInteger(report.actions.done, 1)}">6</dd></div>
+					<div class="tally__item" th:classappend="${report.actions.overdue > 0} ? 'tally__item--alert'">
+						<dt th:text="#{status.action.OVERDUE}">Overdue</dt><dd th:text="${#numbers.formatInteger(report.actions.overdue, 1)}">3</dd>
+					</div>
+				</dl>
+			</section>
+
+			<section class="kpi kpi--purple" aria-labelledby="kpi-ontime">
+				<h2 class="kpi__label" id="kpi-ontime" th:text="#{report.compliance.closedOnTime}">Closed on time</h2>
+				<p class="kpi__value kpi__value--xl"
+				   th:text="${report.actions.onTimePercent != null} ? ${report.actions.onTimePercent} + ' %' : '–'">82 %</p>
+				<p class="kpi__caption" th:text="${report.actions.done > 0}
+				   ? #{report.compliance.closedOnTime.caption(${report.actions.doneOnTime}, ${report.actions.done})}
+				   : #{report.compliance.closedOnTime.none}">5 of 6 actions</p>
+				<span class="progress" aria-hidden="true" th:if="${report.actions.onTimePercent != null}"><span class="progress__fill"
+				      th:style="'width:' + ${report.actions.onTimePercent} + '%'"></span></span>
+			</section>
+		</div>
+
+		<!--/* incidents by workflow status (AR2): a strip of status chips with their counts */-->
+		<section class="card report-status" aria-labelledby="report-status-title">
+			<h2 class="card__title-sm" id="report-status-title" th:text="#{report.compliance.incidentsByStatus(${report.incidents.total})}">Incidents by status (12)</h2>
+			<dl class="report-status__list">
+				<div class="report-status__item" th:each="entry : ${report.incidents.byStatus}">
+					<dt><span th:replace="~{fragments/chip :: status('incident', ${entry.key})}"></span></dt>
+					<dd th:text="${#numbers.formatInteger(entry.value, 1)}">3</dd>
+				</div>
+			</dl>
+		</section>
+
+		<!--/* daily logs: expected working days vs recorded vs signed off; per site on the global page */-->
+		<section class="card" aria-labelledby="report-logs-title">
+			<div class="card__header">
+				<h2 id="report-logs-title" th:text="${report.global()} ? #{report.compliance.dailyLogs.bySite} : #{report.compliance.dailyLogs}">Daily logs</h2>
+				<p class="card__subtitle" th:text="#{report.compliance.dailyLogs.hint}">One log is expected on every working day (Monday to Friday) on which the site is active, up to today.</p>
+			</div>
+			<dl class="report-stats" th:with="logs=${report.logs}">
+				<div>
+					<dt th:text="#{report.compliance.col.expected}">Expected days</dt>
+					<dd th:text="${#numbers.formatInteger(logs.expectedDays, 1)}">40</dd>
+				</div>
+				<div>
+					<dt th:text="#{report.compliance.col.logs}">Logs</dt>
+					<dd th:text="${#numbers.formatInteger(logs.total, 1)}">35</dd>
+					<dd class="report-stats__note" th:text="#{report.compliance.logs.ofExpected(${logs.expectedDays})}">of 40 expected days</dd>
+				</div>
+				<div>
+					<dt th:text="#{status.log.SIGNED_OFF}">Signed off</dt>
+					<dd th:text="${#numbers.formatInteger(logs.signedOff, 1)}">30</dd>
+					<dd class="report-stats__note" th:text="#{report.compliance.logs.ofRecorded(${logs.total})}">of 35 recorded</dd>
+				</div>
+				<div>
+					<dt th:text="#{report.compliance.logs.awaiting}">Awaiting sign-off</dt>
+					<dd th:text="${#numbers.formatInteger(logs.draft + logs.reopened, 1)}">5</dd>
+					<dd class="report-stats__note" th:text="#{report.compliance.logs.draftReopened(${logs.draft}, ${logs.reopened})}">3 draft · 2 reopened</dd>
+				</div>
+				<div>
+					<dt th:text="#{report.compliance.col.revised}">Corrected after sign-off</dt>
+					<dd th:text="${#numbers.formatInteger(logs.revised, 1)}">2</dd>
+				</div>
+				<div th:classappend="${logs.daysWithoutLog > 0} ? 'report-stats--alert'">
+					<dt th:text="#{report.compliance.col.missing}">Days without log</dt>
+					<dd th:text="${#numbers.formatInteger(logs.daysWithoutLog, 1)}">5</dd>
+				</div>
+			</dl>
+
+			<div class="table-wrap table-wrap--flush" th:if="${report.global()}">
+				<table class="table table--stack table--report-sites">
+					<caption class="visually-hidden" th:text="#{report.compliance.dailyLogs.bySite}">Daily logs by site</caption>
+					<thead th:replace="~{fragments/table-row :: header(${ {'report.compliance.col.site', 'report.compliance.col.expected', 'report.compliance.col.logs', 'status.log.SIGNED_OFF', 'status.log.DRAFT', 'status.log.REOPENED', 'report.compliance.col.revised', 'report.compliance.col.missing'} })}"></thead>
+					<tbody>
+					<tr th:each="row : ${report.sites}">
+						<td class="cell--title cell--accent" th:attr="data-label=#{report.compliance.col.site}">
+							<a th:href="@{/sites/{id}/compliance(id=${row.site.id}, from=${report.period.from}, to=${report.period.to})}">
+								<span class="cell__code" th:text="${row.site.code}">ZG-01</span>
+								<span th:text="${row.site.name}">Residential Complex Lanište</span>
+							</a>
+						</td>
+						<td th:replace="~{fragments/table-row :: cell(#{report.compliance.col.expected}, ${#numbers.formatInteger(row.logs.expectedDays, 1)}, null)}"></td>
+						<td th:replace="~{fragments/table-row :: cell(#{report.compliance.col.logs}, ${#numbers.formatInteger(row.logs.total, 1)}, 'strong')}"></td>
+						<td th:replace="~{fragments/table-row :: cell(#{status.log.SIGNED_OFF}, ${#numbers.formatInteger(row.logs.signedOff, 1)}, null)}"></td>
+						<td th:replace="~{fragments/table-row :: cell(#{status.log.DRAFT}, ${#numbers.formatInteger(row.logs.draft, 1)}, null)}"></td>
+						<td th:replace="~{fragments/table-row :: cell(#{status.log.REOPENED}, ${#numbers.formatInteger(row.logs.reopened, 1)}, null)}"></td>
+						<td th:replace="~{fragments/table-row :: cell(#{report.compliance.col.revised}, ${#numbers.formatInteger(row.logs.revised, 1)}, null)}"></td>
+						<td th:attr="data-label=#{report.compliance.col.missing}"
+						    th:classappend="${row.logs.daysWithoutLog > 0} ? 'cell--alert'"
+						    th:text="${#numbers.formatInteger(row.logs.daysWithoutLog, 1)}">5</td>
+					</tr>
+					<tr class="row--total" th:if="${#lists.size(report.sites) > 1}">
+						<th scope="row" th:text="#{report.compliance.col.total}">All sites</th>
+						<td th:replace="~{fragments/table-row :: cell(#{report.compliance.col.expected}, ${#numbers.formatInteger(report.logs.expectedDays, 1)}, 'strong')}"></td>
+						<td th:replace="~{fragments/table-row :: cell(#{report.compliance.col.logs}, ${#numbers.formatInteger(report.logs.total, 1)}, 'strong')}"></td>
+						<td th:replace="~{fragments/table-row :: cell(#{status.log.SIGNED_OFF}, ${#numbers.formatInteger(report.logs.signedOff, 1)}, 'strong')}"></td>
+						<td th:replace="~{fragments/table-row :: cell(#{status.log.DRAFT}, ${#numbers.formatInteger(report.logs.draft, 1)}, 'strong')}"></td>
+						<td th:replace="~{fragments/table-row :: cell(#{status.log.REOPENED}, ${#numbers.formatInteger(report.logs.reopened, 1)}, 'strong')}"></td>
+						<td th:replace="~{fragments/table-row :: cell(#{report.compliance.col.revised}, ${#numbers.formatInteger(report.logs.revised, 1)}, 'strong')}"></td>
+						<td th:replace="~{fragments/table-row :: cell(#{report.compliance.col.missing}, ${#numbers.formatInteger(report.logs.daysWithoutLog, 1)}, 'strong')}"></td>
+					</tr>
+					<th:block th:if="${report.sites.empty}">
+						<tr th:replace="~{fragments/table-row :: emptyRow(8, #{report.compliance.noSites})}"></tr>
+					</th:block>
+					</tbody>
+				</table>
+			</div>
+			<p class="text-muted" th:if="${!report.global() and report.sites.empty}" th:text="#{report.compliance.noSites}">No site was active in this period.</p>
+		</section>
+
+		<!--/* corrective actions table with the All / Open / Done / Overdue segments (Figma: top right of the card) */-->
+		<section class="card" aria-labelledby="report-actions-title" id="actions">
+			<div class="card__header card__header--row">
+				<div class="card__header">
+					<h2 id="report-actions-title" th:text="#{report.compliance.correctiveActions}">Corrective actions</h2>
+					<p class="card__subtitle" th:text="#{report.compliance.correctiveActions.subtitle}">Actions raised from incident investigations and reviews.</p>
+				</div>
+				<nav class="segmented segmented--links" th:aria-label="#{report.compliance.actionFilter.label}">
+					<a th:each="f : ${actionFilters}" th:href="@{${filterUrl}(actions=${f})} + '#actions'" th:aria-current="${f == actionFilter} ? 'page'"
+					   th:with="count=${f.name() == 'ALL' ? report.actions.total : (f.name() == 'OPEN' ? report.actions.open : (f.name() == 'DONE' ? report.actions.done : report.actions.overdue))}"
+					   th:text="#{${'report.compliance.actionFilter.' + f}(${count})}">All 21</a>
+				</nav>
+			</div>
+			<div class="table-wrap table-wrap--flush">
+				<table class="table table--stack table--report-actions">
+					<caption class="visually-hidden" th:text="#{report.compliance.correctiveActions}">Corrective actions</caption>
+					<thead th:replace="~{fragments/table-row :: header(${ {'report.compliance.col.action', 'report.compliance.col.incident', 'report.compliance.col.assignee', 'report.compliance.col.dueDate', 'common.status'} })}"></thead>
+					<tbody>
+					<tr th:each="a : ${actions}">
+						<td class="cell--title cell--strong" th:attr="data-label=#{report.compliance.col.action}" th:text="${a.description}">Replace damaged edge protection</td>
+						<td th:attr="data-label=#{report.compliance.col.incident}">
+							<span class="report-cell-stack">
+								<a class="report-incident" th:href="@{/incidents/{id}(id=${a.incidentId})}" th:text="#{report.compliance.incidentRef(${a.incidentId}, ${a.incidentTitle})}">INC-1042 · Fall from slab edge</a>
+								<span class="cell__sub" th:if="${report.global()}" th:text="${a.siteCode}">ZG-01</span>
+							</span>
+						</td>
+						<td th:replace="~{fragments/table-row :: cell(#{report.compliance.col.assignee}, ${a.assigneeName} ?: #{common.notSet}, null)}"></td>
+						<td th:replace="~{fragments/table-row :: cell(#{report.compliance.col.dueDate}, ${#temporals.format(a.dueDate, dateFormat)}, null)}"></td>
+						<td th:attr="data-label=#{common.status}">
+							<span class="report-cell-stack">
+								<span th:replace="~{fragments/chip :: status('action', ${a.status})}"></span>
+								<span class="cell__sub" th:if="${a.completedAt != null}"
+								      th:text="${a.onTime} ? #{report.compliance.closed.onTime(${#temporals.format(a.completedAt, dateFormat)})} : #{report.compliance.closed.late(${#temporals.format(a.completedAt, dateFormat)})}">Closed 10 May 2025, on time</span>
+							</span>
+						</td>
+					</tr>
+					<th:block th:if="${actions.empty}">
+						<tr th:replace="~{fragments/table-row :: emptyRow(5, #{report.compliance.noActions})}"></tr>
+					</th:block>
+					</tbody>
+				</table>
+			</div>
+			<nav th:replace="~{fragments/pagination :: pager(${actions}, @{${pageUrl}})}"></nav>
+		</section>
+	</th:block>
+</div>
+</body>
+</html>

@@ -27,7 +27,8 @@ import hr.algebra.sitelog.site.service.SiteService;
 import hr.algebra.sitelog.site.service.SiteStatusFilter;
 
 /**
- * Site screens: list with filter, detail (overview KPIs and the daily logs tab), New site /
+ * Site screens: list with filter, detail (overview KPIs and the daily logs tab; the Compliance tab
+ * redirects to {@code /sites/{id}/compliance}), New site /
  * Site settings form and delete. Thin: form -> service -> redirect with flash (PRG).
  */
 @Controller
@@ -72,6 +73,10 @@ public class SiteController {
 	@GetMapping("/{id}")
 	public String detail(@PathVariable Long id, @RequestParam(name = "tab", defaultValue = "overview") String tab,
 			@PageableDefault(size = 20) Pageable pageable, Model model) {
+		if ("compliance".equals(tab)) {
+			// the Compliance tab is the site's compliance report (ComplianceReportController)
+			return "redirect:/sites/" + id + "/compliance";
+		}
 		SiteDetails site = siteService.get(id);
 		model.addAttribute("site", site);
 		model.addAttribute("tab", TABS.contains(tab) ? tab : "overview");

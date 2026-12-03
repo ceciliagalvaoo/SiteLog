@@ -15,6 +15,12 @@ public final class ApiDocs {
 			 "code":"validation.request.invalid",
 			 "errors":[{"field":"code","code":"validation.site.code.required","message":"Code is required"}]}""";
 
+	public static final String BAD_REQUEST_PERIOD = """
+			{"type":"about:blank","title":"Bad Request","status":400,
+			 "detail":"To must be on or after From","instance":"/api/v1/reports/compliance",
+			 "code":"validation.report.period.order",
+			 "errors":[{"field":"to","code":"validation.report.period.order","message":"To must be on or after From"}]}""";
+
 	public static final String NOT_FOUND = """
 			{"type":"about:blank","title":"Not Found","status":404,
 			 "detail":"The page or record you are looking for does not exist.","instance":"/api/v1/sites/999",

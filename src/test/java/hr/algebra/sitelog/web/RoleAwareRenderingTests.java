@@ -19,6 +19,8 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
+import jakarta.persistence.EntityManager;
+
 import hr.algebra.sitelog.TestcontainersConfiguration;
 
 /**
@@ -53,6 +55,9 @@ class RoleAwareRenderingTests {
 	@Autowired
 	UserDetailsService userDetailsService;
 
+	@Autowired
+	EntityManager em;
+
 	private long id(String sql, Object... args) {
 		return jdbc.queryForObject(sql, Long.class, args);
 	}
@@ -72,6 +77,9 @@ class RoleAwareRenderingTests {
 	}
 
 	private String html(String url, String email) throws Exception {
+		// each request starts with an empty persistence context, as in production (the test
+		// transaction would otherwise keep entities of the previous request, stale after jdbc.update)
+		em.clear();
 		return mvc.perform(get(url).cookie(new Cookie("lang", "en"))
 				.with(user(userDetailsService.loadUserByUsername(email))))
 			.andExpect(status().isOk())
@@ -342,6 +350,32 @@ class RoleAwareRenderingTests {
 				.contains("AI service unavailable")
 				.doesNotContain(manualForm, "draft-review-form");
 		}
+	}
+
+	// ------------------------------------------------------------------ compliance report (M4-01)
+
+	@ParameterizedTest
+	@ValueSource(strings = { ADMIN, MANAGER, OTHER_MANAGER, SUPERVISOR, INSPECTOR })
+	void everyRoleReadsTheComplianceReportWithoutActions(String email) throws Exception {
+		long zg01 = siteId("ZG-01");
+		for (String url : new String[] { "/reports/compliance", "/sites/" + zg01 + "/compliance" }) {
+			String page = html(url, email);
+			assertThat(page).as(url).contains("class=\"report-kpis\"", "href=\"/api/v1/reports/compliance?");
+			// read-only: the report content holds the GET filter only, no POST form and no record action
+			String content = page.substring(page.indexOf("id=\"content\""));
+			assertThat(content).as(url).doesNotContain("method=\"post\"", "/edit\"", "data-modal-open");
+		}
+	}
+
+	@Test
+	void inspectorReachesTheComplianceReportFromTheMenu() throws Exception {
+		assertThat(html("/sites", INSPECTOR)).contains("href=\"/reports/compliance\"");
+		assertThat(html("/reports/compliance", INSPECTOR))
+			.contains("href=\"/reports/compliance\" aria-current=\"page\"", "Compliance report");
+		long zg01 = siteId("ZG-01");
+		assertThat(html("/sites/" + zg01, INSPECTOR)).contains("href=\"/sites/" + zg01 + "/compliance\"");
+		assertThat(html("/sites/" + zg01 + "/compliance", INSPECTOR))
+			.contains("href=\"/sites/" + zg01 + "/compliance\" aria-current=\"page\"");
 	}
 
 	// ------------------------------------------------------------------ crews

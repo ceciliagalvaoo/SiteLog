@@ -53,7 +53,7 @@
 			<span th:text="#{site.tab.incidents}">Incidents</span>
 			<span class="tabs__count" th:text="${page.totalElements}">3</span>
 		</a>
-		<a class="tabs__link" th:href="@{/sites/{id}(id=${site.id}, tab='compliance')}" th:text="#{site.tab.compliance}">Compliance</a>
+		<a class="tabs__link" th:href="@{/sites/{id}/compliance(id=${site.id})}" th:text="#{site.tab.compliance}">Compliance</a>
 	</nav>
 
 	<form class="filter-bar" method="get" th:action="@{${listUrl}}" role="search" th:aria-label="#{incident.filter.label}">

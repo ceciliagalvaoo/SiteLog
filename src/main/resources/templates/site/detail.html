@@ -1,9 +1,10 @@
 <!DOCTYPE html>
 <!--/*
-  Site detail (Figma p. 29 overview, p. 31 daily logs, p. 31b daily logs empty, p. 33 compliance;
+  Site detail (Figma p. 29 overview, p. 31 daily logs, p. 31b daily logs empty;
   p. 4 is the overview with the "Daily log saved" flash). One template, one tab per request
-  (?tab=overview|logs|compliance): every tab is a real link, no JS. The Incidents tab (p. 32) is
-  the site's incident list, incident/list.html at /sites/{id}/incidents.
+  (?tab=overview|logs): every tab is a real link, no JS. The Incidents tab (p. 32) is
+  the site's incident list, incident/list.html at /sites/{id}/incidents; the Compliance tab (p. 33)
+  is the site's compliance report, report/compliance.html at /sites/{id}/compliance.
   Model: site (SiteDetails with the KPIs), tab, logs (Page<DailyLogSummary>), contextTitle.
   Delete: confirmation modal (no frame - built from the Modal component); when the site holds
   records the modal explains why it cannot be deleted instead of offering the button.
@@ -54,8 +55,7 @@
 			<span th:text="#{site.tab.incidents}">Incidents</span>
 			<span class="tabs__count" th:text="${site.openIncidentCount}">1</span>
 		</a>
-		<a class="tabs__link" th:href="@{/sites/{id}(id=${site.id}, tab='compliance')}" th:aria-current="${tab == 'compliance'} ? 'page'"
-		   th:text="#{site.tab.compliance}">Compliance</a>
+		<a class="tabs__link" th:href="@{/sites/{id}/compliance(id=${site.id})}" th:text="#{site.tab.compliance}">Compliance</a>
 	</nav>
 
 	<!-- ============================================================ overview -->
@@ -129,12 +129,11 @@
 
 	<!-- ============================================================ incidents / compliance
 	     The Incidents tab links to the site's incident list (/sites/{id}/incidents, p. 32), which
-	     repeats this header and tab bar; ?tab=incidents (old links) points there. -->
+	     repeats this header and tab bar; ?tab=incidents (old links) points there. The Compliance
+	     tab is the site's compliance report (/sites/{id}/compliance, p. 33, report/compliance.html);
+	     ?tab=compliance redirects there. -->
 	<div class="card" th:if="${tab == 'incidents'}">
 		<div th:replace="~{fragments/table-row :: emptyState(#{site.incidents.title(${site.openIncidentCount})}, #{site.incidents.body}, #{site.incidents.open}, @{/sites/{id}/incidents(id=${site.id})})}"></div>
-	</div>
-	<div class="card" th:if="${tab == 'compliance'}">
-		<div th:replace="~{fragments/table-row :: emptyState(#{site.compliance.title(${site.openCorrectiveActionCount})}, #{site.compliance.body}, null, null)}"></div>
 	</div>
 
 	<!-- ============================================================ delete confirmation (ADMIN) -->
