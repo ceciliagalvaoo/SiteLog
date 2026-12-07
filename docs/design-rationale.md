@@ -194,6 +194,16 @@ action" → "Datum završetka korektivne radnje"). The component set is built fo
 crew-row columns have a minimum width rather than a fixed one. No text is placed in fixed-width
 boxes, so the CSS uses `min-width`, wrapping and flex/grid instead of fixed widths.
 
+**M4 i18n audit.** Every screen was captured with Playwright at 390 and 1440 px in both languages,
+with an automatic check for horizontal page scroll and for buttons, chips, tabs, table headers and
+labels whose text is wider than their box: no overflow in either language. One deviation from the
+prototype came out of it: in the mobile daily-log card the status chip sat in a fixed column next to
+the date, so the longest Croatian status ("Ponovno otvoren") squeezed "28. 10. 2026." onto two
+lines. The card row now wraps (flex-wrap): the date never breaks, and a chip that does not fit
+moves under it, right-aligned. English and short Croatian statuses stay on one line, as drawn.
+The Croatian role name of the Safety Supervisor is now "Voditelj zaštite na radu" everywhere (the
+AI screens already used it; the rest said "Nadzornik sigurnosti").
+
 ## Mobile (390 px)
 
 Site Managers fill daily logs on the site, often on a phone. The mobile frames cover the list and
