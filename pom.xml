@@ -18,6 +18,8 @@
 		<springdoc.version>3.2.0</springdoc.version>
 		<!-- 2.0.x is the Spring AI line built against Spring Boot 4.1 (2.1.x targets Boot 4.2). -->
 		<spring-ai.version>2.0.3</spring-ai.version>
+		<!-- 7.11.x is the ShedLock line built and tested against Spring Boot 4.1.2 (7.12.x targets Boot 4.2). -->
+		<shedlock.version>7.11.0</shedlock.version>
 	</properties>
 	<!--
 		Spring AI BOM: one version for every Spring AI module, so the starter below needs none.
@@ -91,6 +93,22 @@
 		<dependency>
 			<groupId>org.springframework.ai</groupId>
 			<artifactId>spring-ai-starter-model-anthropic</artifactId>
+		</dependency>
+
+		<!--
+			Scheduled jobs (hr.algebra.sitelog.job, ADR-0004): @SchedulerLock around each @Scheduled
+			method, with the lock kept in the shedlock table (V12) through JdbcTemplate, so only one
+			instance runs a job even when two instances are up (e.g. during a Render deploy).
+		-->
+		<dependency>
+			<groupId>net.javacrumbs.shedlock</groupId>
+			<artifactId>shedlock-spring</artifactId>
+			<version>${shedlock.version}</version>
+		</dependency>
+		<dependency>
+			<groupId>net.javacrumbs.shedlock</groupId>
+			<artifactId>shedlock-provider-jdbc-template</artifactId>
+			<version>${shedlock.version}</version>
 		</dependency>
 
 		<dependency>

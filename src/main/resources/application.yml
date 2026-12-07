@@ -74,6 +74,24 @@ sitelog:
     daily-request-limit: ${AI_DAILY_REQUEST_LIMIT:20}
     # Longest shift note sent to the model (characters); longer notes are refused (422).
     max-shift-note-length: 4000
+  # Scheduled jobs (hr.algebra.sitelog.job, ADR-0004). Cron: second minute hour day month weekday,
+  # evaluated in sitelog.time-zone (not the server's UTC). Both run once a day; ShedLock (V12)
+  # makes sure only one instance runs each of them.
+  jobs:
+    # Master switch for @Scheduled. The tests turn it off (src/test/resources/config/application.yml)
+    # and call the jobs directly; set SITELOG_JOBS_ENABLED=false to stop them on an instance.
+    enabled: ${SITELOG_JOBS_ENABLED:true}
+    overdue-corrective-actions:
+      # 00:15 every day: right after the due date has passed, and outside the 02:00-03:00 hour
+      # that is skipped or repeated when daylight saving time changes.
+      cron: ${JOB_OVERDUE_ACTIONS_CRON:0 15 0 * * *}
+    unsigned-daily-logs:
+      # 08:00 every day: the manager gets the reminder at the start of the working day, for the
+      # logs of yesterday and earlier that are still DRAFT or REOPENED.
+      cron: ${JOB_UNSIGNED_LOGS_CRON:0 0 8 * * *}
+      # Only logs of the last N days are reminded: a draft abandoned weeks ago does not produce a
+      # notification every morning forever (the site page still lists it).
+      lookback-days: ${JOB_UNSIGNED_LOGS_LOOKBACK_DAYS:7}
 
 # REST API documentation (springdoc-openapi 3.x): only the /api/** controllers are documented.
 # /v3/api-docs and /swagger-ui.html need a signed-in user (anyRequest().authenticated()).

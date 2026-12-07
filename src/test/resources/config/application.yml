@@ -1,0 +1,7 @@
+# Test-only overrides. Spring Boot reads classpath:/config/application.yml IN ADDITION to
+# classpath:/application.yml (src/main/resources) and lets it win, so only the keys below change.
+sitelog:
+  jobs:
+    # No @Scheduled trigger in the tests: a job firing in the middle of a test would change its
+    # data. Job tests call the job or its service directly (SchedulingConfig, ScheduledJobsTests).
+    enabled: false
