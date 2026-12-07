@@ -1,7 +1,7 @@
 ---
 title: Database schema
 sidebar_position: 3
-description: Physical PostgreSQL schema created by the Flyway migrations V1–V11 — tables, constraints, indexes (including the compliance report indexes), lock triggers, append-only audit tables (Envers and domain actions), notifications, AI drafts and the AI request cap, demo data.
+description: Physical PostgreSQL schema created by the Flyway migrations V1–V13 — tables, constraints, indexes (including the compliance report and overdue job indexes), lock triggers, append-only audit tables (Envers and domain actions), notifications, AI drafts and the AI request cap, the ShedLock table, demo data.
 ---
 
 # Database schema
@@ -18,7 +18,10 @@ service tests; V9 by `NonBlankTextConstraintTests` (every recreated constraint r
 whitespace-only text and no `CHECK` still uses `btrim`); V10 through the AI review flow
 (`IncidentDraftFlowTests`, `IncidentDraftHttpFlowTests`) and `NotificationConstraintTests`; V11
 (indexes only) by the compliance report tests and the `EXPLAIN` plans in
-[Performance](../performance.md#2-composite-index-for-the-compliance-report).
+[Performance](../performance.md#2-composite-index-for-the-compliance-report); V12 by
+`ScheduledJobsIntegrationTests` (the lock row and two executors racing for it); V13 by the overdue
+job tests (`ScheduledJobsIntegrationTests`, `CorrectiveActionRepositoryTests`), which write the new
+`domain_action` value.
 The JPA entities and the Envers mappings are checked by Hibernate against this schema at startup
 (`ddl-auto=validate`). `incident_draft` is mapped by the `IncidentDraft` entity since M3 week 11;
 `ai_request_usage` has no entity on purpose (one atomic upsert through `JdbcClient`, see below).
@@ -26,7 +29,8 @@ The JPA entities and the Envers mappings are checked by Hibernate against this s
 Related pages: [domain model](./domain-model.md) (entities, roles, state machines),
 [architecture overview](./overview.md) (layers and request flows),
 [ADR-0001](../adr/0001-persistence-model.md) (persistence model),
-[ADR-0003](../adr/0003-reopen-audit-trail.md) (reopen audit trail).
+[ADR-0003](../adr/0003-reopen-audit-trail.md) (reopen audit trail),
+[ADR-0004](../adr/0004-scheduling-lock.md) (scheduled jobs and ShedLock).
 
 ## Migrations
 
@@ -43,9 +47,11 @@ Related pages: [domain model](./domain-model.md) (entities, roles, state machine
 | `V9__non_blank_text_checks.sql` | Recreates five "not blank" `CHECK`s with `~ '\S'` instead of `btrim(...) <> ''` (same names); data fix for rows the new rules would refuse ([Non-blank text](#non-blank-text-v9)). |
 | `V10__ai_draft_review_actions_and_notification.sql` | Only `CHECK` values: `ck_domain_action_action` (+ `INCIDENT_CREATED_FROM_DRAFT`, `INCIDENT_DRAFT_UPDATED`, `_REJECTED`, `_ACCEPTED`), `ck_domain_action_entity_type` (+ `INCIDENT_DRAFT`), `ck_notification_type` (+ `AI_DRAFT_CREATED`). |
 | `V11__compliance_indexes.sql` | Indexes for the compliance report (AR3): `ix_incident_site_occurred_at`, `ix_incident_occurred_at`, `ix_daily_log_log_date`; drops `ix_incident_site` ([Indexes for the compliance report](#indexes-for-the-compliance-report-v11)). |
+| `V12__shedlock.sql` | `shedlock`: the lock table of the scheduled jobs (ShedLock's PostgreSQL DDL), one row per job ([`shedlock`](#shedlock-v12--scheduled-job-locks)). |
+| `V13__overdue_corrective_action_job.sql` | `ck_domain_action_action` + `CORRECTIVE_ACTION_OVERDUE` (timeline entry of the nightly job); partial index `ix_corrective_action_open_due` ([Index for the overdue job](#indexes-for-the-overdue-job-v13)). |
 
-Committed migrations are never edited; a change to the schema is a new file; the next one is `V12__...`. V9 and
-V10 change constraints of earlier migrations by dropping and adding them again with the same
+Committed migrations are never edited; a change to the schema is a new file; the next one is `V14__...`. V9,
+V10 and V13 change constraints of earlier migrations by dropping and adding them again with the same
 name, inside the migration's transaction.
 
 Conventions used in every migration (stated in the V2 header):
@@ -217,6 +223,12 @@ erDiagram
         bigint rev PK, FK
         smallint revtype
     }
+    shedlock {
+        varchar name PK "job lock name"
+        timestamp lock_until
+        timestamp locked_at
+        varchar locked_by
+    }
 ```
 
 ## Table reference
@@ -363,7 +375,7 @@ PK `pk_incident_affected_crew (incident_id, crew_id)`.
 | `description` | `varchar(500)` | NN | |
 | `assignee_id` | `bigint` | null | `fk_corrective_action_assignee` → `app_user(id)`; index `ix_corrective_action_assignee`; optional relation |
 | `due_date` | `date` | NN | |
-| `status` | `varchar(10)` | NN | default `'OPEN'`; `ck_corrective_action_status`: `OPEN`, `DONE`, `OVERDUE` |
+| `status` | `varchar(10)` | NN | default `'OPEN'`; `ck_corrective_action_status`: `OPEN`, `DONE`, `OVERDUE`; `OPEN` rows are in the partial index `ix_corrective_action_open_due (due_date)` (V13) |
 | `completed_at` | `timestamptz` | null | `ck_corrective_action_completed`: `(status = 'DONE') = (completed_at IS NOT NULL)` |
 
 ### `log_reopen_request` (V3)
@@ -467,9 +479,13 @@ One row per user and day: how many shift notes the user sent to the extractor th
 - **Message key, not text (decision of 2026-11-08, columns added in V7).** Notifications created
   by the application store `title` = `notification.type.<TYPE>` (a key) and `body_key` +
   `body_args`; the old free-text `body` stays for rows created before V7. V6 stays as committed.
-- **Producers (M3 weeks 10–11).** `NotificationPublisher` inserts `REOPEN_REQUESTED`,
-  `HIGH_SEVERITY_INCIDENT` and `AI_DRAFT_CREATED` rows for every active safety supervisor; the two
-  job types follow in M4 ([Architecture — Notifications](./overview.md#14-notifications)).
+- **Producers.** `NotificationPublisher` inserts `REOPEN_REQUESTED`,
+  `HIGH_SEVERITY_INCIDENT` and `AI_DRAFT_CREATED` rows for every active safety supervisor; the
+  scheduled jobs insert `CORRECTIVE_ACTION_OVERDUE` (supervisors and assignee) and
+  `DAILY_LOG_UNSIGNED` (site manager) ([Architecture — Notifications](./overview.md#14-notifications)).
+- **De-duplication of the reminder.** The unsigned log job reads `(recipient_id, link)` of the
+  `DAILY_LOG_UNSIGNED` rows created since midnight (Zagreb time) in one query and skips those;
+  there is no unique constraint for it.
 
 ### `domain_action` (V7) — recorded domain actions
 
@@ -479,21 +495,38 @@ One row per call of a service method annotated with `@AuditedAction`
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | `id` | `bigint` identity | NN | PK |
-| `action` | `varchar(40)` | NN | `ck_domain_action_action`: the 18 values of `DomainActionType` (`LOG_SIGNED_OFF`, `LOG_REOPEN_REQUESTED`, `LOG_REOPEN_APPROVED`, `LOG_REOPEN_REJECTED`, `INCIDENT_REPORTED`, `INCIDENT_UPDATED`, `INCIDENT_REVIEW_STARTED`, `INCIDENT_SIGNED_OFF`, `INCIDENT_CLOSED`, `INCIDENT_DELETED`, `CORRECTIVE_ACTION_ADDED`, `CORRECTIVE_ACTION_UPDATED`, `CORRECTIVE_ACTION_DONE`, `CORRECTIVE_ACTION_DELETED`; V10: `INCIDENT_CREATED_FROM_DRAFT`, `INCIDENT_DRAFT_UPDATED`, `INCIDENT_DRAFT_REJECTED`, `INCIDENT_DRAFT_ACCEPTED`) |
+| `action` | `varchar(40)` | NN | `ck_domain_action_action`: the 19 values of `DomainActionType` (`LOG_SIGNED_OFF`, `LOG_REOPEN_REQUESTED`, `LOG_REOPEN_APPROVED`, `LOG_REOPEN_REJECTED`, `INCIDENT_REPORTED`, `INCIDENT_UPDATED`, `INCIDENT_REVIEW_STARTED`, `INCIDENT_SIGNED_OFF`, `INCIDENT_CLOSED`, `INCIDENT_DELETED`, `CORRECTIVE_ACTION_ADDED`, `CORRECTIVE_ACTION_UPDATED`, `CORRECTIVE_ACTION_DONE`, `CORRECTIVE_ACTION_DELETED`; V10: `INCIDENT_CREATED_FROM_DRAFT`, `INCIDENT_DRAFT_UPDATED`, `INCIDENT_DRAFT_REJECTED`, `INCIDENT_DRAFT_ACCEPTED`; V13: `CORRECTIVE_ACTION_OVERDUE`) |
 | `entity_type` | `varchar(30)` | NN | `ck_domain_action_entity_type`: `DAILY_LOG`, `INCIDENT`, `INCIDENT_DRAFT` (V10) (corrective actions are recorded on their incident) |
 | `entity_id` | `bigint` | null | **no foreign key on purpose**: the target table depends on `entity_type`, and the record of an action must outlive its target (a deleted incident) |
-| `actor_id` | `bigint` | null | `fk_domain_action_actor` → `app_user(id)`; index `ix_domain_action_actor`; null for a call without a signed-in user |
+| `actor_id` | `bigint` | null | `fk_domain_action_actor` → `app_user(id)`; index `ix_domain_action_actor`; null for a call without a signed-in user and for the rows of the overdue job (shown as *System*) |
 | `actor_email` | `varchar(255)` | null | kept as text, so the row stays readable if the user changes |
 | `occurred_at` | `timestamptz` | NN | default `now()` |
 | `outcome` | `varchar(10)` | NN | `ck_domain_action_outcome`: `SUCCESS`, `REJECTED`, `DENIED`, `FAILED` |
 | `duration_ms` | `integer` | NN | default 0; `ck_domain_action_duration`: `>= 0` |
-| `detail` | `varchar(500)` | null | message key of a business refusal or the exception class; null on success; never a message with data |
+| `detail` | `varchar(500)` | null | message key of a business refusal or the exception class; null on a user's successful action; `corrective_action=<id>` on the rows of the overdue job; never a message with data |
 
 - Index `ix_domain_action_entity (entity_type, entity_id, occurred_at)` serves the timeline of
   one record (incident detail, daily log history), oldest first.
 - **Append-only:** `trg_domain_action_append_only` (`BEFORE UPDATE OR DELETE`, row) and
   `trg_domain_action_no_truncate` (`BEFORE TRUNCATE`, statement) call the same
   `audit_append_only_guard()` as the Envers tables ([Append-only](#append-only-v5)).
+
+### `shedlock` (V12) — scheduled job locks
+
+Written only by ShedLock's `JdbcTemplateLockProvider`; no JPA entity. Names and types are the
+provider's official PostgreSQL DDL and must stay as they are.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `name` | `varchar(64)` | NN | PK; the lock name of `@SchedulerLock`: `overdue-corrective-actions`, `unsigned-daily-logs` |
+| `lock_until` | `timestamp` | NN | locked until this moment: now + `lockAtMostFor` (10 min) while the job runs, `locked_at` + `lockAtLeastFor` (1 min) after it finished |
+| `locked_at` | `timestamp` | NN | when the current or last run took the lock |
+| `locked_by` | `varchar(255)` | NN | host name of the instance that took it |
+
+The provider uses the database clock (`usingDbTime()`), so the two timestamps are UTC values from
+PostgreSQL, not from the application servers. An instance takes the lock with
+`UPDATE ... WHERE name = ? AND lock_until <= now()` (or an `INSERT` the first time); 0 rows means
+another instance holds it and the run is skipped.
 
 ### Audit tables (V3, append-only since V5)
 
@@ -525,6 +558,30 @@ in full (sequential scan).
 The incident and corrective action queries of the report are written once for one site and once
 for every site, so the site index is used even under a generic plan. Plans and numbers before and
 after: [Performance — section 2](../performance.md#2-composite-index-for-the-compliance-report).
+
+## Indexes for the overdue job (V13)
+
+The nightly job runs one statement:
+
+```sql
+UPDATE corrective_action SET status = 'OVERDUE'
+WHERE status = 'OPEN' AND due_date < :today
+RETURNING id;
+```
+
+`ix_corrective_action_open_due ON corrective_action (due_date) WHERE status = 'OPEN'` holds only
+the open actions, so it stays small while `DONE` actions accumulate, and only inserts of open
+actions and status changes maintain it. Measured with `EXPLAIN (ANALYZE, BUFFERS)` on the
+measurement dataset (`scripts/perf`, 150 000 corrective actions, 429 `OPEN`, 368 of them past
+due):
+
+| | Plan | Pages read | Scan time | Whole `UPDATE` |
+|---|---|---|---|---|
+| Without the index | Seq Scan on `corrective_action` | 2 000 | ~13–15 ms | 15–20 ms |
+| With the index | Index Scan on `ix_corrective_action_open_due` | 17 | ~0.1–0.25 ms | 4–7 ms (writing the 368 rows) |
+
+Index size: 16 kB against 16 MB of table. Without it the job's cost grows with the whole history;
+with it, with the open actions only.
 
 ## Integrity rules in the database
 

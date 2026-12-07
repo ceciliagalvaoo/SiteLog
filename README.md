@@ -56,15 +56,15 @@ Domain model, roles and state machines: [`docs/architecture/domain-model.md`](do
 | M1 | week 4 (delivered week 5, 2026-11-01) | Domain model, ADR-0001, empty project running with PostgreSQL in Docker, CI, low-fi wireframes, hosting and AI provider chosen | Done |
 | M2 | week 8 (2026-11-22) | Architecture and database design, migrations + seed, parent-child CRUD on screens, hi-fi prototype and component set | Implemented; checkpoint 2026-11-22 |
 | M3 | week 11 (2026-12-13) | Security with all roles, REST API + OpenAPI, audited reopen and severity workflow, AI feature behind a port with stub + evaluation cases, first deployment | In progress. Week 9 done: login, roles and method-level authorization, user administration and password change, production profile, Dockerfile, Render Blueprint, app + database in Docker Compose, first deployment on Render + Supabase. Week 10 done early (24–25 Nov 2026, during the calendar week of week 9): REST API with OpenAPI and ProblemDetail, audited reopen (AR1) with revision history, incident severity workflow (AR2) with corrective actions, domain action aspect, notifications for reopen requests and high-severity incidents (migration V7). Week 11 done early (29 Nov – 1 Dec 2026): AI incident draft behind the `IncidentDraftExtractor` port with Anthropic Claude (Spring AI 2.0.3, profile `ai`) and a deterministic stub, output validation, per-user daily request cap (V8), supervisor review that creates the signed incident (V10), non-blank constraints with `~ '\S'` (V9), session expiry when an admin deactivates a user or changes the role, ADR-0002, eight AI evaluation cases run against the real model (6 Pass, 1 Partial, 1 Fail), Claude enabled in production. |
-| M4 | week 14 (2027-01-03) | Compliance report, test coverage, i18n (en/hr), scheduled jobs, performance measurement, final deployment | In progress. Week 12 done early (2 Dec 2026): compliance report (AR3) on screens and REST, N+1 measurements on the daily log and incident detail, composite indexes for the report (V11), prompt v2 for the AI draft with evaluation cases 9–10. |
+| M4 | week 14 (2027-01-03) | Compliance report, test coverage, i18n (en/hr), scheduled jobs, performance measurement, final deployment | In progress. Week 12 done early (2 Dec 2026): compliance report (AR3) on screens and REST, N+1 measurements on the daily log and incident detail, composite indexes for the report (V11), prompt v2 for the AI draft with evaluation cases 9–10. Week 13 done early (7 Dec 2026): scheduled jobs with ShedLock (overdue corrective actions, unsigned daily log reminders), complete i18n audit en/hr. |
 | Final | week 15 (2027-01-10) | Everything, including the 10-minute video | Planned |
 
-What exists today (M1, M2, M3 and M4 week 12):
+What exists today (M1, M2, M3 and M4 weeks 12–13):
 
-- Flyway migrations `V1`–`V11`: domain tables with constraints, lock triggers for signed-off
+- Flyway migrations `V1`–`V13`: domain tables with constraints, lock triggers for signed-off
   daily logs, append-only audit tables (Envers and `domain_action`), notifications, AI drafts and
-  the AI request counter, demo data, and the indexes of the compliance report
-  ([database schema](docs/architecture/database.md)). Hibernate runs with `ddl-auto=validate`.
+  the AI request counter, demo data, the indexes of the compliance report, the ShedLock table and
+  the partial index of the overdue job ([database schema](docs/architecture/database.md)). Hibernate runs with `ddl-auto=validate`.
 - JPA entities for the whole model; Hibernate Envers audits
   `DailyLog`, `WorkEntry` and `CrewAssignment` with the user in `revinfo`
   ([ADR-0003](docs/adr/0003-reopen-audit-trail.md)).
@@ -97,8 +97,9 @@ What exists today (M1, M2, M3 and M4 week 12):
   - **Crews** `/crews`: list, create, edit, deactivate, delete only if never used.
   - **Notifications** `/notifications` and the bell in the top bar: unread counter, mark as read.
     Created for every active Safety Supervisor when a reopen is requested and when a `HIGH` /
-    `CRITICAL` incident is reported, stored as message key + arguments and shown in the
-    reader's language.
+    `CRITICAL` incident is reported; by the scheduled jobs for overdue corrective actions
+    (supervisors and assignee) and unsigned daily logs (site manager). Stored as message key +
+    arguments and shown in the reader's language.
   - **Login** `/login` (e-mail + password) and **logout** (POST with CSRF token).
   - **My profile** `/profile`: name, preferred language, password change.
   - **Users** `/admin/users` (Admin): list with search, create, edit, activate / deactivate,
@@ -117,6 +118,11 @@ What exists today (M1, M2, M3 and M4 week 12):
   changed, before / after) and the `@AuditedAction` aspect, which records sign-off, reopen
   request / approval / rejection, incident transitions and corrective action changes with
   their outcome in `domain_action` ([Architecture — Domain action aspect](docs/architecture/overview.md#13-domain-action-aspect)).
+- **Scheduled jobs** with ShedLock: overdue corrective actions every night at 00:15, unsigned
+  daily log reminders every morning at 08:00, Zagreb time; one run per day even with two
+  instances (see [Scheduled jobs and locking](#scheduled-jobs-and-locking)).
+- **i18n audit** (English and Croatian): two tests check the message bundles and every rendered
+  screen in both languages (see [Internationalisation](#internationalisation-en--hr)).
 - **Deployment files**: `application-prod.yml` (environment variables only), multi-stage
   `Dockerfile`, `render.yaml`, app + database with one `docker compose up` (see
   [Deployment](#deployment)).
@@ -129,7 +135,9 @@ What exists today (M1, M2, M3 and M4 week 12):
   `ForbiddenCallsHttpTests`); REST API tests per controller (`@WebMvcTest`: status codes,
   `Location`, `ProblemDetail`) and over real HTTP (`RestApiHttpTests`: CSRF, 401, the `HIGH`
   incident flow 422 → 201 → 403 → 200 → 409 → 200); reopen and incident flows against
-  PostgreSQL (`ReopenAndIncidentFlowTests`); the aspect (`DomainActionAspectTests`). Coverage
+  PostgreSQL (`ReopenAndIncidentFlowTests`); the aspect (`DomainActionAspectTests`); the
+  scheduled jobs and their lock (`ScheduledJobsIntegrationTests`); the i18n audit
+  (`MessageBundleAuditTests`, `I18nRenderingAuditTests`). Coverage
   report: [`docs/jacoco/`](docs/jacoco/index.html).
 
 Deployed at https://sitelog-aq2e.onrender.com (Render + Supabase).
@@ -156,7 +164,7 @@ only a safety supervisor turns it into an incident, already signed off
 | Spring Boot Actuator | `/actuator/health` for Docker and the Render health check. |
 | springdoc-openapi 3.x (3.2.0) | OpenAPI 3.1 document and Swagger UI generated from the REST controllers, with the status codes and `ProblemDetail` examples of every operation. |
 | Spring AI 2.x + Anthropic Claude *(M3)* | Provider abstraction with structured output; see [AI provider](#ai-provider). |
-| ShedLock *(M4, to be decided in ADR-0004)* | Prevents duplicate scheduled-job runs on more than one instance. |
+| ShedLock 7.11 | Lock row in PostgreSQL around each `@Scheduled` job, so only one instance runs it; one table instead of Quartz's ~11 (see [ADR-0004](docs/adr/0004-scheduling-lock.md)). |
 | JUnit 6, Mockito, Testcontainers | Unit tests with mocks; integration tests against real PostgreSQL, not H2. |
 | JaCoCo | Coverage report in `docs/jacoco/`; `./mvnw verify` fails if a `service` package drops below 80 % line coverage. |
 | Maven (wrapper) | Reproducible build without a local Maven install. |
@@ -348,6 +356,51 @@ creates the incident already signed off, with the same high-severity rules (AR2)
   [docs/ai-evaluation.md](docs/ai-evaluation.md) · setup on Render:
   [Deployment — AI provider](docs/operations/deployment.md#ai-provider-anthropic).
 
+## Scheduled jobs and locking
+
+| Job | When (Europe/Zagreb) | What it does |
+|---|---|---|
+| Overdue corrective actions | 00:15 every day | `OPEN` actions with a due date before today → `OVERDUE` (one `UPDATE ... RETURNING id`); the incident's version is incremented; every active Safety Supervisor and the assignee are notified; the incident timeline shows the change by *System*. |
+| Unsigned daily logs | 08:00 every day | Logs of the last 7 days up to yesterday still `DRAFT` or `REOPENED`, on running sites → reminder to the site's manager, at most once per log and day. |
+
+- **Lock:** ShedLock with the `shedlock` table (V12) in the same PostgreSQL. Every instance fires
+  its trigger; only the one that takes the job's row runs it. `lockAtMostFor` 10 min (a crashed
+  instance releases the lock), `lockAtLeastFor` 1 min (a late trigger on another instance still
+  skips), database clock (`usingDbTime()`). Chosen over Quartz JDBC (about 11 tables and its own
+  job model for two daily jobs without retry); reasons and other alternatives in
+  [ADR-0004](docs/adr/0004-scheduling-lock.md).
+- **Idempotent anyway:** the overdue job changes each action once (state transition); the
+  reminder job skips (manager, log) pairs already notified today.
+- **No user:** the two services the jobs call have no `@PreAuthorize` and no HTTP entry point.
+- **Configuration:** `SITELOG_JOBS_ENABLED` (default `true`), `JOB_OVERDUE_ACTIONS_CRON`,
+  `JOB_UNSIGNED_LOGS_CRON`, `JOB_UNSIGNED_LOGS_LOOKBACK_DAYS`; off in the tests, which call the
+  jobs directly. One `job_run` log line per run (logger `sitelog.jobs`).
+- **Free plan:** a sleeping Render instance runs no trigger, so an UptimeRobot monitor requests
+  `/actuator/health` every 5 minutes to keep it awake; see
+  [Deployment — Scheduled jobs](docs/operations/deployment.md#scheduled-jobs).
+
+Details: [Architecture — Scheduled jobs](docs/architecture/overview.md#17-scheduled-jobs).
+
+## Internationalisation (en / hr)
+
+Every screen, validation message, error page, notification and REST error exists in English
+(`messages.properties`) and Croatian (`messages_hr.properties`). The language comes from the
+`lang` cookie, set by `?lang=en|hr` (switcher in the user menu) or by the user's preferred
+language at login; English otherwise. Numbers and dates are formatted per locale through message
+keys (`7.25 hrs` / `7,25 h`, `83%` / `83 %`).
+
+Evidence (LO7), both run with `./mvnw verify`:
+
+- `MessageBundleAuditTests`: both bundles have the same keys, no empty or duplicate values, the
+  same `MessageFormat` arguments; every key is used; every enum shown in the UI has a text; no
+  template contains hard-coded visible text.
+- `I18nRenderingAuditTests`: about 63 screens, each as the role that uses it, in both languages,
+  plus error pages, form errors and REST `ProblemDetail` errors: no missing key, correct
+  `<html lang>`, no text of the other language; date, time and hour formats per locale.
+
+Known limitation: Croatian plurals use two forms (`1` and more than 1); the separate form for 2–4
+is not modelled. Details: [Architecture — Internationalisation](docs/architecture/overview.md#18-internationalisation).
+
 ## Deployment
 
 - **Image route: multi-stage `Dockerfile`** (not buildpacks, not Render's native runtime). Stage 1
@@ -414,11 +467,12 @@ What else the seed contains: [Database schema — Demo data](docs/architecture/d
 | ADR-0002 AI integration | [`docs/adr/0002-ai-integration.md`](docs/adr/0002-ai-integration.md) |
 | AI evaluation | [`docs/ai-evaluation.md`](docs/ai-evaluation.md) |
 | ADR-0003 Reopen audit trail (Hibernate Envers) | [`docs/adr/0003-reopen-audit-trail.md`](docs/adr/0003-reopen-audit-trail.md) |
+| ADR-0004 Scheduled jobs and locking (ShedLock) | [`docs/adr/0004-scheduling-lock.md`](docs/adr/0004-scheduling-lock.md) |
 | Wireframes and review | [`docs/design/wireframes.md`](docs/design/wireframes.md) |
 | Hi-fi prototype and design rationale | [`docs/prototype.pdf`](docs/prototype.pdf) · [`docs/design-rationale.md`](docs/design-rationale.md) |
 | Performance (N+1 on the daily log list and detail, incident detail; composite indexes for the compliance report) | [`docs/performance.md`](docs/performance.md) |
 | AI usage log | [`docs/ai-usage.md`](docs/ai-usage.md) |
-| Deployment (Render + Supabase, env vars, redeploy, cold start) | [`docs/operations/deployment.md`](docs/operations/deployment.md) |
+| Deployment (Render + Supabase, env vars, scheduled jobs, redeploy, cold start) | [`docs/operations/deployment.md`](docs/operations/deployment.md) |
 
 The site is live at https://ceciliagalvaoo.github.io/SiteLog/. It is deployed by `.github/workflows/docs.yml` on pushes to `main` that touch `docs/` (repository setting: *Settings → Pages → Source: GitHub Actions*).
 
@@ -428,13 +482,13 @@ The site is live at https://ceciliagalvaoo.github.io/SiteLog/. It is deployed by
 .
 ├── src/main/java/hr/algebra/sitelog/   application code by feature: site, crew, dailylog, incident,
 │                                       notification, user (+ user/security: login), audit (aspect), ai,
-│                                       report (compliance, AR3);
+│                                       report (compliance, AR3), job (scheduled jobs + ShedLock);
 │                                       api/ (REST /api/v1); common/ and config/
 ├── src/main/resources/
-│   ├── application.yml                 shared settings (HikariCP, ddl-auto=validate, Envers, actuator, springdoc)
+│   ├── application.yml                 shared settings (HikariCP, ddl-auto=validate, Envers, actuator, springdoc, jobs)
 │   ├── application-dev.yml             local PostgreSQL from .env
 │   ├── application-prod.yml            Render + Supabase, all values from environment variables
-│   ├── db/migration/                   Flyway migrations V1–V11 (schema, triggers, audit, seed, notifications, domain actions, AI drafts, report indexes)
+│   ├── db/migration/                   Flyway migrations V1–V13 (schema, triggers, audit, seed, notifications, domain actions, AI drafts, report indexes, shedlock, overdue job)
 │   ├── templates/                      Thymeleaf screens, fragments/, error/
 │   ├── static/                         css/app.css, img/icons.svg, js/app.js
 │   └── messages.properties, messages_hr.properties   UI texts (en, hr)
@@ -442,7 +496,7 @@ The site is live at https://ceciliagalvaoo.github.io/SiteLog/. It is deployed by
 ├── docs/                               Docusaurus site and documentation content
 │   ├── intro.md                        overview (site home)
 │   ├── architecture/                   domain model, architecture overview, database schema
-│   ├── adr/                            architecture decision records (0001–0003)
+│   ├── adr/                            architecture decision records (0001–0004)
 │   ├── design/  prototype/             wireframes review and PDF export
 │   ├── ai-usage.md                     AI usage log
 │   └── docusaurus.config.ts, sidebars.ts, src/, static/   site configuration
@@ -531,7 +585,7 @@ HikariCP defaults (10 connections, 30 s timeout).
 
 | Setting | Value | Why |
 |---|---|---|
-| `maximum-pool-size` | `${DB_POOL_SIZE:5}` | In production the app connects through the Supabase Supavisor pooler in **session mode**, where every Hikari connection holds one server connection for as long as it is open. On the project's free plan (Nano compute) the pool size is 15 server connections per user + database, shared with the Supabase dashboard and any other client ([values read in the dashboard](docs/operations/deployment.md)). 5 leaves headroom, also while an old and a new instance overlap during a deploy (10 at most), and is enough for one Render instance: transactions are short, and only one scheduled job will run at a time. `DB_POOL_SIZE` changes it without a new build. |
+| `maximum-pool-size` | `${DB_POOL_SIZE:5}` | In production the app connects through the Supabase Supavisor pooler in **session mode**, where every Hikari connection holds one server connection for as long as it is open. On the project's free plan (Nano compute) the pool size is 15 server connections per user + database, shared with the Supabase dashboard and any other client ([values read in the dashboard](docs/operations/deployment.md)). 5 leaves headroom, also while an old and a new instance overlap during a deploy (10 at most), and is enough for one Render instance: transactions are short, and only one scheduled job runs at a time. `DB_POOL_SIZE` changes it without a new build. |
 | `minimum-idle` | `2` | Two warm connections; the free instance serves little traffic. |
 | `connection-timeout` | `10000` (10 s) | Fails fast when the pool is exhausted or the Supabase project is paused, so the request ends with an error page instead of hanging for 30 s. |
 | `idle-timeout` | `300000` (5 min) | Idle connections above `minimum-idle` are released. |
@@ -542,11 +596,6 @@ HikariCP defaults (10 connections, 30 s timeout).
 ## Coming later
 
 These sections are required for the final submission and are filled in when the work exists.
-
-### Scheduled jobs and locking — *coming in M4*
-
-Two jobs planned (overdue corrective actions, unsigned daily log reminder) with a lock against
-duplicate execution. Strategy recorded in ADR-0004.
 
 ### Limitations — *coming in M4*
 

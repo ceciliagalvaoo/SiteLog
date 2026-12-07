@@ -45,7 +45,7 @@ site is published separately on GitHub Pages.
 
 ## Status
 
-Milestone M3 in progress (weeks 9, 10 and 11 done). From M2: database (Flyway
+Milestone M4 in progress (M1–M3 done; weeks 12 and 13 done). From M2: database (Flyway
 `V1`–`V6`), JPA entities with Envers auditing, and the screens for sites, crews, daily logs (work
 entries, crew rows, sign-off and lock) and notifications, in English and Croatian. From M3 week
 9: login with the four roles, authorization on every service, user administration, profile and
@@ -58,7 +58,9 @@ Claude or the stub, request cap, supervisor review that creates the signed incid
 stricter non-blank constraints (`V9`) and session expiry when an admin deactivates a user or
 changes the role. From M4 week 12: the compliance report (AR3) on screens and REST, with
 the indexes of `V11` and the N+1 fixes of the detail pages ([Performance](./performance.md)).
-The scheduled jobs follow.
+From M4 week 13: the two scheduled jobs with ShedLock (`V12`, `V13`,
+[ADR-0004](./adr/0004-scheduling-lock.md)) and the i18n audit of every screen in English and
+Croatian.
 
 ## Where to go next
 
@@ -68,5 +70,6 @@ The scheduled jobs follow.
 - [Database schema](./architecture/database.md) — tables, constraints, triggers, audit tables, demo data.
 - [ADR-0002 AI integration](./adr/0002-ai-integration.md) — port and adapters, structured output, validation, request cap, supervisor review.
 - [ADR-0003 Reopen audit trail](./adr/0003-reopen-audit-trail.md) — how changes to a reopened log are recorded (Hibernate Envers).
+- [ADR-0004 Scheduled jobs and locking](./adr/0004-scheduling-lock.md) — ShedLock vs. Quartz JDBC, lock settings, idempotent jobs.
 - [AI evaluation](./ai-evaluation.md) — test cases for the AI feature with the real model.
 - Source code and `README.md` (how to run): [github.com/ceciliagalvaoo/SiteLog](https://github.com/ceciliagalvaoo/SiteLog).

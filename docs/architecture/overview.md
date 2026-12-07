@@ -80,15 +80,15 @@ flowchart LR
 | Container | Technology | Status |
 |---|---|---|
 | SiteLog application | Spring Boot 4.1 jar in a Docker image on Render | Multi-stage `Dockerfile` and `render.yaml` implemented (M3 week 9); runs locally with `docker compose up`. Deployed on Render (https://sitelog-aq2e.onrender.com) in M3 week 9. |
-| Database | PostgreSQL 17 — `postgres:17-alpine` locally and in tests, Supabase 17.11 in production | Local + tests implemented (M1). Domain schema: implemented, migrations `V2`–`V7` ([Database schema](./database.md)). Supabase: connection settings in `application-prod.yml`, deployed in M3 week 9 (session pooler). |
+| Database | PostgreSQL 17 — `postgres:17-alpine` locally and in tests, Supabase 17.11 in production | Local + tests implemented (M1). Domain schema: implemented, migrations `V2`–`V13` ([Database schema](./database.md)). Supabase: connection settings in `application-prod.yml`, deployed in M3 week 9 (session pooler). |
 | AI provider | Anthropic Claude through Spring AI 2.x | M3. |
 | CI | GitHub Actions `ci.yml` (`./mvnw verify`), `docs.yml` (this site) | Implemented (M1). |
 
 ## 3. Components (inside the application)
 
 Base package `hr.algebra.sitelog`, split **by feature**, each feature split **by layer**
-(`domain`, `repository`, `service`, `web`). The diagram shows the packages that exist today
-(solid) and the ones still planned (dashed).
+(`domain`, `repository`, `service`, `web`). The diagram shows the packages and their main
+dependencies.
 
 ```mermaid
 flowchart TB
@@ -132,9 +132,7 @@ flowchart TB
 
     report["report<br/>ComplianceReportService,<br/>ComplianceReportRepository (aggregate<br/>queries into records), screens"]
 
-    subgraph planned["planned"]
-        jobs["scheduled jobs + ShedLock (M4)"]:::planned
-    end
+    jobs["job<br/>OverdueCorrectiveActionsJob, UnsignedDailyLogsJob<br/>(@Scheduled + @SchedulerLock), JobRunLog"]
 
     api --> dl_service
     api --> incident
@@ -155,7 +153,8 @@ flowchart TB
     c_web --> incident
     c_web --> user
     c_web -.->|"advises every @Controller"| dl_web
-    classDef planned stroke-dasharray: 5 5
+    jobs -->|"CorrectiveActionOverdueService"| incident
+    jobs -->|"UnsignedDailyLogReminderService"| dl_service
 ```
 
 | Package | Contents today | Status |
@@ -177,7 +176,7 @@ flowchart TB
 | `api` | One package for the REST API, split by resource: `api.site`, `api.dailylog`, `api.incident`, `api.reopen`, `api.ai`, `api.report` (controllers, request and response records; `api.ai` holds `IncidentDraftApiController`, `api.report` holds `ComplianceReportApiController`); `api.common` (`ApiPaging`, `PageResponse`); `api.error` (`ApiExceptionHandler`, `FieldViolation`); `api.security` (`CsrfTokenController`, `ApiSecurityHandlers`: 401/403 and expired session as ProblemDetail); `api.docs` (`OpenApiConfig`, example bodies). | M3 week 10 ([section 10](#10-rest-api)); `api.ai` M3 week 11; `api.report` M4 week 12. |
 | `ai` | `domain`: `IncidentDraft` (entity of `incident_draft`), `IncidentDraftStatus`, `ManualInputReason`, `CrewNamesConverter`. `service`: port `IncidentDraftExtractor` with `IncidentDraftProposal` / `ProposedCategory`, `IncidentDraftProposalValidator`, `IncidentDraftService` (create from shift note, read, list, usage), `IncidentDraftReviewService` (update, reject, accept), `AiRequestCap`. `adapter`: `AnthropicIncidentDraftExtractor` (`ai`), `StubIncidentDraftExtractor` (`!ai`). `repository`: `IncidentDraftRepository` (`FOR UPDATE` for the review), `AiRequestUsageRepository` (`JdbcClient` upsert). `config`: `AiConfig`, `AiProperties`. `web`: `AssistedReportingController` (`/assisted-reporting`), `ShiftNoteForm`, `DraftReviewForm`. | M3 week 11 ([section 15](#15-ai-incident-drafts)). |
 | `report` | Compliance report per site and period (AR3). `repository`: `ComplianceReportRepository` (aggregate JPQL queries with constructor expressions) and its records `SiteLogCounts`, `IncidentCount`, `CorrectiveActionCounts`, `ComplianceActionRow`, `ReportSiteOption`. `service`: `ComplianceReportService`, `CompliancePeriod` (defaults, limits, working days), `InvalidReportPeriodException`, `ActionFilter` and the view records (`ComplianceReport`, `LogCompliance`, `SiteLogCompliance`, `IncidentSummary`, `ActionSummary`, `CategoryCount`, `ComplianceActionItem`, `ReportSite`). `web`: `ComplianceReportController`, `ComplianceFilterForm`. | M4 week 12 ([section 16](#16-ar3-compliance-report)). |
-| Scheduled jobs | Overdue corrective actions, unsigned log reminder; lock strategy in ADR-0004. | M4. |
+| `job` | `OverdueCorrectiveActionsJob`, `UnsignedDailyLogsJob` (`@Scheduled` + `@SchedulerLock`, only decide when and under which lock), `JobRunLog` (one `job_run` line per run). `job.config`: `SchedulingConfig` (`@EnableScheduling` behind `sitelog.jobs.enabled`), `SchedulerLockConfig` (`@EnableSchedulerLock`, `JdbcTemplateLockProvider` with database time). The work is in two system services: `incident.service.CorrectiveActionOverdueService` and `dailylog.service.UnsignedDailyLogReminderService`. | M4 week 13 ([section 17](#17-scheduled-jobs), [ADR-0004](../adr/0004-scheduling-lock.md)). |
 
 ## 4. Layering rules
 
@@ -376,9 +375,9 @@ The AI never writes an `Incident`: only the supervisor's accept creates one. Det
 | **Security** | Form login with users from the database (BCrypt), four roles. URL rules in the `SecurityFilterChain` (public: health check, login, static assets); business authorization with `@PreAuthorize` on service methods, including ownership checks (a site manager only edits logs of the sites they manage). The Thymeleaf security dialect hides actions; it does not replace the service check. REST API secured with the same rules (same session, same CSRF protection). Deactivating a user or changing the role ends the user's open sessions (`SessionRegistry` + `UserSessionExpirer`). | **Implemented**: screens in M3 week 9 ([section 8](#8-security)); REST API in M3 week 10 ([section 10](#10-rest-api)); session expiry in M3 week 11. |
 | **Auditing** | Three layers: `LogReopenRequest` records **why** and who requested/decided; the domain aspect `DomainActionAspect` records **which action** (sign-off, reopen, incident and corrective action changes), by whom and with which outcome in `domain_action`; Hibernate Envers records **what changed** (before/after per revision) on `DailyLog`, `WorkEntry`, `CrewAssignment`. See [ADR-0003](../adr/0003-reopen-audit-trail.md). | Envers **implemented in M2** (`@Audited` on the three entities, `revinfo` with the user, append-only tables V5). Reopen workflow, aspect (append-only `domain_action`, V7) and the before/after history page: **implemented in M3 week 10** ([sections 11](#11-ar1-audited-reopen) and [13](#13-domain-action-aspect)). |
 | **Concurrency** | `@Version` on `DailyLog` and `Incident`; `OPTIMISTIC_FORCE_INCREMENT` when a child changes (work entry, crew row, corrective action); `SELECT ... FOR UPDATE` on a reopen request and on an AI draft while it is decided; atomic upsert for the AI request counter; conflict → 409 (section 6.2). | Implemented in M2 for the daily log; M3 week 10 for incidents, corrective actions and reopen decisions; M3 week 11 for AI drafts. `ConcurrentDecisionTests` runs concurrent reopen decisions and sign-offs in parallel threads against PostgreSQL. |
-| **i18n** | All UI text from `messages.properties` (en) and `messages_hr.properties` (hr); `fallback-to-system-locale: false`, so an unsupported language falls back to English. `WebConfig`: `?lang=hr` is read by a `LocaleChangeInterceptor` and stored in the `lang` cookie by a `CookieLocaleResolver` (default English, one year); an invalid value is ignored. Flash messages and domain errors are message keys, translated when the page renders. | **Implemented in M2** for every existing screen, validation and error page. The user's `preferred_language` is applied at login (M3 week 9). |
+| **i18n** | All UI text from `messages.properties` (en) and `messages_hr.properties` (hr); `fallback-to-system-locale: false`, so an unsupported language falls back to English. `WebConfig`: `?lang=hr` is read by a `LocaleChangeInterceptor` and stored in the `lang` cookie by a `CookieLocaleResolver` (default English, one year); an invalid value is ignored. Flash messages and domain errors are message keys, translated when the page renders. | **Implemented in M2** for every existing screen, validation and error page. The user's `preferred_language` is applied at login (M3 week 9). Audited in M4 week 13 ([section 18](#18-internationalisation)). |
 | **Error handling** | Domain exceptions thrown by services; `ApiExceptionHandler` (`@RestControllerAdvice`) → `ProblemDetail` for `/api/**`; screens get flash errors or an error page. No stack traces or internal messages in responses (`include-stacktrace: never`, `include-message: never` outside `dev`). | Screens **implemented in M2** (see below); REST `ProblemDetail` **implemented in M3 week 10** ([section 10](#10-rest-api)). |
-| **Scheduling** | Two daily `@Scheduled` jobs (overdue corrective actions, unsigned log reminder), protected against double execution by ShedLock (ADR-0004). Each job calls a service method, which holds the transaction. The overdue job is what moves a corrective action from `OPEN` to `OVERDUE`. | **Planned for M4**. |
+| **Scheduling** | Two daily `@Scheduled` jobs (overdue corrective actions, unsigned log reminder), protected against double execution by ShedLock ([ADR-0004](../adr/0004-scheduling-lock.md)). Each job calls a service method, which holds the transaction. The overdue job is what moves a corrective action from `OPEN` to `OVERDUE`. | **Implemented in M4 week 13** ([section 17](#17-scheduled-jobs)). |
 | **Transactions** | `@Transactional` on services only (`readOnly = true` for queries); `open-in-view=false`. | Implemented (M1/M2). |
 | **Health** | `/actuator/health` public, used by Docker and the Render health check; no details exposed. | Implemented (M1). |
 
@@ -789,8 +788,8 @@ PostgreSQL.
 ## 14. Notifications
 
 `NotificationPublisher` (M3 week 10) creates notifications for other services; it has no
-`@PreAuthorize` (the caller's rule already decided that the event may happen, and the M4 jobs
-have no signed-in user) and joins the caller's transaction, so a rolled-back change sends
+`@PreAuthorize` (the caller's rule already decided that the event may happen, and the scheduled
+jobs have no signed-in user) and joins the caller's transaction, so a rolled-back change sends
 nothing.
 
 | Event | Producer | Recipients |
@@ -799,7 +798,8 @@ nothing.
 | `HIGH_SEVERITY_INCIDENT` | `IncidentService.report`, and `update` when the severity is raised to `HIGH` / `CRITICAL` | every **active** safety supervisor; link to the incident |
 | `HIGH_SEVERITY_INCIDENT` | `IncidentService.createSignedOffFromDraft` when the accepted draft is `HIGH` / `CRITICAL` | every **active** safety supervisor; link to the incident |
 | `AI_DRAFT_CREATED` (V10) | `IncidentDraftService.createFromShiftNote`, in the transaction that stores the draft | every **active** safety supervisor; link `/assisted-reporting/drafts/{id}` |
-| `CORRECTIVE_ACTION_OVERDUE`, `DAILY_LOG_UNSIGNED` | scheduled jobs | planned for M4 |
+| `CORRECTIVE_ACTION_OVERDUE` | `CorrectiveActionOverdueService.markOverdue` (nightly job) | every **active** safety supervisor and the action's assignee if active (once, also when the assignee is a supervisor); link to the incident |
+| `DAILY_LOG_UNSIGNED` | `UnsignedDailyLogReminderService.remind` (morning job) | the site's manager if active; link to the log; at most once per log and day |
 
 A notification stores a message key and its arguments (`title` = `notification.type.<TYPE>`,
 `body_key` + `body_args`, V7), never finished text; the bell and the list page render it in the
@@ -972,3 +972,169 @@ N+1 fixes of the daily log and incident detail pages (`IncidentAccess.isAssignee
 Tests: `ComplianceReportRepositoryTests`, `ComplianceReportServiceTests`,
 `ComplianceReportControllerTests`, `ComplianceReportApiControllerTests`,
 `ComplianceReportQueryCountTests`.
+
+## 17. Scheduled jobs
+
+Implemented in M4 week 13, package `hr.algebra.sitelog.job` and two system services. Decision
+and rejected alternatives: [ADR-0004](../adr/0004-scheduling-lock.md).
+
+### The two jobs
+
+| Job (lock name) | When (Zagreb time) | Service | What it does |
+|---|---|---|---|
+| `OverdueCorrectiveActionsJob` (`overdue-corrective-actions`) | 00:15 every day, `JOB_OVERDUE_ACTIONS_CRON` | `CorrectiveActionOverdueService.markOverdue(today)` | `OPEN` actions with `due_date < today` → `OVERDUE`; increments the version of each affected incident; one `CORRECTIVE_ACTION_OVERDUE` notification per action to every active safety supervisor and the active assignee; one `CORRECTIVE_ACTION_OVERDUE` domain action per action on the incident's timeline, actor *System*. |
+| `UnsignedDailyLogsJob` (`unsigned-daily-logs`) | 08:00 every day, `JOB_UNSIGNED_LOGS_CRON` | `UnsignedDailyLogReminderService.remind(today)` | Daily logs still `DRAFT` or `REOPENED` from the last 7 days (`JOB_UNSIGNED_LOGS_LOOKBACK_DAYS`) up to yesterday, on sites still running in that window and with an active manager → one `DAILY_LOG_UNSIGNED` notification to the site's manager per log. Today's log is never reminded. |
+
+`today` is `LocalDate.now(clock)` with the application's `Clock` in `sitelog.time-zone`, and both
+crons are evaluated in the same zone (`@Scheduled(zone = "${sitelog.time-zone}")`). 00:15 is
+outside the 02:00–03:00 hour that daylight saving time skips or repeats.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant S as Spring scheduler (each instance)
+    participant L as ShedLock proxy
+    participant DB as PostgreSQL
+    participant J as OverdueCorrectiveActionsJob
+    participant O as CorrectiveActionOverdueService
+
+    S->>L: cron 00:15 fires
+    L->>DB: UPDATE shedlock SET lock_until = now() + 10 min WHERE name = ? AND lock_until <= now()
+    alt row taken by another instance
+        DB-->>L: 0 rows
+        L-->>S: skip (debug log only)
+    else lock acquired
+        L->>J: run()
+        J->>J: LockAssert.assertLocked()
+        J->>O: markOverdue(today) (one transaction)
+        O->>DB: UPDATE corrective_action SET status = 'OVERDUE' WHERE status = 'OPEN' AND due_date < :today RETURNING id
+        O->>DB: select changed actions + incident + site + assignee (one query)
+        O->>DB: UPDATE incident SET version = version + 1 WHERE id IN (...)
+        O->>DB: insert notifications and domain_action rows
+        J-->>L: job_run ... outcome=SUCCESS updated=N notified=M
+        L->>DB: lock_until = locked_at + 1 min (lockAtLeastFor)
+    end
+```
+
+### Locking (ShedLock)
+
+- One row per job in `shedlock` (V12). The instance that inserts or updates the row runs the job;
+  any other instance whose trigger fires meanwhile skips that run. Lock times come from the
+  database clock (`usingDbTime()`).
+- `lockAtMostFor = 10 min`: a lock of an instance that died frees itself. `lockAtLeastFor =
+  1 min`: a late trigger of another instance still finds the lock taken.
+- `@EnableSchedulerLock` in mode `PROXY_METHOD`; every job method starts with
+  `LockAssert.assertLocked()`, so a call that bypasses the proxy fails.
+- The lock statements run in their own short transactions on the same HikariCP pool, outside the
+  job's transaction.
+
+### Idempotency
+
+- **Overdue:** the `UPDATE ... WHERE status = 'OPEN' ... RETURNING id` changes each action once;
+  only the returned ids are notified and recorded. A second run on the same day changes nothing.
+  Served by the partial index `ix_corrective_action_open_due` (V13,
+  [database](./database.md#indexes-for-the-overdue-job-v13)).
+- **Unsigned:** no state changes, so before notifying, one query reads which (recipient, link)
+  pairs already got a `DAILY_LOG_UNSIGNED` notification since midnight Zagreb time, read or not
+  (`NotificationRepository.findSentSince`), and skips them. The next day a still-unsigned log is
+  reminded again, once.
+
+### Concurrency with users
+
+The overdue job bumps `incident.version` in bulk, like the `OPTIMISTIC_FORCE_INCREMENT` of a
+user's change to a corrective action: a supervisor who opened the incident before the run gets a
+409 on save. Row locks are taken in the same order as a user's change (action rows, then the
+incident row). A `DONE` committed by a user just before the `UPDATE` is skipped, because
+PostgreSQL re-checks `status = 'OPEN'` on the committed row.
+
+### System services, no user
+
+A job has no signed-in user. `CorrectiveActionOverdueService` and
+`UnsignedDailyLogReminderService` therefore have no `@PreAuthorize`; they are not injected into
+any controller and cannot be reached over HTTP. A fake "system" authentication was rejected: role
+expressions would accept a user that does not exist, and the audit would show it as a person.
+The domain action written by the overdue job has no actor id and no e-mail; the timeline shows
+*System*.
+
+### Configuration and observability
+
+| Property | Environment variable | Default |
+|---|---|---|
+| `sitelog.jobs.enabled` | `SITELOG_JOBS_ENABLED` | `true` (the tests set `false` in `src/test/resources/config/application.yml`) |
+| `sitelog.jobs.overdue-corrective-actions.cron` | `JOB_OVERDUE_ACTIONS_CRON` | `0 15 0 * * *` |
+| `sitelog.jobs.unsigned-daily-logs.cron` | `JOB_UNSIGNED_LOGS_CRON` | `0 0 8 * * *` |
+| `sitelog.jobs.unsigned-daily-logs.lookback-days` | `JOB_UNSIGNED_LOGS_LOOKBACK_DAYS` | `7` (at least 1, checked at startup) |
+
+Each run writes one line to the `sitelog.jobs` logger:
+
+```text
+job_run job=overdue-corrective-actions day=2026-12-07 outcome=SUCCESS updated=3 notified=8 durationMs=41
+job_run job=unsigned-daily-logs day=2026-12-07 outcome=SUCCESS unsigned=4 notified=4 skipped=0 durationMs=23
+```
+
+A failed run is logged with `outcome=FAILED` and the exception class, and the exception is
+re-thrown; the transaction rolls back, so the next run does everything again. A run skipped
+because of the lock has no line (ShedLock logs it at debug level); the `shedlock` row shows
+`locked_at` and `locked_by` of the last run.
+
+With jobs off in the tests, no trigger fires during a test; the job beans and the lock proxy still
+exist and the tests call them directly. Tests: `ScheduledJobsTests` (unit: Zagreb date, refusal
+without the proxy, failed-run log, the switch), `ScheduledJobsIntegrationTests` (PostgreSQL: both
+jobs end to end with a second run, the `shedlock` row and the skip within `lockAtLeastFor`, two
+lock executors racing for the same lock), `CorrectiveActionOverdueServiceTests`,
+`UnsignedDailyLogReminderServiceTests`,
+`NotificationPublisherTests` and the repository tests.
+
+## 18. Internationalisation
+
+Two languages, English (default bundle `messages.properties`) and Croatian
+(`messages_hr.properties`), for screens, validation messages, error pages, notifications and the
+REST API errors.
+
+### Choosing the locale
+
+| Source | How |
+|---|---|
+| Cookie `lang` | `CookieLocaleResolver` (`WebConfig`), one year; no cookie → English. |
+| `?lang=en` / `?lang=hr` | `LocaleChangeInterceptor` writes the cookie; the language switcher in the user menu uses it (`LanguageLinkAdvice` builds the links). An invalid value is ignored. |
+| Login | `PreferredLanguageLoginSuccessHandler` writes the user's `preferred_language` through the same `LocaleResolver` ([section 8](#8-security)). |
+
+`spring.messages.fallback-to-system-locale: false`: an unsupported language falls back to the
+English bundle, never to the server's system locale.
+
+### Where text is resolved
+
+- **Templates:** `#{...}` only; no visible literal text (checked by a test, below).
+- **Validation:** Bean Validation messages are message keys (`{validation...}`) resolved through
+  the application's `MessageSource`; conversion errors use the `typeMismatch.*` keys.
+- **Domain errors and flash messages:** message key + arguments, translated when the page
+  renders.
+- **REST:** `ApiExceptionHandler` resolves the field errors of a `ProblemDetail` with the
+  `MessageSource` in the request's locale (the `lang` cookie); `code` keeps the stable key.
+- **Notifications:** stored as key + arguments ([section 14](#14-notifications)), rendered in the
+  reader's language.
+
+### Formats
+
+| Value | Key | English | Croatian |
+|---|---|---|---|
+| Hours | `format.hours` = `{0,number,#,##0.##}` | `7.25 hrs` | `7,25 h` |
+| Percent | `format.percent` = `{0,number,integer}%` (hr: with a space) | `83%` | `83 %` |
+| Long date | `format.date.long` | `Thursday, 29 October 2026` | `četvrtak, 29. listopada 2026.` |
+| Date and time | `format.datetime` | `26 Oct 2026, 18:02` | `26. 10. 2026. 18:02` |
+
+Numbers go through `MessageFormat` with the request's locale, and date patterns are message keys
+per language. Before the audit the hours were rounded to one decimal, so 7.25 showed as 7.3. Croatian plurals use
+`choice` with the cases `1` and `>1` (for example `{0,choice,0#...|1#...|1<...}`); Croatian has a
+third form for 2–4 (and 22–24, ...), so counts from 2 to 4 read in the general plural form. This
+is a known limitation.
+
+### Audit tests
+
+| Test | What it checks |
+|---|---|
+| `MessageBundleAuditTests` (no Spring context) | Both bundles have exactly the same keys; no empty value; no duplicate key; the same arguments in both languages and valid `MessageFormat` patterns; every key is referenced from the code or the templates (keys built as `prefix + enum` count through their prefix); every enum shown in the UI has a text in both languages; no template contains visible text that does not come from a message key. |
+| `I18nRenderingAuditTests` (Testcontainers) | About 63 screens, each opened by the role that uses it, in English and in Croatian, plus the 400 / 403 / 404 / 500 pages, form validation errors (Bean Validation, business rules, conversion errors), the compliance period error and the REST `ProblemDetail` field errors: no missing key (`??key??`), `<html lang>` set to the chosen language, and no text node or visible attribute (`placeholder`, `title`, `aria-label`, `alt`, `data-label`) equal to a message of the other language. Also the date, time and hours formats per locale. |
+
+The percent format is checked in `ComplianceReportControllerTests`. The Croatian terms were
+unified during the audit (for example `SAFETY_SUPERVISOR` = *Voditelj zaštite na radu*).

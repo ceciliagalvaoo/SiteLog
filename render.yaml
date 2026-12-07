@@ -38,3 +38,8 @@ services:
         value: "20"
       # Optional, read only with profile ai (defaults in application-ai.yml): AI_MODEL,
       # AI_MAX_TOKENS, AI_TIMEOUT, AI_MAX_RETRIES, AI_EFFORT, AI_NATIVE_STRUCTURED_OUTPUT.
+      # Scheduled jobs (ADR-0004): not declared here, the defaults in application.yml are the
+      # production values. Optional overrides: SITELOG_JOBS_ENABLED (true),
+      # JOB_OVERDUE_ACTIONS_CRON (0 15 0 * * *), JOB_UNSIGNED_LOGS_CRON (0 0 8 * * *),
+      # JOB_UNSIGNED_LOGS_LOOKBACK_DAYS (7). One instance or several: ShedLock (table shedlock,
+      # V12) makes sure each run happens on one instance only, also while a deploy overlaps.

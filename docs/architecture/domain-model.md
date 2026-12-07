@@ -331,8 +331,8 @@ list page and *mark as read* / *mark all as read* / *open*; only the recipient s
 | `REOPEN_REQUESTED` | A site manager requests a reopen | Every active `SAFETY_SUPERVISOR` | M3 week 10 |
 | `HIGH_SEVERITY_INCIDENT` | An incident is reported as `HIGH` / `CRITICAL`, raised to it by an edit, or created from an accepted `HIGH` / `CRITICAL` AI draft | Every active `SAFETY_SUPERVISOR` | M3 week 10 (draft: week 11) |
 | `AI_DRAFT_CREATED` | A site manager's shift note became an AI draft | Every active `SAFETY_SUPERVISOR` | M3 week 11 (V10) |
-| `CORRECTIVE_ACTION_OVERDUE` | Nightly job | Assignee | M4 |
-| `DAILY_LOG_UNSIGNED` | Nightly job | Site manager | M4 |
+| `CORRECTIVE_ACTION_OVERDUE` | The nightly job marks an `OPEN` action past its due date as `OVERDUE` | Every active `SAFETY_SUPERVISOR` and the action's assignee if active (once, also when the assignee is a supervisor) | M4 week 13 |
+| `DAILY_LOG_UNSIGNED` | The morning job finds a log of an earlier day still `DRAFT` or `REOPENED` | The site's manager, if active; at most once per log and day | M4 week 13 |
 
 **Decision (2026-11-08): store a message key and arguments, not finished text.** The title is
 the key `notification.type.<TYPE>`, the body is `body_key` + `body_args` (V7), and both are
@@ -481,7 +481,7 @@ Confirmed on 2026-11-24 (AR2). Implemented in `IncidentService` and `CorrectiveA
 | The incident date cannot be in the future; the optional daily log must belong to the same site; a newly added affected crew must be active. | `IncidentService` (field errors / 422). |
 | Corrective actions: not on a `CLOSED` incident; due date not in the past (an unchanged past date of an overdue action may stay); the assignee is optional and must be an active `SITE_MANAGER` or `SAFETY_SUPERVISOR`; a `DONE` action is final (no edit, no delete). | `CorrectiveActionService` (field errors / 422, 409). |
 | *Mark as done* by a supervisor or by the action's assignee; `completed_at` is set. | `@PreAuthorize` with `@incidentAccess.isAssignee`; `ck_corrective_action_completed`. |
-| `OPEN` → `OVERDUE` is set by the nightly job (M4), not on read. Moving the due date of an `OVERDUE` action to today or later makes it `OPEN` again. | M4 job; `CorrectiveActionService.update`. |
+| `OPEN` → `OVERDUE` is set by the nightly job, not on read ([scheduled jobs](#scheduled-jobs)). Moving the due date of an `OVERDUE` action to today or later makes it `OPEN` again. | `CorrectiveActionOverdueService`; `CorrectiveActionService.update`. |
 | Every change sends the version the user saw; a corrective action change bumps the incident's version. | `IncidentRules.requireVersion`, `OPTIMISTIC_FORCE_INCREMENT` on the incident (409). |
 
 ### AI incident drafts
@@ -517,6 +517,24 @@ The report only reads; every rule below is a counting rule.
 | Status as of today: *open* = `OPEN` with due date today or later; *overdue* = `OVERDUE`, or `OPEN` with the due date passed (the nightly job has not marked it yet); *done* = `DONE`. | Same `case` expressions in the counts and in the *Open / Done / Overdue* filter of the table. |
 | **On time** = `DONE` and the completion date, taken in Zagreb time, is on or before the due date; otherwise *done late*. | `timezone(zone, completed_at)` cast to a date in `ACTION_COUNTS`. |
 | **Closed on time %** = done on time ÷ done (actions, not incidents), rounded; no value when no action is done. | `ActionSummary.of`. |
+
+### Scheduled jobs
+
+Implemented in M4 week 13 ([ADR-0004](../adr/0004-scheduling-lock.md),
+[Architecture — Scheduled jobs](./overview.md#17-scheduled-jobs)). Times are in the sites' time
+zone (`Europe/Zagreb`). Both jobs run under a ShedLock lock, so only one instance runs each of
+them.
+
+| Rule | Where it is checked |
+|---|---|
+| Every night at 00:15 every `OPEN` corrective action with a due date **before today** becomes `OVERDUE` (an action due today is not overdue yet). `DONE` and already `OVERDUE` actions are not touched. | `CorrectiveActionOverdueService.markOverdue` (`UPDATE ... WHERE status = 'OPEN' AND due_date < :today RETURNING id`). |
+| Each marked action notifies every active safety supervisor and the assignee if active; an assignee who is also a supervisor gets one notification. The incident's timeline gets a `CORRECTIVE_ACTION_OVERDUE` entry with actor *System*. | `CorrectiveActionOverdueService.recipients`, `DomainActionRecorder`. |
+| The job changes the incident aggregate: the version of each affected incident is incremented, so a form opened before the run answers 409 on save. | `IncidentRepository.incrementVersions`. |
+| Running the overdue job twice on the same day changes and notifies nothing the second time (the transition happens once). | Same `UPDATE`: only the returned ids are notified. |
+| Every morning at 08:00 the manager of a site gets a `DAILY_LOG_UNSIGNED` reminder for each log of that site that is still `DRAFT` or `REOPENED`, from the last **7 days** up to yesterday. Today's log is never reminded. Logs older than the window are not reminded (the site page still lists them). | `UnsignedDailyLogReminderService.remind`, `DailyLogRepository.findUnsignedForReminder`; window `JOB_UNSIGNED_LOGS_LOOKBACK_DAYS`. |
+| Only sites still running in the window (no end date, or an end date on or after the window start) and only an active manager. | `findUnsignedForReminder` (`s.endDate`, `m.active`). |
+| At most one reminder per (manager, log) and day: a reminder already created since midnight, read or not, is not repeated. A log still unsigned the next day is reminded again. | `NotificationPublisher.sentSince` → `NotificationRepository.findSentSince`. |
+| The jobs have no signed-in user; their services have no `@PreAuthorize` and no HTTP entry point. | Package structure: only the job classes call them. |
 
 ### User accounts
 
@@ -598,7 +616,7 @@ Values of `CorrectiveActionStatus`.
 stateDiagram-v2
     [*] --> OPEN : SAFETY_SUPERVISOR adds (due date today or later)
     OPEN --> DONE : mark as done (supervisor or assignee), completed_at set
-    OPEN --> OVERDUE : nightly job, due date passed (M4)
+    OPEN --> OVERDUE : nightly job 00:15, due date before today (System)
     OVERDUE --> OPEN : supervisor moves the due date to today or later
     OVERDUE --> DONE : mark as done
     OPEN --> [*] : delete (supervisor)

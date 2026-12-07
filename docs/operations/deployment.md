@@ -80,6 +80,7 @@ configuration*); only the maximum pool size is adjustable here, with `DB_POOL_SI
 | `ANTHROPIC_API_KEY` | `sk-ant-...` | Secret (`sync: false` in `render.yaml`). Anthropic Console → API keys. Read only with the `ai` profile. |
 | `AI_DAILY_REQUEST_LIMIT` | `20` | Optional (default 20). AI requests per user per day; `0` switches the feature off. Applies with or without `ai`. |
 | `AI_MODEL`, `AI_MAX_TOKENS`, `AI_TIMEOUT`, `AI_MAX_RETRIES`, `AI_EFFORT`, `AI_NATIVE_STRUCTURED_OUTPUT` | see [AI provider](#ai-provider-anthropic) | Optional; only read with the `ai` profile. |
+| `SITELOG_JOBS_ENABLED`, `JOB_OVERDUE_ACTIONS_CRON`, `JOB_UNSIGNED_LOGS_CRON`, `JOB_UNSIGNED_LOGS_LOOKBACK_DAYS` | see [Scheduled jobs](#scheduled-jobs) | Optional; the defaults are the production values. |
 
 ## First deployment
 
@@ -183,6 +184,48 @@ every draft becomes `NEEDS_MANUAL_INPUT` / `PROVIDER_UNAVAILABLE` and the log sh
 Locally: put `ANTHROPIC_API_KEY=...` in `.env` and run
 `./mvnw spring-boot:run -Dspring-boot.run.profiles=dev,ai` (the `dev` profile imports `.env`).
 The Docker Compose `app` service does not pass the key and runs with the stub.
+
+## Scheduled jobs
+
+Two daily jobs run inside the application ([ADR-0004](../adr/0004-scheduling-lock.md),
+[Architecture — Scheduled jobs](../architecture/overview.md#17-scheduled-jobs)). Nothing has to
+be set up in Render or Supabase: the `shedlock` table is created by Flyway (V12).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SITELOG_JOBS_ENABLED` | `true` | `false` turns the triggers off on this instance (the jobs never run there). |
+| `JOB_OVERDUE_ACTIONS_CRON` | `0 15 0 * * *` | Overdue corrective actions: 00:15 every day. Spring cron (second minute hour day month weekday), evaluated in `Europe/Zagreb`, not in the server's UTC. |
+| `JOB_UNSIGNED_LOGS_CRON` | `0 0 8 * * *` | Unsigned daily log reminder: 08:00 every day, Zagreb time. |
+| `JOB_UNSIGNED_LOGS_LOOKBACK_DAYS` | `7` | Only logs of the last N days are reminded (at least 1, otherwise the application does not start). |
+
+**One instance or several:** every instance fires its own trigger, and ShedLock lets only the
+one that takes the job's row in `shedlock` run it; the others skip that run. This covers the
+overlap of the old and the new instance during a deploy and a later scale-out, without changing
+any setting. Do not turn the jobs off on one instance to "avoid duplicates"; the lock already does
+that.
+
+**Checking a run:** each run writes one line to the Render logs, logger `sitelog.jobs`:
+`job_run job=overdue-corrective-actions day=... outcome=SUCCESS updated=... notified=... durationMs=...`.
+In the Supabase SQL editor, `select * from shedlock;` shows when each job last took the lock
+(`locked_at`, UTC) and on which instance (`locked_by`).
+
+**Free plan:** a sleeping instance runs no trigger. If the Render instance is asleep at 00:15 or
+08:00 (likely at night without traffic), that run does not happen and is not repeated when the
+instance wakes. The overdue job catches up on the next run that does happen (every action due
+before today); the reminder covers the last 7 days. On the free plan the jobs therefore only run
+on days when the instance is awake at that time.
+
+**Keep-alive monitor:** an UptimeRobot HTTP(s) monitor requests
+`https://sitelog-aq2e.onrender.com/actuator/health` every 5 minutes. Render puts a free instance to
+sleep after 15 minutes without traffic, so the instance stays awake and the 00:15 and 08:00
+triggers fire. The health check also opens a database connection, so the Supabase project sees
+activity and does not pause for inactivity. Setup: UptimeRobot → *Add New Monitor* → type
+*HTTP(s)*, URL as above, interval 5 minutes. The monitor's uptime page also shows when the
+service was down. A free instance kept awake uses about 744 of the 750 free instance hours a
+month, so this works for one always-on free service per workspace. The monitor was set up on 7 Dec 2026 with
+e-mail alerts; its first checks found the instance waking up (`502 Bad Gateway` with
+`X-Render-Routing: no-deploy` for about a minute) and it has been up since. The same short `502`
+can appear while Render swaps the container during a deploy; it clears on the next check.
 
 ## Redeploy (rehearsal for the defence)
 
