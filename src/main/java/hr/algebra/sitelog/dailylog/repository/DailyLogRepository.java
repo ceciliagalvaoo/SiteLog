@@ -110,10 +110,22 @@ public interface DailyLogRepository extends JpaRepository<DailyLog, Long> {
 	Optional<LocalDate> findLastLogDateBySiteId(@Param("siteId") Long siteId);
 
 	/**
-	 * Logs not signed off whose day is before {@code before} (job "unsigned > 24h", milestone M4);
-	 * the site and its manager are fetched because the notification goes to the manager.
+	 * Job "unsigned daily logs" (ADR-0004): logs in one of {@code statuses} (DRAFT, REOPENED)
+	 * whose day is in {@code [from, before)}, on a site that was still running in that window
+	 * (no end date, or an end date on or after {@code from}) and whose manager is active - the
+	 * one who gets the reminder. Site and manager are fetched in the same query (join fetch).
+	 * The range on log_date uses {@code ix_daily_log_log_date} (V11).
 	 */
-	@EntityGraph(attributePaths = { "site", "site.manager" })
-	List<DailyLog> findByStatusInAndLogDateBefore(Collection<LogStatus> statuses, LocalDate before);
+	@Query("""
+			select d from DailyLog d
+			join fetch d.site s
+			join fetch s.manager m
+			where d.status in :statuses
+			  and d.logDate >= :from and d.logDate < :before
+			  and (s.endDate is null or s.endDate >= :from)
+			  and m.active = true
+			order by s.code, d.logDate""")
+	List<DailyLog> findUnsignedForReminder(@Param("statuses") Collection<LogStatus> statuses,
+			@Param("from") LocalDate from, @Param("before") LocalDate before);
 
 }

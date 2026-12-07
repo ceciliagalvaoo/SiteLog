@@ -291,19 +291,36 @@ class DailyLogRepositoryTests {
 	}
 
 	@Test
-	void findByStatusInAndLogDateBefore_returnsUnsignedLogsBeforeTheDayWithSiteAndManager() {
+	void findUnsignedForReminder_returnsDraftAndReopenedLogsOfTheWindowWithSiteAndManager() {
 		fixtures.flushAndClear();
 		Statistics statistics = fixtures.freshStatistics();
 
-		List<DailyLog> unsigned = dailyLogs.findByStatusInAndLogDateBefore(
-				List.of(LogStatus.DRAFT, LogStatus.REOPENED), LocalDate.parse("2026-10-29"));
+		List<DailyLog> unsigned = dailyLogs.findUnsignedForReminder(List.of(LogStatus.DRAFT, LogStatus.REOPENED),
+				LocalDate.parse("2026-10-22"), LocalDate.parse("2026-10-29"));
 
 		// ZG-01 29/10 is DRAFT but not before the day; signed-off logs are never returned
 		assertThat(unsigned).extracting(log -> log.getSite().getCode() + " " + log.getLogDate())
-			.containsExactlyInAnyOrder("ZG-01 2026-10-28", "ZG-02 2026-10-28", "ST-01 2026-10-28");
+			.containsExactly("ST-01 2026-10-28", "ZG-01 2026-10-28", "ZG-02 2026-10-28");
 		assertThat(unsigned).extracting(log -> log.getSite().getManager().getEmail())
-			.containsExactlyInAnyOrder(JpaFixtures.MANAGER, JpaFixtures.MANAGER, JpaFixtures.MANAGER_SPLIT);
+			.containsExactly(JpaFixtures.MANAGER_SPLIT, JpaFixtures.MANAGER, JpaFixtures.MANAGER);
 		assertThat(statistics.getPrepareStatementCount()).isEqualTo(1);
+	}
+
+	@Test
+	void findUnsignedForReminder_leavesOutLogsBeforeTheWindowAndManagersWhoAreInactive() {
+		List<LogStatus> unsigned = List.of(LogStatus.DRAFT, LogStatus.REOPENED);
+		assertThat(dailyLogs.findUnsignedForReminder(unsigned, LocalDate.parse("2026-10-29"),
+				LocalDate.parse("2026-10-30")))
+			.extracting(log -> log.getSite().getCode() + " " + log.getLogDate())
+			.containsExactly("ZG-01 2026-10-29");
+
+		fixtures.user(JpaFixtures.MANAGER_SPLIT).setActive(false);
+		fixtures.flushAndClear();
+
+		assertThat(dailyLogs.findUnsignedForReminder(unsigned, LocalDate.parse("2026-10-22"),
+				LocalDate.parse("2026-10-29")))
+			.extracting(log -> log.getSite().getCode())
+			.containsExactly("ZG-01", "ZG-02");
 	}
 
 	// ---- committed JDBC fixtures ----
