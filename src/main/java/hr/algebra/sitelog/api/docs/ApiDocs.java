@@ -11,7 +11,7 @@ public final class ApiDocs {
 
 	public static final String BAD_REQUEST = """
 			{"type":"about:blank","title":"Bad Request","status":400,
-			 "detail":"The request has invalid fields; see 'errors'.","instance":"/api/v1/sites",
+			 "detail":"The request has invalid fields; see the errors list.","instance":"/api/v1/sites",
 			 "code":"validation.request.invalid",
 			 "errors":[{"field":"code","code":"validation.site.code.required","message":"Code is required"}]}""";
 

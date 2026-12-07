@@ -84,7 +84,8 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
 	static final String ERRORS = "errors";
 
-	static final String VALIDATION_DETAIL = "The request has invalid fields; see 'errors'.";
+	/** Code and (localized) detail of a request whose fields failed Bean Validation; the fields are in {@code errors}. */
+	static final String VALIDATION_KEY = "validation.request.invalid";
 
 	static final String CONFLICT_KEY = "dailyLog.flash.conflict";
 
@@ -121,7 +122,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	protected ResponseEntity<Object> handleMethodArgumentNotValid(MethodArgumentNotValidException ex,
 			HttpHeaders headers, HttpStatusCode status, WebRequest request) {
 		List<FieldViolation> errors = ex.getBindingResult().getAllErrors().stream().map(this::violation).toList();
-		return problem(HttpStatus.BAD_REQUEST, VALIDATION_DETAIL, "validation.request.invalid", errors);
+		return problem(HttpStatus.BAD_REQUEST, text(VALIDATION_KEY), VALIDATION_KEY, errors);
 	}
 
 	/** Constraint on a handler parameter (method validation) failed. */
@@ -134,7 +135,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 						error.getCodes() == null || error.getCodes().length == 0 ? null : error.getCodes()[0],
 						messages.getMessage(error, locale()))))
 			.toList();
-		return problem(HttpStatus.BAD_REQUEST, VALIDATION_DETAIL, "validation.request.invalid", errors);
+		return problem(HttpStatus.BAD_REQUEST, text(VALIDATION_KEY), VALIDATION_KEY, errors);
 	}
 
 	@ExceptionHandler(InvalidPageRequestException.class)

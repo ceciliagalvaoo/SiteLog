@@ -200,9 +200,22 @@ class ApiExceptionHandlerTests extends WebSliceTest {
 		mvc.perform(post("/api/test").with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\" \"}"))
 			.andExpect(status().isBadRequest())
 			.andExpect(jsonPath("$.code").value("validation.request.invalid"))
+			.andExpect(jsonPath("$.detail").value("The request has invalid fields; see the errors list."))
 			.andExpect(jsonPath("$.errors[0].field").value("name"))
 			.andExpect(jsonPath("$.errors[0].code").value("validation.site.name.required"))
 			.andExpect(jsonPath("$.errors[0].message").value("Name is required"));
+	}
+
+	@Test
+	void beanValidation_detailAndFieldMessagesFollowTheUiLanguage() throws Exception {
+		mvc.perform(post("/api/test").with(csrf()).cookie(new Cookie("lang", "hr"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"name\":\" \"}"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("validation.request.invalid"))
+			.andExpect(jsonPath("$.detail").value("Zahtjev ima neispravna polja; pogledajte popis errors."))
+			.andExpect(jsonPath("$.errors[0].code").value("validation.site.name.required"))
+			.andExpect(jsonPath("$.errors[0].message").value(not("Name is required")));
 	}
 
 	@Test
