@@ -3,6 +3,7 @@ package hr.algebra.sitelog.api.error;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Locale;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,17 +11,23 @@ import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.beans.TypeMismatchException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -62,6 +69,7 @@ import jakarta.validation.ConstraintViolation;
  * <tr><td>422</td><td>well-formed request refused by a business rule on one field (duplicate
  * code, future date, inactive crew...) or, for a HIGH / CRITICAL incident, by the AR2 rule on
  * its extra fields (every missing field in {@code errors})</td></tr>
+ * <tr><td>406 / 415</td><td>{@code Accept} the API cannot produce / {@code Content-Type} other than JSON</td></tr>
  * <tr><td>429</td><td>AI request cap: no AI draft left today for this user</td></tr>
  * <tr><td>500</td><td>anything else, without internals in the body</td></tr>
  * </table>
@@ -71,6 +79,12 @@ import jakarta.validation.ConstraintViolation;
  * {@code @Controller}, which {@code @RestController} also carries; Spring uses the first advice,
  * in order, that has a handler for the exception, so this one must come first. The screens
  * never reach this class (not in the package), so their behaviour is unchanged.
+ *
+ * <p>The request-format errors Spring MVC itself detects (malformed JSON, wrong Content-Type or
+ * Accept, missing or mistyped parameter...) are built by {@link ResponseEntityExceptionHandler};
+ * {@link #handleExceptionInternal} gives them the same {@code code} and localized {@code detail}
+ * (see there). Unknown paths and wrong methods never reach an API controller:
+ * {@code ApiRouteExceptionHandler} handles them.
  *
  * <p>401 (not signed in) and 403 for a missing CSRF token happen in the security filter chain,
  * before any controller; {@code ApiAuthenticationEntryPoint} and {@code ApiAccessDeniedHandler}
@@ -102,6 +116,20 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
 	static final String SERVER_ERROR_KEY = "error.500.body";
 
+	/** Codes (and message keys) of the request-format errors Spring MVC detects; see {@link #handleExceptionInternal}. */
+	static final String UNREADABLE_BODY_KEY = "error.api.unreadableBody";
+
+	static final String UNSUPPORTED_MEDIA_TYPE_KEY = "error.api.unsupportedMediaType";
+
+	static final String NOT_ACCEPTABLE_KEY = "error.api.notAcceptable";
+
+	static final String MISSING_PARAMETER_KEY = "error.api.missingParameter";
+
+	static final String INVALID_PARAMETER_KEY = "error.api.invalidParameter";
+
+	/** Any other 4xx Spring MVC builds (not expected on this API). */
+	static final String REQUEST_REJECTED_KEY = "error.api.requestRejected";
+
 	/** SQLSTATE and message of the V3 lock trigger (same check as {@link WebExceptionHandler}). */
 	static final String LOCK_TRIGGER_SQLSTATE = "P0001";
 
@@ -113,6 +141,56 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
 	public ApiExceptionHandler(MessageSource messages) {
 		this.messages = messages;
+	}
+
+	// ---------------------------------------------------------------- 4xx built by Spring MVC
+
+	/**
+	 * Every ProblemDetail built by {@link ResponseEntityExceptionHandler} passes through here:
+	 * 400 malformed JSON, 400 missing or mistyped parameter, 415 wrong Content-Type, 406
+	 * unsupported Accept, and so on. Spring fills status, title and instance but leaves an English
+	 * detail and no {@code code}; this method replaces the detail with the text of an API key in
+	 * the request's language (the {@code lang} cookie) and sets {@code code} to that key, like every
+	 * other error of the API. The codes are the API's own ({@code error.api.*}), not Spring class
+	 * names, so the contract does not change if the framework does. A framework 4xx this API does
+	 * not expect gets {@code error.api.requestRejected}, a 5xx {@code error.500.body}: the client
+	 * never sees Spring's default text. The handlers that already set a {@code code} (Bean
+	 * Validation 400) are left alone.
+	 */
+	@Override
+	protected ResponseEntity<Object> handleExceptionInternal(Exception ex, Object body, HttpHeaders headers,
+			HttpStatusCode statusCode, WebRequest request) {
+		ResponseEntity<Object> response = super.handleExceptionInternal(ex, body, headers, statusCode, request);
+		if (response != null && response.getBody() instanceof ProblemDetail problem
+				&& (problem.getProperties() == null || !problem.getProperties().containsKey(CODE))) {
+			String key = switch (ex) {
+				case HttpMessageNotReadableException _ -> UNREADABLE_BODY_KEY;
+				case HttpMediaTypeNotSupportedException _ -> UNSUPPORTED_MEDIA_TYPE_KEY;
+				case HttpMediaTypeNotAcceptableException _ -> NOT_ACCEPTABLE_KEY;
+				case MissingServletRequestParameterException _ -> MISSING_PARAMETER_KEY;
+				case TypeMismatchException _ when !statusCode.is5xxServerError() -> INVALID_PARAMETER_KEY;
+				default -> statusCode.is5xxServerError() ? SERVER_ERROR_KEY : REQUEST_REJECTED_KEY;
+			};
+			problem.setDetail(text(key, detailArguments(ex)));
+			problem.setProperty(CODE, key);
+		}
+		return response;
+	}
+
+	/**
+	 * The values the texts show: {0} = content type / parameter name / supported types, {1} = the
+	 * rejected value of a mistyped parameter.
+	 */
+	private static Object[] detailArguments(Exception ex) {
+		return switch (ex) {
+			case HttpMediaTypeNotSupportedException unsupported -> new Object[] { String.valueOf(unsupported.getContentType()) };
+			case HttpMediaTypeNotAcceptableException notAcceptable ->
+				new Object[] { notAcceptable.getSupportedMediaTypes().stream().map(MediaType::toString)
+					.collect(Collectors.joining(", ")) };
+			case MissingServletRequestParameterException missing -> new Object[] { missing.getParameterName() };
+			case TypeMismatchException mismatch -> new Object[] { mismatch.getPropertyName(), String.valueOf(mismatch.getValue()) };
+			default -> new Object[0];
+		};
 	}
 
 	// ---------------------------------------------------------------- 400: request format

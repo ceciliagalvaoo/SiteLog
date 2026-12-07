@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
 import java.net.CookieManager;
+import java.net.CookieStore;
+import java.net.HttpCookie;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -163,6 +165,70 @@ class RestApiErrorContractHttpTests {
 		assertProblem(manager.get(path), 404, path, "error.notFound");
 	}
 
+	// ------------------------------------------------------------------ no API controller reached
+
+	@Test
+	void unknownApiPath_is404Problem_notBootsDefaultJson() throws Exception {
+		String path = "/api/v1/nao-existe";
+
+		HttpResponse<String> response = signedIn("inspector@sitelog.test").get(path);
+
+		assertProblem(response, 404, path, "error.api.routeNotFound");
+		assertThat(response.body()).doesNotContain("\"timestamp\"", "\"path\"");
+	}
+
+	@Test
+	void wrongMethodOnApiPath_is405ProblemWithAllow_inTheCookieLanguage() throws Exception {
+		Client client = signedIn("manager@sitelog.test");
+		String path = "/api/v1/sites";
+		// the login already set the cookie to the manager's preferred language; force each one
+		client.language("en");
+
+		HttpResponse<String> english = client.send("PATCH", path, "{}");
+		assertProblem(english, 405, path, "error.api.methodNotAllowed");
+		assertThat(english.headers().firstValue("Allow")).hasValueSatisfying(
+				allow -> assertThat(allow).contains("GET", "POST"));
+		assertThat(english.body()).contains("The method PATCH is not supported");
+
+		client.language("hr");
+		HttpResponse<String> croatian = client.send("PATCH", path, "{}");
+		assertProblem(croatian, 405, path, "error.api.methodNotAllowed");
+		assertThat(croatian.body()).contains("Metoda PATCH nije podr");
+	}
+
+	@Test
+	void malformedJsonAndWrongContentType_areProblemsWithCode_inTheCookieLanguage() throws Exception {
+		Client client = signedIn("manager@sitelog.test");
+		String path = "/api/v1/sites";
+
+		client.language("en");
+		HttpResponse<String> malformed = client.send("POST", path, "{nope");
+		assertProblem(malformed, 400, path, "error.api.unreadableBody");
+		assertThat(malformed.body()).contains("The request body could not be read");
+
+		client.language("hr");
+		assertThat(client.send("POST", path, "{nope").body()).contains("Tijelo zahtjeva nije moguće pročitati");
+		HttpResponse<String> wrongType = client.sendAs("POST", path, "text/plain", "name");
+		assertProblem(wrongType, 415, path, "error.api.unsupportedMediaType");
+		assertThat(wrongType.body()).contains("Vrsta sadržaja text/plain", "nije podržana; pošaljite application/json");
+	}
+
+	@Test
+	void screens_keepTheHtmlErrorPages() throws Exception {
+		Client client = signedIn("manager@sitelog.test");
+
+		HttpResponse<String> unknown = client.html("GET", "/nao-existe");
+		assertThat(unknown.statusCode()).isEqualTo(404);
+		assertThat(unknown.headers().firstValue("Content-Type")).hasValueSatisfying(
+				type -> assertThat(type).startsWith("text/html"));
+		assertThat(unknown.body()).contains("<html").doesNotContain("error.api.");
+
+		HttpResponse<String> wrongMethod = client.html("PATCH", "/sites");
+		assertThat(wrongMethod.statusCode()).isEqualTo(405);
+		assertThat(wrongMethod.headers().firstValue("Content-Type")).hasValueSatisfying(
+				type -> assertThat(type).startsWith("text/html"));
+	}
+
 	// ------------------------------------------------------------------ helpers
 
 	private static void assertProblem(HttpResponse<String> response, int status, String instance, String code) {
@@ -219,8 +285,10 @@ class RestApiErrorContractHttpTests {
 	/** Same client as {@code RestApiHttpTests}: session cookie, CSRF token as a header on writes. */
 	private final class Client {
 
+		final CookieManager cookieManager = new CookieManager();
+
 		final HttpClient http = HttpClient.newBuilder()
-			.cookieHandler(new CookieManager())
+			.cookieHandler(cookieManager)
 			.followRedirects(HttpClient.Redirect.NEVER)
 			.build();
 
@@ -236,9 +304,40 @@ class RestApiErrorContractHttpTests {
 			csrf = matcher.group(1);
 		}
 
+		/** Same as the language switcher: the {@code lang} cookie the CookieLocaleResolver reads. */
+		void language(String tag) {
+			CookieStore store = cookieManager.getCookieStore();
+			// replace the cookie the login set (the user's preferred language)
+			store.getCookies().stream().filter(cookie -> "lang".equals(cookie.getName())).toList()
+				.forEach(cookie -> store.remove(null, cookie));
+			HttpCookie cookie = new HttpCookie("lang", tag);
+			cookie.setPath("/");
+			cookie.setVersion(0);
+			store.add(uri("/"), cookie);
+		}
+
+		/** A browser request (HTML accepted), CSRF header included so the filter chain lets it through. */
+		HttpResponse<String> html(String method, String path) throws IOException, InterruptedException {
+			return http.send(HttpRequest.newBuilder(uri(path))
+				.header("Accept", "text/html")
+				.header("X-CSRF-TOKEN", csrf)
+				.method(method, HttpRequest.BodyPublishers.noBody())
+				.build(), HttpResponse.BodyHandlers.ofString());
+		}
+
 		HttpResponse<String> get(String path) throws IOException, InterruptedException {
 			return http.send(HttpRequest.newBuilder(uri(path)).header("Accept", "application/json").GET().build(),
 					HttpResponse.BodyHandlers.ofString());
+		}
+
+		HttpResponse<String> sendAs(String method, String path, String contentType, String body)
+				throws IOException, InterruptedException {
+			return http.send(HttpRequest.newBuilder(uri(path))
+				.header("Accept", "application/json")
+				.header("Content-Type", contentType)
+				.header("X-CSRF-TOKEN", csrf)
+				.method(method, HttpRequest.BodyPublishers.ofString(body))
+				.build(), HttpResponse.BodyHandlers.ofString());
 		}
 
 		HttpResponse<String> send(String method, String path, String json) throws IOException, InterruptedException {

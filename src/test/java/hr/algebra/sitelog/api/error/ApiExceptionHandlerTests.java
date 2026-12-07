@@ -1,12 +1,15 @@
 package hr.algebra.sitelog.api.error;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.anonymous;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -24,6 +27,7 @@ import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.authorization.AuthorizationDeniedException;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -64,7 +68,7 @@ class ApiExceptionHandlerTests extends WebSliceTest {
 	static class ProblemController {
 
 		@GetMapping("/api/test/{what}")
-		String fail(@PathVariable String what) {
+		String fail(@PathVariable String what) throws Exception {
 			throw switch (what) {
 				case "not-found" -> new NotFoundException(Site.class, 9L);
 				case "locked" -> new LogLockedException(4L);
@@ -79,6 +83,7 @@ class ApiExceptionHandlerTests extends WebSliceTest {
 				case "constraint" -> new DataIntegrityViolationException("uk_site_code");
 				case "trigger" -> new UncategorizedSQLException("update", "update daily_log",
 						new SQLException("ERROR: daily_log_locked", "P0001"));
+				case "binding" -> new ServletRequestBindingException("header X missing");
 				case "denied" -> new AuthorizationDeniedException("Access Denied", new AuthorizationDecision(false));
 				default -> new IllegalStateException("secret internals");
 			};
@@ -87,6 +92,11 @@ class ApiExceptionHandlerTests extends WebSliceTest {
 		@PostMapping("/api/test")
 		String create(@Validated @RequestBody Body body) {
 			return body.name();
+		}
+
+		@GetMapping("/api/test/body")
+		Body body() {
+			return new Body("json only");
 		}
 
 		@GetMapping("/api/test")
@@ -245,6 +255,135 @@ class ApiExceptionHandlerTests extends WebSliceTest {
 			.andExpect(status().isForbidden())
 			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
 			.andExpect(jsonPath("$.code").value("error.csrf"));
+	}
+
+	// ------------------------------------------------------------------ request-format errors built by Spring MVC
+
+	static final String NOT_READABLE = "error.api.unreadableBody";
+
+	static final String MEDIA_TYPE = "error.api.unsupportedMediaType";
+
+	@Test
+	void malformedJson_is400WithCodeAndEnglishDetail() throws Exception {
+		mvc.perform(post("/api/test").with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{nope"))
+			.andExpect(status().isBadRequest())
+			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.status").value(400))
+			.andExpect(jsonPath("$.title").value("Bad Request"))
+			.andExpect(jsonPath("$.code").value(NOT_READABLE))
+			.andExpect(jsonPath("$.detail").value(
+					"The request body could not be read. Send valid JSON in the format described in the API documentation."))
+			.andExpect(jsonPath("$.instance").value("/api/test"));
+	}
+
+	@Test
+	void malformedJson_detailFollowsTheUiLanguage() throws Exception {
+		mvc.perform(post("/api/test").with(csrf()).cookie(new Cookie("lang", "hr"))
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{nope"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value(NOT_READABLE))
+			.andExpect(jsonPath("$.detail").value(
+					"Tijelo zahtjeva nije moguće pročitati. Pošaljite ispravan JSON u obliku opisanom u API dokumentaciji."));
+	}
+
+	@Test
+	void wrongContentType_is415WithCodeAndEnglishDetail() throws Exception {
+		mvc.perform(post("/api/test").with(csrf()).contentType(MediaType.TEXT_PLAIN).content("name"))
+			.andExpect(status().isUnsupportedMediaType())
+			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.status").value(415))
+			.andExpect(jsonPath("$.code").value(MEDIA_TYPE))
+			.andExpect(jsonPath("$.detail").value(
+					"The content type text/plain;charset=UTF-8 is not supported; send application/json."))
+			.andExpect(jsonPath("$.instance").value("/api/test"));
+	}
+
+	@Test
+	void wrongContentType_detailFollowsTheUiLanguage() throws Exception {
+		mvc.perform(post("/api/test").with(csrf()).cookie(new Cookie("lang", "hr"))
+			.contentType(MediaType.TEXT_PLAIN)
+			.content("name"))
+			.andExpect(status().isUnsupportedMediaType())
+			.andExpect(jsonPath("$.code").value(MEDIA_TYPE))
+			.andExpect(jsonPath("$.detail").value(
+					"Vrsta sadržaja text/plain;charset=UTF-8 nije podržana; pošaljite application/json."));
+	}
+
+	@Test
+	void missingAndMistypedParameter_are400WithTheParameterInTheDetail() throws Exception {
+		mvc.perform(get("/api/test"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("error.api.missingParameter"))
+			.andExpect(jsonPath("$.detail").value("The required parameter version is missing."));
+		mvc.perform(get("/api/test").param("version", "abc").cookie(new Cookie("lang", "hr")))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.code").value("error.api.invalidParameter"))
+			.andExpect(jsonPath("$.detail").value("Vrijednost abc nije ispravna za parametar version."));
+	}
+
+	@Test
+	void unsupportedAccept_is406ProblemWithCode() throws Exception {
+		mvc.perform(get("/api/test/body").accept(MediaType.APPLICATION_XML))
+			.andExpect(status().isNotAcceptable())
+			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.code").value("error.api.notAcceptable"))
+			.andExpect(jsonPath("$.detail").value(containsString("Supported formats:")));
+	}
+
+	@Test
+	void frameworkErrorWithoutItsOwnText_getsTheGenericCodeAndNoSpringDefaults() throws Exception {
+		mvc.perform(get("/api/test/binding").cookie(new Cookie("lang", "hr")))
+			.andExpect(status().isBadRequest())
+			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.code").value("error.api.requestRejected"))
+			.andExpect(jsonPath("$.detail").value(containsString("Zahtjev nije moguće obraditi")))
+			.andExpect(content().string(not(containsString("header X missing"))));
+	}
+
+	// ------------------------------------------------------------------ no API controller reached
+
+	@Test
+	void unknownApiPath_is404Problem() throws Exception {
+		mvc.perform(get("/api/v1/does-not-exist").accept(MediaType.APPLICATION_JSON))
+			.andExpect(status().isNotFound())
+			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.status").value(404))
+			.andExpect(jsonPath("$.title").value("Not Found"))
+			.andExpect(jsonPath("$.code").value("error.api.routeNotFound"))
+			.andExpect(jsonPath("$.detail").value(containsString("No API endpoint exists at this path")))
+			.andExpect(jsonPath("$.instance").value("/api/v1/does-not-exist"));
+	}
+
+	@Test
+	void wrongMethodOnApiPath_is405ProblemWithAllowHeader() throws Exception {
+		mvc.perform(put("/api/test").with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}"))
+			.andExpect(status().isMethodNotAllowed())
+			.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(header().string("Allow", containsString("POST")))
+			.andExpect(jsonPath("$.status").value(405))
+			.andExpect(jsonPath("$.code").value("error.api.methodNotAllowed"))
+			.andExpect(jsonPath("$.detail").value(containsString("PUT")))
+			.andExpect(jsonPath("$.instance").value("/api/test"));
+	}
+
+	@Test
+	void wrongMethodOnApiPath_detailFollowsTheUiLanguage() throws Exception {
+		mvc.perform(put("/api/test").with(csrf()).cookie(new Cookie("lang", "hr")))
+			.andExpect(status().isMethodNotAllowed())
+			.andExpect(jsonPath("$.code").value("error.api.methodNotAllowed"))
+			.andExpect(jsonPath("$.detail").value(containsString("Metoda PUT nije podr")));
+	}
+
+	@Test
+	void unknownScreenPath_isLeftToTheErrorPages() throws Exception {
+		// re-thrown by ApiRouteExceptionHandler: Spring's default resolver only sets the status, and
+		// the servlet container then renders the HTML error page (checked over HTTP in
+		// RestApiErrorContractHttpTests)
+		mvc.perform(get("/does-not-exist").accept(MediaType.TEXT_HTML))
+			.andExpect(status().isNotFound())
+			.andExpect(result -> assertThat(result.getResponse().getContentType()).isNull())
+			.andExpect(content().string(""));
 	}
 
 	@Test
