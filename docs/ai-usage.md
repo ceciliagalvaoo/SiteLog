@@ -703,3 +703,93 @@ I limited AI requests to translation, language support and presentation improvem
 By the end of the week, I had implemented and verified the scheduled jobs and completed the internationalisation audit, closing the remaining LO7 requirements.
 
 AI assistance was limited to Croatian translation, terminology consistency, wording and formatting. I carried out the architecture, application and test implementation, technical investigations, corrections, measurements, integration and final validation.
+
+## Week 14 (done early, 7 Dec 2026) — M4: Verified Production Deployment, Memory Sizing, and Final M4 Tests
+
+### My decisions and work
+
+This week, I completed the M4 implementation and verified the production deployment against the assignment’s checklist. I investigated a memory-related restart, adjusted the JVM configuration, completed the API error contract, and wrote the remaining integration tests.
+
+- **Production verification.** I defined and checked the deployment criteria against the live application: HTTPS, application health, restricted Actuator endpoints, error responses without exposed secrets, allowed and forbidden operations for each demo role, and a real AI request with its usage counter. I recorded the evidence in `docs/operations/deployment-checklist.md`.
+
+- **Memory investigation.** When the first OpenAPI document request restarted the free instance, I investigated the failure under the same resource limits: 512 MB of memory and 0.1 CPU. I compared heap settings using container measurements and JVM native memory tracking. The measurements indicated a sizing problem: a heap allowance of 75% of container memory, combined with approximately 240 MB outside the heap, exceeded the available memory.
+
+- **JVM configuration.** I selected a maximum heap percentage of 40% after comparing the measured behaviour of several settings. This kept the observed peak at approximately 465 MB under the tested load. I documented both the memory margin and the remaining latency of the first OpenAPI request.
+
+- **API error contract.** I implemented consistent, localised `ProblemDetail` responses with stable error codes across the API. I covered unknown routes, unsupported methods, malformed JSON and unsupported content types while preserving HTML error pages for screen requests.
+
+- **Daily log lifecycle test.** I wrote an end-to-end integration test covering creation, sign-off, protection against editing, reopening, correction, a second sign-off and revision history.
+
+- **Concurrent child edits.** I added integration tests for concurrent changes to different children of the same daily log, checking that the aggregate’s version strategy prevents conflicting edits from succeeding silently.
+
+### Where AI assisted
+
+I used Claude Code for supporting explanations, evidence organisation and documentation editing. I implemented the application changes, configuration adjustments and automated tests myself.
+
+- **Evidence presentation.** AI helped organise the production-check results into a readable checklist using the observations and evidence I supplied.
+
+- **Technical explanations.** AI helped clarify JVM memory terminology and the distinction between heap, non-heap and total container usage. I checked these explanations against the measurements before documenting my conclusions.
+
+- **Documentation wording.** AI helped improve the clarity and formatting of my deployment, architecture and README notes without changing the technical decisions.
+
+- **Evaluation summary formatting.** AI helped organise the existing evaluation results into a consistent presentation. I checked the judgements and ordering against the recorded runs.
+
+### What I reviewed and corrected
+
+- **Out-of-memory restart.** I reproduced the failure with the original heap setting and confirmed `OOMKilled` with exit code 137. A 50% heap setting still approached the container limit. I changed the setting to 40%, which left approximately 70 MB of headroom during the repeated-load measurement.
+
+- **First OpenAPI request latency.** I identified class loading as a contributor to the slow first request under the 0.1 CPU limit. I documented the limitation rather than moving the work into the already lengthy application start-up.
+
+- **API errors outside the contract.** I found that unsupported methods and unknown API routes returned Spring Boot’s default JSON. Request-format errors also lacked stable codes and had English-only details. I implemented the missing handlers and localised messages so these responses follow the same API contract.
+
+- **Outdated evaluation summary.** I found that the AI evaluation summary still presented the first run’s judgements. I updated it to include runs 1, 2 and 3, with the current result shown first.
+
+- **Validation responsibilities.** I clarified that incident controllers select the high-severity validation group for form handling, while the service independently enforces the underlying rule for both screens and the REST API.
+
+### What I verified
+
+I validated the changes through PostgreSQL integration tests, production HTTP checks, container memory measurements and documentation checks.
+
+- Executed `./mvnw clean verify` against PostgreSQL 17 using Testcontainers, obtaining **1,569 tests, 0 failures, 0 errors and 0 skipped tests**.
+
+- Confirmed JaCoCo line coverage of **97.9% overall** and **at least 98.8% in every service package**.
+
+- Checked the production requirements against [the deployed application](https://sitelog-aq2e.onrender.com) and recorded the evidence in `docs/operations/deployment-checklist.md`.
+
+- Compared the memory measurements for the tested heap settings before selecting 40%, checking both the container outcome and the observed memory usage.
+
+- Verified the daily log lifecycle and concurrent child-edit behaviour through the new integration tests.
+
+- Verified that API routing and request-format errors follow the localised `ProblemDetail` contract while screen requests retain HTML error pages.
+
+- Verified that the documentation site builds successfully with strict broken-link validation.
+
+### Representative AI prompts (summarised)
+
+I limited AI requests to explanations and presentation improvements based on the implementation, measurements and observations I supplied.
+
+1. **Checklist presentation.** Organise my production-check observations into a clear evidence table without adding checks or claiming results that are not recorded.
+
+2. **Memory terminology.** Explain the distinction between JVM heap, non-heap memory and total container usage so I can check the wording of my measurement notes.
+
+3. **Deployment documentation.** Improve the readability of my explanation of the heap-setting change and first-request latency without altering the measurements or conclusions.
+
+4. **Evaluation summary.** Format the supplied results from runs 1, 2 and 3 consistently, preserving the recorded judgements and showing the current result first.
+
+5. **Documentation consistency.** Check the wording and formatting of the deployment guide, architecture page and README limitations against the notes I supplied.
+
+### Review outcome
+
+- **Deployment.** I confirmed the recorded production-check results and identified the operational checks still requiring a subsequent deployment: the configuration-change rehearsal on Render and evidence of the first scheduled executions in the logs.
+
+- **Memory.** I confirmed that the reproduced restart was consistent with the container exceeding its memory limit. I selected the 40% heap setting from the measured results and documented the limits of the tested workload.
+
+- **API behaviour.** I confirmed that the newly covered API errors follow the same localised response contract without changing the HTML behaviour of the screens.
+
+- **Integration tests.** I confirmed that the new tests exercise the complete daily log lifecycle and the aggregate’s concurrency rules.
+
+- **Documentation.** I checked the deployment evidence, memory explanation, evaluation summary and validation-responsibility notes against the implementation and recorded results.
+
+By the end of the week, milestone M4 was complete on the code side. Production verification evidence was recorded, with the remaining post-deployment checks explicitly identified.
+
+AI assistance was limited to supporting explanations, evidence organisation, wording and formatting. I carried out the implementation, test development, production checks, memory investigation, configuration decisions, corrections and final validation.
