@@ -10,6 +10,9 @@ The application runs as a **Docker web service on Render**, built from the repos
 **Supabase** (managed PostgreSQL 17), reached through the **Supavisor pooler in session mode** with
 TLS required. Flyway creates and migrates the schema, including the demo data, on the first boot.
 
+The requirements of the specification were verified against the live instance, with the
+commands and responses, in the [deployment checklist](deployment-checklist.md).
+
 ```mermaid
 flowchart LR
   B[Browser] -- HTTPS --> R[Render proxy]
@@ -34,16 +37,70 @@ flowchart LR
 ### Startup on the free instance
 
 The Render free instance has 512 MB of memory and 0.1 CPU. The same limits were reproduced locally
-with `docker run --memory=512m --cpus=0.1` against the Compose database:
+with `docker run --memory=512m --cpus=0.1` against the Compose database. The JVM options are set in
+the Dockerfile:
+
+```dockerfile
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=40 -XX:TieredStopAtLevel=1 -XX:+UseSerialGC"
+```
 
 | `JAVA_TOOL_OPTIONS` | Startup (`Started SiteLogApplication in ...`) | Memory after start |
 |---|---|---|
 | `-XX:MaxRAMPercentage=75` | 349 s | 333 MiB |
-| `-XX:MaxRAMPercentage=75 -XX:TieredStopAtLevel=1 -XX:+UseSerialGC` (chosen) | 168 s | 315 MiB |
+| `-XX:MaxRAMPercentage=75 -XX:TieredStopAtLevel=1 -XX:+UseSerialGC` | 168 s | 315 MiB |
 
-`TieredStopAtLevel=1` keeps only the fast C1 compiler: less CPU spent compiling at startup, lower
-peak throughput, which a low-traffic application does not need. Render's own CPU share may differ
-from the local throttling, so the real cold start is measured after the first deploy.
+- `TieredStopAtLevel=1` keeps only the fast C1 compiler: less CPU spent compiling at startup,
+  lower peak throughput, which a low-traffic application does not need.
+- `UseSerialGC`: one GC thread, the smallest GC footprint; enough for one small CPU share.
+- `MaxRAMPercentage=40`: heap ceiling of about 205 MB. It was 75 when the table above was
+  measured; the reason for the change is the next subsection.
+- "Memory after start" was read **before any request**. It does not include what the first
+  requests load (Swagger, the AI client, the report), so it is not the peak.
+
+Render's own CPU share differs from the local throttling; the real cold start is in
+[Cold start and pausing](#cold-start-and-pausing).
+
+:::warning `JAVA_TOOL_OPTIONS` in the Render dashboard
+An environment variable `JAVA_TOOL_OPTIONS` set in Render → service → **Environment** replaces the
+Dockerfile value completely (heap percentage included). It is not set today; keep it that way, or
+copy all three options into it.
+:::
+
+### Memory: OOM kill on the first `/v3/api-docs`
+
+On 7 December 2026 the production instance restarted while the first `/v3/api-docs` request of the
+deployment check was running ([checklist, item 7](deployment-checklist.md#7-cold-start)). The cause
+was reproduced locally and confirmed: the kernel killed the container for exceeding 512 MB.
+
+- With `MaxRAMPercentage=75` the heap may grow to **384 MB**.
+- Outside the heap the JVM needs **about 240 MB** once springdoc has run (Native Memory Tracking:
+  metaspace ~104 MB, symbols ~27 MB, code cache ~24 MB, class space ~21 MB, plus threads and
+  malloc).
+- 384 + 240 > 512. Building the OpenAPI document (springdoc / swagger-core) loads many classes and
+  allocates a lot at once, which pushes the process to the limit.
+- Live data after a full GC is about **57 MB**: the heap does not need 384 MB. This is not a leak.
+
+Measured with `docker run --memory=512m --cpus=0.1`, the first `/v3/api-docs` followed by repeated
+rounds of requests over the screens and the API:
+
+| Run | Heap | Profiles | Result |
+|---|---|---|---|
+| A | 75 % | `prod`, empty database | **OOM kill**: `OOMKilled=true`, exit 137, cgroup `memory.peak` = limit |
+| A2 | 75 % | `prod` | survived; peak RSS (`VmHWM`) 496 MB |
+| E | 75 % | `prod,ai` | 510 MB after 19 rounds (~14 MB below the limit) |
+| B | 50 % | `prod` | `VmHWM` 508 MB; `memory.events` `max=70` (70 times at the limit) |
+| C | 40 % | `prod` | `VmHWM` 457 MB |
+| D | 40 % | `prod,ai` (final image) | `VmHWM` 463 MB, 470 MB after 20 rounds; `memory.events` `max=0` |
+
+A and A2 are the same configuration: whether 75 % is killed depends on when the GC runs, so it is a
+matter of luck. 40 % is the first setting that never reached the limit, with ~40 MB to spare and a
+heap still more than three times the live data.
+
+The first `/v3/api-docs` stays slow because it is CPU-bound (class loading): about 60 s with 0.1 CPU
+locally, about 26 s on Render; afterwards under 0.5 s. `springdoc.pre-loading-enabled` was tried and
+**not** enabled: it only moves the same cost into the boot (about 270 s locally), which makes
+every cold start and redeploy slower. Opening Swagger UI is therefore a warm-up step before a demo
+(below).
 
 ## Configuration: the `prod` profile
 
@@ -236,6 +293,10 @@ Two ways, both must be known:
 2. **Manual Deploy** button: service page → **Manual Deploy → Deploy latest commit** (or
    *Clear build cache & deploy* if a dependency change behaves strangely).
 
+Changing an environment variable on this Blueprint-managed service (dashboard versus
+`render.yaml`) and checking the new value: [Deployment checklist — Redeploy and configuration
+change](deployment-checklist.md#8-redeploy-and-configuration-change-defence-task).
+
 Rehearsal: make a harmless change (for example a README line), push it, watch **Events** go from
 *Deploy started* to *Deploy live*, and reload the site. Then repeat with the **Manual Deploy**
 button. A changed environment variable also needs a redeploy (Render offers *Save, rebuild and
@@ -258,6 +319,11 @@ Before the defence or any demo (do it the day before **and** about 30 minutes be
 2. Open the Render URL `/actuator/health` and wait for `{"status":"UP"}`. If the service crashed
    while the database was paused, press **Manual Deploy → Deploy latest commit**.
 3. Log in once with each role to warm up the pages.
+4. Open `/swagger-ui.html` once while signed in and wait for the operations to appear: the
+   OpenAPI document is generated on the first request after each start (about 26 s on the free
+   instance, then cached), so the examiner does not wait for it. With the 75 % heap this request
+   could restart the instance; with 40 % it stays below the limit in the local measurement
+   ([Memory](#memory-oom-kill-on-the-first-v3api-docs)).
 
 ## Security checks done for this deployment
 

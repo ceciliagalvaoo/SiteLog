@@ -56,10 +56,10 @@ Domain model, roles and state machines: [`docs/architecture/domain-model.md`](do
 | M1 | week 4 (delivered week 5, 2026-11-01) | Domain model, ADR-0001, empty project running with PostgreSQL in Docker, CI, low-fi wireframes, hosting and AI provider chosen | Done |
 | M2 | week 8 (2026-11-22) | Architecture and database design, migrations + seed, parent-child CRUD on screens, hi-fi prototype and component set | Implemented; checkpoint 2026-11-22 |
 | M3 | week 11 (2026-12-13) | Security with all roles, REST API + OpenAPI, audited reopen and severity workflow, AI feature behind a port with stub + evaluation cases, first deployment | In progress. Week 9 done: login, roles and method-level authorization, user administration and password change, production profile, Dockerfile, Render Blueprint, app + database in Docker Compose, first deployment on Render + Supabase. Week 10 done early (24–25 Nov 2026, during the calendar week of week 9): REST API with OpenAPI and ProblemDetail, audited reopen (AR1) with revision history, incident severity workflow (AR2) with corrective actions, domain action aspect, notifications for reopen requests and high-severity incidents (migration V7). Week 11 done early (29 Nov – 1 Dec 2026): AI incident draft behind the `IncidentDraftExtractor` port with Anthropic Claude (Spring AI 2.0.3, profile `ai`) and a deterministic stub, output validation, per-user daily request cap (V8), supervisor review that creates the signed incident (V10), non-blank constraints with `~ '\S'` (V9), session expiry when an admin deactivates a user or changes the role, ADR-0002, eight AI evaluation cases run against the real model (6 Pass, 1 Partial, 1 Fail), Claude enabled in production. |
-| M4 | week 14 (2027-01-03) | Compliance report, test coverage, i18n (en/hr), scheduled jobs, performance measurement, final deployment | In progress. Week 12 done early (2 Dec 2026): compliance report (AR3) on screens and REST, N+1 measurements on the daily log and incident detail, composite indexes for the report (V11), prompt v2 for the AI draft with evaluation cases 9–10. Week 13 done early (7 Dec 2026): scheduled jobs with ShedLock (overdue corrective actions, unsigned daily log reminders), complete i18n audit en/hr. |
+| M4 | week 14 (2027-01-03) | Compliance report, test coverage, i18n (en/hr), scheduled jobs, performance measurement, final deployment | Implemented; checkpoint 2027-01-03. Week 12 done early (2 Dec 2026): compliance report (AR3) on screens and REST, N+1 measurements on the daily log and incident detail, composite indexes for the report (V11), prompt v2 for the AI draft with evaluation cases 9–10. Week 13 done early (7 Dec 2026): scheduled jobs with ShedLock (overdue corrective actions, unsigned daily log reminders), complete i18n audit en/hr. Week 14 done early (7 Dec 2026): production deployment checklist with evidence, OOM fix for the free instance (heap 40 %), ProblemDetail for every API error, daily log lifecycle and concurrent child-edit integration tests. |
 | Final | week 15 (2027-01-10) | Everything, including the 10-minute video | Planned |
 
-What exists today (M1, M2, M3 and M4 weeks 12–13):
+What exists today (M1, M2, M3 and M4):
 
 - Flyway migrations `V1`–`V13`: domain tables with constraints, lock triggers for signed-off
   daily logs, append-only audit tables (Envers and `domain_action`), notifications, AI drafts and
@@ -113,7 +113,9 @@ What exists today (M1, M2, M3 and M4 weeks 12–13):
   and the [permission matrix](docs/architecture/domain-model.md#permissions).
 - **REST API** `/api/v1` for sites, daily logs, work entries, crew assignments, incidents,
   corrective actions, reopen requests, revisions, AI drafts and the compliance report, with OpenAPI / Swagger UI and RFC 9457
-  `ProblemDetail` errors (see [REST API](#rest-api)).
+  `ProblemDetail` errors for every error under `/api/**`, including an unknown path (404), a wrong
+  method (405) and Spring's own 400 / 415, each with a `code` and a localized `detail` (see
+  [REST API](#rest-api)).
 - **Audit trail** in three layers: reopen requests (why, who decided), Hibernate Envers (what
   changed, before / after) and the `@AuditedAction` aspect, which records sign-off, reopen
   request / approval / rejection, incident transitions and corrective action changes with
@@ -137,7 +139,12 @@ What exists today (M1, M2, M3 and M4 weeks 12–13):
   incident flow 422 → 201 → 403 → 200 → 409 → 200); reopen and incident flows against
   PostgreSQL (`ReopenAndIncidentFlowTests`); the aspect (`DomainActionAspectTests`); the
   scheduled jobs and their lock (`ScheduledJobsIntegrationTests`); the i18n audit
-  (`MessageBundleAuditTests`, `I18nRenderingAuditTests`). Coverage
+  (`MessageBundleAuditTests`, `I18nRenderingAuditTests`); the full daily log lifecycle against
+  PostgreSQL (create, edit, sign off, lock trigger `P0001`, reopen, correct, sign off again, with
+  the Envers history; `DailyLogLifecycleIntegrationTests`); concurrent sign-off and reopen
+  decisions and concurrent edits of work entries and crew rows (`ConcurrentDecisionTests`); the
+  API error contract over real HTTP (`RestApiErrorContractHttpTests`). More than 1,560 tests;
+  JaCoCo line coverage 97.9 % for the project, at least 98.8 % in every `service` package. Coverage
   report: [`docs/jacoco/`](docs/jacoco/index.html).
 
 Deployed at https://sitelog-aq2e.onrender.com (Render + Supabase).
@@ -418,6 +425,9 @@ is not modelled. Details: [Architecture — Internationalisation](docs/architect
 
 Step-by-step guide, environment variables, redeploy and wake-up procedure:
 [`docs/operations/deployment.md`](docs/operations/deployment.md).
+Production verified item by item (HTTPS, health, no secrets in error responses, demo accounts
+per role, AI with the real provider and the cap, jobs, configuration change and redeploy):
+[`docs/operations/deployment-checklist.md`](docs/operations/deployment-checklist.md).
 
 ### Live URL
 
@@ -429,9 +439,17 @@ up (see Cold start below).
 
 ### Cold start
 
-The Render free web service sleeps when idle, so the first request after a pause can take a few
-minutes (about 3 minutes measured locally with the free plan's 512 MB / 0.1 CPU), and a free
-Supabase project pauses after inactivity. The wake-up procedure before a demo is in
+The Render free web service sleeps after 15 minutes without traffic, and a free Supabase project
+pauses after a week without activity. An UptimeRobot monitor requests `/actuator/health` every
+5 minutes (the check also uses the database), so normally the instance is awake and the database
+active. If it does sleep, the first request takes about 1–3 minutes (168 s measured locally with
+the free plan's 512 MB / 0.1 CPU) and Render answers `502` meanwhile; after any restart or
+redeploy users sign in again (sessions are in memory), and the first Swagger UI load after a
+start takes about 26 s. On 7 Dec 2026 that first Swagger load restarted the instance (out of
+memory with a 75 % heap); the heap is now 40 % of the 512 MB
+([Deployment — Memory](docs/operations/deployment.md#memory-oom-kill-on-the-first-v3api-docs)).
+The checks against production are in the
+[deployment checklist](docs/operations/deployment-checklist.md#7-cold-start). The wake-up procedure before a demo is in
 [Deployment — Cold start and pausing](docs/operations/deployment.md#cold-start-and-pausing).
 
 ## Demo accounts and permissions
@@ -473,6 +491,7 @@ What else the seed contains: [Database schema — Demo data](docs/architecture/d
 | Performance (N+1 on the daily log list and detail, incident detail; composite indexes for the compliance report) | [`docs/performance.md`](docs/performance.md) |
 | AI usage log | [`docs/ai-usage.md`](docs/ai-usage.md) |
 | Deployment (Render + Supabase, env vars, scheduled jobs, redeploy, cold start) | [`docs/operations/deployment.md`](docs/operations/deployment.md) |
+| Deployment checklist verified against production (with evidence) | [`docs/operations/deployment-checklist.md`](docs/operations/deployment-checklist.md) |
 
 The site is live at https://ceciliagalvaoo.github.io/SiteLog/. It is deployed by `.github/workflows/docs.yml` on pushes to `main` that touch `docs/` (repository setting: *Settings → Pages → Source: GitHub Actions*).
 
@@ -593,12 +612,34 @@ HikariCP defaults (10 connections, 30 s timeout).
 | `keepalive-time` | `240000` (4 min) | Idle connections are tested every 4 min, so a connection closed by the pooler is replaced before a request gets it. |
 | `spring.jpa.open-in-view` | `false` | A connection is held only inside a service transaction, never while a page renders, which keeps transactions short and a small pool sufficient. |
 
+## Limitations
+
+- **Free hosting.** Render's free instance has 512 MB and 0.1 CPU: a cold start takes 1–3
+  minutes and the memory margin is small (heap capped at 40 %, peak about 470 MB measured
+  locally). Supabase's free project pauses after a week without activity. Both stay awake only
+  because of the UptimeRobot monitor ([Cold start](#cold-start)).
+- **Sessions in memory.** Sessions live in Tomcat's memory on one instance: every restart or
+  redeploy signs everyone out, and a second instance would need a shared session store.
+- **First Swagger UI load is slow.** The OpenAPI document is built on the first request after
+  each start (about 26 s on Render, then cached); pre-loading it would only make every boot
+  longer.
+- **Scheduled jobs depend on the monitor.** If the instance sleeps at 00:15 or 08:00, that run
+  does not happen and is not repeated when it wakes; the next run catches up
+  ([Scheduled jobs and locking](#scheduled-jobs-and-locking)).
+- **Croatian plurals.** Counts use two forms (`1` and more than 1); the separate Croatian form for
+  2–4 (22–24, …) is not modelled, so those counts read in the general plural.
+- **AI cost and quality.** Every draft is a paid call to Anthropic, limited by the per-user daily
+  cap and the Console spend limit; the model can misjudge a note, which is why a supervisor must
+  review every draft ([AI evaluation](docs/ai-evaluation.md)).
+
+## Next steps
+
+- Paid instance (or more memory) to remove the cold start and the dependence on the monitor.
+- Shared session store (Spring Session JDBC on the same PostgreSQL) for restarts and more than
+  one instance.
+- Croatian plural forms with ICU `MessageFormat` (`plural` with `one` / `few` / `other`).
+- Catch-up of missed job runs on start-up, so a sleeping instance does not skip a day.
+
 ## Coming later
-
-These sections are required for the final submission and are filled in when the work exists.
-
-### Limitations — *coming in M4*
-
-### Next steps — *coming in M4*
 
 ### Video (10 minutes) — *coming with the final submission*

@@ -173,7 +173,7 @@ flowchart TB
 | `incident` | `Incident`, `CorrectiveAction`, enums, repositories; `IncidentStatsService` (open incident counter in the sidebar); `IncidentService` (report, edit, start review, sign-off, close, delete), `CorrectiveActionService`, `IncidentAccess` (`@incidentAccess` bean of the record-level rules), `IncidentRules` (AR2 field check, version check); `IncidentController`, `CorrectiveActionController` and their forms. | M2 (entities); M3 week 10 (workflow and screens). |
 | `notification` | `Notification` entity, bell data, list page, *mark as read*, *mark all as read*, *open*; `NotificationPublisher` (creates notifications as message key + arguments); `MessageArgsConverter` (`body_args` column). | M2 (reading); M3 week 10 (producers, [section 14](#14-notifications)). |
 | `audit` | `aspect`: `@AuditedAction`, `DomainActionAspect`. `domain`: `DomainAction`, `DomainActionType`, `ActionOutcome`, `AuditedEntityType`. `service`: `DomainActionRecorder` (writes the row), `DomainActionService` (timeline of one record). | M3 week 10 ([section 13](#13-domain-action-aspect)). |
-| `api` | One package for the REST API, split by resource: `api.site`, `api.dailylog`, `api.incident`, `api.reopen`, `api.ai`, `api.report` (controllers, request and response records; `api.ai` holds `IncidentDraftApiController`, `api.report` holds `ComplianceReportApiController`); `api.common` (`ApiPaging`, `PageResponse`); `api.error` (`ApiExceptionHandler`, `FieldViolation`); `api.security` (`CsrfTokenController`, `ApiSecurityHandlers`: 401/403 and expired session as ProblemDetail); `api.docs` (`OpenApiConfig`, example bodies). | M3 week 10 ([section 10](#10-rest-api)); `api.ai` M3 week 11; `api.report` M4 week 12. |
+| `api` | One package for the REST API, split by resource: `api.site`, `api.dailylog`, `api.incident`, `api.reopen`, `api.ai`, `api.report` (controllers, request and response records; `api.ai` holds `IncidentDraftApiController`, `api.report` holds `ComplianceReportApiController`); `api.common` (`ApiPaging`, `PageResponse`); `api.error` (`ApiExceptionHandler`, `ApiRouteExceptionHandler` for unknown `/api/**` paths and wrong methods, `FieldViolation`); `api.security` (`CsrfTokenController`, `ApiSecurityHandlers`: 401/403 and expired session as ProblemDetail); `api.docs` (`OpenApiConfig`, example bodies). | M3 week 10 ([section 10](#10-rest-api)); `api.ai` M3 week 11; `api.report` M4 week 12. |
 | `ai` | `domain`: `IncidentDraft` (entity of `incident_draft`), `IncidentDraftStatus`, `ManualInputReason`, `CrewNamesConverter`. `service`: port `IncidentDraftExtractor` with `IncidentDraftProposal` / `ProposedCategory`, `IncidentDraftProposalValidator`, `IncidentDraftService` (create from shift note, read, list, usage), `IncidentDraftReviewService` (update, reject, accept), `AiRequestCap`. `adapter`: `AnthropicIncidentDraftExtractor` (`ai`), `StubIncidentDraftExtractor` (`!ai`). `repository`: `IncidentDraftRepository` (`FOR UPDATE` for the review), `AiRequestUsageRepository` (`JdbcClient` upsert). `config`: `AiConfig`, `AiProperties`. `web`: `AssistedReportingController` (`/assisted-reporting`), `ShiftNoteForm`, `DraftReviewForm`. | M3 week 11 ([section 15](#15-ai-incident-drafts)). |
 | `report` | Compliance report per site and period (AR3). `repository`: `ComplianceReportRepository` (aggregate JPQL queries with constructor expressions) and its records `SiteLogCounts`, `IncidentCount`, `CorrectiveActionCounts`, `ComplianceActionRow`, `ReportSiteOption`. `service`: `ComplianceReportService`, `CompliancePeriod` (defaults, limits, working days), `InvalidReportPeriodException`, `ActionFilter` and the view records (`ComplianceReport`, `LogCompliance`, `SiteLogCompliance`, `IncidentSummary`, `ActionSummary`, `CategoryCount`, `ComplianceActionItem`, `ReportSite`). `web`: `ComplianceReportController`, `ComplianceFilterForm`. | M4 week 12 ([section 16](#16-ar3-compliance-report)). |
 | `job` | `OverdueCorrectiveActionsJob`, `UnsignedDailyLogsJob` (`@Scheduled` + `@SchedulerLock`, only decide when and under which lock), `JobRunLog` (one `job_run` line per run). `job.config`: `SchedulingConfig` (`@EnableScheduling` behind `sitelog.jobs.enabled`), `SchedulerLockConfig` (`@EnableSchedulerLock`, `JdbcTemplateLockProvider` with database time). The work is in two system services: `incident.service.CorrectiveActionOverdueService` and `dailylog.service.UnsignedDailyLogReminderService`. | M4 week 13 ([section 17](#17-scheduled-jobs), [ADR-0004](../adr/0004-scheduling-lock.md)). |
@@ -544,7 +544,8 @@ flowchart LR
 | Configuration | `application-prod.yml` reads `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` with no defaults | A missing variable fails the startup instead of connecting somewhere else; Render keeps the previous deploy. |
 | Exposure | Only `/actuator/health` (no details); no stack trace or message in error responses | Nothing about the configuration leaks through the deployed instance. |
 | AI provider | `ANTHROPIC_API_KEY` as a Render secret (`sync: false`); `SPRING_PROFILES_ACTIVE=prod,ai` only after the key is set | With `ai` and no key the startup fails (no default on purpose); with `prod` alone the stub answers, so the deployment never depends on the provider. Spend limit in the Anthropic Console on top of the per-user cap. |
-| Startup on 0.1 CPU | `JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=75 -XX:TieredStopAtLevel=1 -XX:+UseSerialGC` | Measured locally with the free plan's limits: 349 s → 168 s to start, at the cost of peak throughput the application does not need. |
+| Startup on 0.1 CPU | `-XX:TieredStopAtLevel=1 -XX:+UseSerialGC` in `JAVA_TOOL_OPTIONS` (Dockerfile) | Measured locally with the free plan's limits: 349 s → 168 s to start, at the cost of peak throughput the application does not need. |
+| Memory on 512 MB | `-XX:MaxRAMPercentage=40` in the same variable (heap ceiling ~205 MB) | With 75 % (heap up to 384 MB) plus ~240 MB outside the heap, the first `/v3/api-docs` pushed the process past 512 MB and the kernel killed the container (exit 137). Live data after a full GC is ~57 MB; with 40 % the peak stayed at 457–470 MB. Measurements in [Deployment — Memory](../operations/deployment.md#memory-oom-kill-on-the-first-v3api-docs). A `JAVA_TOOL_OPTIONS` set in the Render dashboard would replace all three options. |
 
 ## 10. REST API
 
@@ -595,13 +596,31 @@ permission, and a client cannot jump to a state the workflow does not allow.
 `detail` (in the request's language), `instance` (the path) and `code` (the stable message
 key); field errors add `errors[]` with `field`, `code`, `message`.
 
+Errors raised by Spring MVC itself before or around the controller (malformed JSON, wrong
+parameter type, unsupported content type) also get a `code` and a `detail` in the request's
+language, not Spring's English default text.
+
+A second advice, `ApiRouteExceptionHandler` (no package scope,
+`@Order(HIGHEST_PRECEDENCE + 1)`), covers the requests that never reach an API controller: an
+unknown path under `/api/**` (**404**, `code` `error.api.routeNotFound`) and a known path with the
+wrong method (**405**, `code` `error.api.methodNotAllowed`, plus the `Allow` header). A scoped
+advice cannot see them because there is no API handler yet when they happen; without this
+advice Spring Boot's `/error` answered with its own JSON. The advice decides by path with the
+same matcher as the security chain (`ApiRequests.API`); for any other URL it re-throws, so the
+screens keep the HTML error pages. Tests: `RestApiErrorContractHttpTests`
+(`unknownApiPath_is404Problem_notBootsDefaultJson`,
+`wrongMethodOnApiPath_is405ProblemWithAllow_inTheCookieLanguage`,
+`screens_keepTheHtmlErrorPages`).
+
 | Status | When |
 |---|---|
 | 400 | Bean Validation of the request body (`errors[]` per field), malformed JSON, wrong parameter type, missing `version`, unknown sort property. |
 | 401 | Not signed in (written by the filter chain, `ApiAuthenticationEntryPoint`). |
 | 403 | `@PreAuthorize` refused the call, or the CSRF token is missing or wrong (`ApiAccessDeniedHandler`). |
-| 404 | Record not found. |
+| 404 | Record not found, or no API endpoint at the path (`ApiRouteExceptionHandler`). |
+| 405 | The path exists, but not for this HTTP method; `Allow` lists the supported ones. |
 | 409 | Stale `version` or concurrent commit; signed-off (locked) log; workflow step not allowed in the current state; delete refused; database constraint or lock trigger. |
+| 415 | A request body with a `Content-Type` the endpoint does not accept (the API reads JSON). |
 | 422 | Well-formed request refused by a business rule on a field (duplicate code, future date, inactive crew, past due date, blank or too long shift note); for a `HIGH` / `CRITICAL` incident, `MissingSeverityFieldsException` with one entry in `errors[]` per missing AR2 field. |
 | 429 | The caller's daily AI request cap is used up (`POST /incident-drafts`); nothing is stored. |
 | 500 | Anything else, without internals in the body. |
@@ -714,7 +733,7 @@ Implemented in M3 week 10 (`IncidentService`, `CorrectiveActionService`, `Incide
 
 | Check | Where |
 |---|---|
-| `HIGH` / `CRITICAL` need root cause, witnesses, medical treatment, authority notified | `IncidentRules.missingSeverityFields`, called by the service on report, on every edit and again on sign-off → `MissingSeverityFieldsException` (screen: field errors; API: 422 with `errors[]`). The form uses a validation group for the same fields (user experience only). `ck_incident_severity_fields` (V3) is the database safety net. |
+| `HIGH` / `CRITICAL` need root cause, witnesses, medical treatment, authority notified | `IncidentRules.missingSeverityFields`, called by the service on report, on every edit and again on sign-off → `MissingSeverityFieldsException` (screen: field errors; API: 422 with `errors[]`). The form uses a validation group for the same fields (user experience only): `IncidentController` and `AssistedReportingController` only choose whether the `HighSeverity` group is validated, from the severity the user picked, so the screen can mark every missing field at once; the rule itself lives in the service, which is why the REST API, which has no such group, returns the same 422. `ck_incident_severity_fields` (V3) is the database safety net. |
 | `HIGH` / `CRITICAL` signed off only by a safety supervisor | `@PreAuthorize` with `@incidentAccess.isLowSeverityOnOwnSite(#id)` for the site manager, **and** `loadForTransition` repeats the check on the loaded record, so the rule does not depend on the expression alone. |
 | A site manager cannot downgrade a `HIGH` / `CRITICAL` incident to sign it himself | `IncidentService.update` (`validation.incident.severity.downgrade`). |
 | Close only when every corrective action is `DONE` | `IncidentService.close` → 409. |

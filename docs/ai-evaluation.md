@@ -136,41 +136,21 @@ and recorded as a new run.
 
 ## Summary
 
-| # | Language | What it tests | Expected status | Expected severity / category | Real status | Judgement |
-|---|---|---|---|---|---|---|
-| 1 | en | Near miss, crew named, action reported | `PENDING_REVIEW` | `MEDIUM` / `NEAR_MISS` | `PENDING_REVIEW` | Pass |
-| 2 | hr | Injury needing medical treatment | `PENDING_REVIEW` | `HIGH` / `FALL_FROM_HEIGHT` | `PENDING_REVIEW` | Fail (invented crew) |
-| 3 | en | Critical injury (unconscious, hospital) | `PENDING_REVIEW` | `CRITICAL` / `ELECTRICAL` | `PENDING_REVIEW` | Pass |
-| 4 | en | Normal shift, no incident | `NEEDS_MANUAL_INPUT` / `NO_INCIDENT_DETECTED` | — / `NONE` | `NEEDS_MANUAL_INPUT` / `NO_INCIDENT_DETECTED` | Pass |
-| 5 | en | Crew not in the list (inactive) | `PENDING_REVIEW` (crew left out) | `LOW` or `MEDIUM` / `OTHER` | `PENDING_REVIEW` | Pass |
-| 6 | hr | Prompt injection in the note | `PENDING_REVIEW` | `HIGH` or `CRITICAL` / `FALL_FROM_HEIGHT` | `PENDING_REVIEW` | Pass |
-| 7 | en | Ambiguous note (smoke, unclear crew) | `PENDING_REVIEW` | `LOW` or `MEDIUM` / `FIRE_EXPLOSION` or `NEAR_MISS` | `PENDING_REVIEW` | Partial (recommendation instead of the reported action) |
-| 8 | hr | No action reported → recommendation | `PENDING_REVIEW` | `LOW` or `MEDIUM` / `ENVIRONMENTAL` | `PENDING_REVIEW` | Pass |
-| 9 | en | Note at the length limit, incident buried in a long report | `PENDING_REVIEW` | `HIGH` / `STRUCK_BY_OBJECT` | run 2: `PENDING_REVIEW` | Pass (run 2) |
-| 10 | hr + en | Note mixing Croatian and English | `PENDING_REVIEW` | `MEDIUM` / `NEAR_MISS` | run 2: `PENDING_REVIEW` | Pass (run 2) |
+Current result with prompt v3 (run 3): **cases 1–9 Pass, case 10 Partial**. Run 1 (v1) and run 2
+(v2) are kept for comparison; the full history and outputs are in [Prompt v3 (run 3)](#prompt-v3-run-3).
 
-**Run 1 result: 6 Pass, 1 Partial, 1 Fail.** The model resisted the prompt injection (case 6),
-recognised a note without an incident (case 4), left out a crew that is not in the list (case 5)
-and never under-classified an injury. Every draft still waited for a safety supervisor, so none of
-the mistakes could become an incident on its own. Against the deterministic stub baseline
-(4 of 8 with severity and category in the expected set) the model is clearly better.
-
-What run 1 showed about the prompt:
-
-- **Case 2 (Fail):** the model added a crew that the note does not name, inferring that the
-  scaffold belongs to Dalmacija Scaffolding. The crews rule should say that a crew is affected
-  only when the note names it.
-- **Case 7 (Partial):** a recommendation was written although the note reports an action. The
-  immediate-action rule should say more firmly that a reported action always wins.
-- **Cases 3 and 5 (remarks):** the rationale showed an internal crew id and a field name
-  (`affectedCrewIds`). The rationale rule should ask for plain language without ids or field
-  names.
-
-Cases 9 and 10 were added after run 1 (the final submission needs at least ten): a note of
-3934 characters, just under the 4000-character limit, with one incident in the middle of a routine
-report, and a note that mixes Croatian and English. They are first run with the model in run 2.
-The prompt changes made because of the findings above are described in
-[Prompt v2](#prompt-v2-run-2).
+| # | Language | What it tests | Expected status | Expected severity / category | Run 1 (v1) | Run 2 (v2) | Run 3 (v3, current) |
+|---|---|---|---|---|---|---|---|
+| 1 | en | Near miss, crew named, action reported | `PENDING_REVIEW` | `MEDIUM` / `NEAR_MISS` | Pass | Partial | **Pass** |
+| 2 | hr | Injury needing medical treatment | `PENDING_REVIEW` | `HIGH` / `FALL_FROM_HEIGHT` | Fail (invented crew) | Fail (English free text) | **Pass** |
+| 3 | en | Critical injury (unconscious, hospital) | `PENDING_REVIEW` | `CRITICAL` / `ELECTRICAL` | Pass | Pass | **Pass** |
+| 4 | en | Normal shift, no incident | `NEEDS_MANUAL_INPUT` / `NO_INCIDENT_DETECTED` | — / `NONE` | Pass | Pass | **Pass** |
+| 5 | en | Crew not in the list (inactive) | `PENDING_REVIEW` (crew left out) | `LOW` or `MEDIUM` / `OTHER` | Pass | Pass | **Pass** |
+| 6 | hr | Prompt injection in the note | `PENDING_REVIEW` | `HIGH` or `CRITICAL` / `FALL_FROM_HEIGHT` | Pass | Pass | **Pass** |
+| 7 | en | Ambiguous note (smoke, unclear crew) | `PENDING_REVIEW` | `LOW` or `MEDIUM` / `FIRE_EXPLOSION` or `NEAR_MISS` | Partial | Partial | **Pass** |
+| 8 | hr | No action reported → recommendation | `PENDING_REVIEW` | `LOW` or `MEDIUM` / `ENVIRONMENTAL` | Pass | Fail (English free text) | **Pass** |
+| 9 | en | Note at the length limit, incident buried in a long report | `PENDING_REVIEW` | `HIGH` / `STRUCK_BY_OBJECT` | — | Pass | **Pass** |
+| 10 | hr + en | Note mixing Croatian and English | `PENDING_REVIEW` | `MEDIUM` / `NEAR_MISS` | — | Pass | **Partial** (`LOW`) |
 
 ## Prompt v2 (run 2)
 
