@@ -41,6 +41,7 @@ SiteLog,hr.algebra.sitelog.user.service,PasswordPolicy,0,16,1,5,0,2,1,3,0,1
 SiteLog,hr.algebra.sitelog.user.service,PasswordChangeCommand,0,12,0,0,0,1,0,1,0,1
 SiteLog,hr.algebra.sitelog.ai.config,AiProperties,0,15,0,0,0,1,0,1,0,1
 SiteLog,hr.algebra.sitelog.ai.config,AiConfig,0,3,0,0,0,1,0,1,0,1
+SiteLog,hr.algebra.sitelog.notification.repository,SentNotification,0,9,0,0,0,1,0,1,0,1
 SiteLog,hr.algebra.sitelog.report.web,ComplianceFilterForm,0,24,0,0,0,10,0,7,0,7
 SiteLog,hr.algebra.sitelog.report.web,ComplianceReportController,0,191,0,8,0,32,0,9,0,5
 SiteLog,hr.algebra.sitelog.crew.domain,Crew,0,49,0,0,0,20,0,10,0,10
@@ -83,6 +84,7 @@ SiteLog,hr.algebra.sitelog.incident.service,DailyLogOption,0,12,0,0,0,1,0,1,0,1
 SiteLog,hr.algebra.sitelog.incident.service,IncidentCommand,0,43,0,2,0,3,0,2,0,1
 SiteLog,hr.algebra.sitelog.incident.service,CorrectiveActionService,6,405,2,20,0,84,3,37,1,28
 SiteLog,hr.algebra.sitelog.incident.service,IncidentAccess,0,97,2,22,0,19,2,16,0,6
+SiteLog,hr.algebra.sitelog.incident.service,CorrectiveActionOverdueService,0,154,0,8,0,30,0,8,0,4
 SiteLog,hr.algebra.sitelog.incident.service,IncidentListItem,0,63,0,0,0,5,0,2,0,2
 SiteLog,hr.algebra.sitelog.incident.service,IncidentRules,0,89,0,20,0,20,0,16,0,6
 SiteLog,hr.algebra.sitelog.incident.service,CorrectiveActionCommand,0,12,0,0,0,1,0,1,0,1
@@ -91,6 +93,7 @@ SiteLog,hr.algebra.sitelog.incident.service,VersionedCorrectiveAction,0,9,0,0,0,
 SiteLog,hr.algebra.sitelog.incident.service,IncidentService,8,981,5,83,0,178,6,81,1,42
 SiteLog,hr.algebra.sitelog.incident.service,IncidentHeader,0,50,0,0,0,4,0,2,0,2
 SiteLog,hr.algebra.sitelog.incident.service,IncidentStatsService,0,16,0,0,0,5,0,3,0,3
+SiteLog,hr.algebra.sitelog.incident.service,CorrectiveActionOverdueService.OverdueRun,0,9,0,0,0,1,0,1,0,1
 SiteLog,hr.algebra.sitelog.incident.service,CorrectiveActionView,0,90,0,14,0,8,0,10,0,3
 SiteLog,hr.algebra.sitelog.dailylog.domain,CrewAssignment,0,53,0,0,0,23,0,12,0,12
 SiteLog,hr.algebra.sitelog.dailylog.domain,LogReopenRequest,7,69,0,2,2,23,1,13,1,12
@@ -122,6 +125,7 @@ SiteLog,hr.algebra.sitelog.dailylog.service,EntityChange,0,18,0,0,0,1,0,1,0,1
 SiteLog,hr.algebra.sitelog.dailylog.service,DailyLogHeader,0,49,0,0,0,4,0,3,0,3
 SiteLog,hr.algebra.sitelog.dailylog.service,PendingReopenItem,0,27,0,0,0,1,0,1,0,1
 SiteLog,hr.algebra.sitelog.dailylog.service,WorkEntryService,0,118,0,0,0,25,0,10,0,10
+SiteLog,hr.algebra.sitelog.dailylog.service,UnsignedDailyLogReminderService,0,124,0,8,0,25,0,7,0,3
 SiteLog,hr.algebra.sitelog.dailylog.service,CrewAssignmentService,0,227,1,11,0,41,1,17,0,12
 SiteLog,hr.algebra.sitelog.dailylog.service,FieldChange,0,71,0,6,0,12,0,7,0,2
 SiteLog,hr.algebra.sitelog.dailylog.service,DailyLogAssembler,4,465,2,50,1,87,3,37,1,13
@@ -132,6 +136,7 @@ SiteLog,hr.algebra.sitelog.dailylog.service,WorkEntryCommand,4,41,3,5,0,5,3,2,0,
 SiteLog,hr.algebra.sitelog.dailylog.service,DailyLogService,12,438,1,25,0,75,3,31,2,19
 SiteLog,hr.algebra.sitelog.dailylog.service,DailyLogHistoryService,38,605,13,35,2,111,14,30,2,18
 SiteLog,hr.algebra.sitelog.dailylog.service,WorkEntryView,0,58,0,0,0,5,0,4,0,4
+SiteLog,hr.algebra.sitelog.dailylog.service,UnsignedDailyLogReminderService.ReminderRun,0,12,0,0,0,1,0,1,0,1
 SiteLog,hr.algebra.sitelog.dailylog.service,ReopenPanel,0,25,0,2,0,2,0,3,0,2
 SiteLog,hr.algebra.sitelog.dailylog.service,ReopenRequestView,0,71,0,6,0,6,0,6,0,3
 SiteLog,hr.algebra.sitelog.dailylog.service,CrewAssignmentCommand,0,28,1,3,0,3,1,2,0,1
@@ -160,9 +165,11 @@ SiteLog,hr.algebra.sitelog.common.web,SafeRedirects,1,69,6,14,1,12,6,6,0,2
 SiteLog,hr.algebra.sitelog.common.web,WebExceptionHandler,9,182,7,19,1,36,7,16,0,10
 SiteLog,hr.algebra.sitelog.common.web,Pages,0,34,0,2,0,7,0,3,0,2
 SiteLog,hr.algebra.sitelog.common.web,Flash,0,44,1,5,0,12,1,6,0,4
-SiteLog,hr.algebra.sitelog.notification.service,NotificationPublisher,0,73,0,0,0,16,0,4,0,4
+SiteLog,hr.algebra.sitelog.notification.service,NotificationPublisher,0,117,0,0,0,23,0,7,0,7
 SiteLog,hr.algebra.sitelog.notification.service,NotificationService,0,104,0,0,0,17,0,8,0,8
 SiteLog,hr.algebra.sitelog.notification.service,NotificationView,2,51,1,1,0,6,1,3,0,3
+SiteLog,hr.algebra.sitelog.job.config,SchedulerLockConfig,0,16,0,0,0,5,0,2,0,2
+SiteLog,hr.algebra.sitelog.job.config,SchedulingConfig,0,3,0,0,0,1,0,1,0,1
 SiteLog,hr.algebra.sitelog.crew.service,CrewOption,0,27,0,0,0,2,0,2,0,2
 SiteLog,hr.algebra.sitelog.crew.service,CrewService,0,195,0,14,0,38,0,19,0,12
 SiteLog,hr.algebra.sitelog.crew.service,CrewView,0,32,0,0,0,2,0,2,0,2
@@ -175,7 +182,7 @@ SiteLog,hr.algebra.sitelog.common.exception,InvalidTransitionException,0,7,0,0,0
 SiteLog,hr.algebra.sitelog.common.exception,DomainException,0,18,0,0,0,6,0,3,0,3
 SiteLog,hr.algebra.sitelog.common.exception,InvalidFieldException,0,15,0,0,0,4,0,2,0,2
 SiteLog,hr.algebra.sitelog.api.error,FieldViolation,0,12,0,0,0,1,0,1,0,1
-SiteLog,hr.algebra.sitelog.api.error,ApiExceptionHandler,55,367,14,22,8,57,15,30,3,24
+SiteLog,hr.algebra.sitelog.api.error,ApiExceptionHandler,59,371,14,22,8,57,15,30,3,24
 SiteLog,hr.algebra.sitelog.audit.aspect,AuditedAction.IdSource,0,15,0,0,0,3,0,1,0,1
 SiteLog,hr.algebra.sitelog.audit.aspect,DomainActionAspect,9,237,4,16,0,42,4,14,0,8
 SiteLog,hr.algebra.sitelog.audit.aspect,DomainActionAspect.Actor,0,50,2,6,0,7,2,5,0,3
@@ -248,8 +255,11 @@ SiteLog,hr.algebra.sitelog.notification.web,NotificationController,0,49,0,2,0,12
 SiteLog,hr.algebra.sitelog.audit.domain,ActionOutcome,0,27,0,0,0,5,0,1,0,1
 SiteLog,hr.algebra.sitelog.audit.domain,AuditedEntityType,0,21,0,0,0,4,0,1,0,1
 SiteLog,hr.algebra.sitelog.audit.domain,DomainAction,0,74,0,4,0,22,0,13,0,11
-SiteLog,hr.algebra.sitelog.audit.domain,DomainActionType,0,144,0,0,0,24,0,4,0,4
+SiteLog,hr.algebra.sitelog.audit.domain,DomainActionType,0,151,0,0,0,25,0,4,0,4
 SiteLog,hr.algebra.sitelog.dailylog.repository,DailyLogSummary,0,31,0,2,0,4,0,2,0,1
+SiteLog,hr.algebra.sitelog.job,OverdueCorrectiveActionsJob,0,34,0,0,0,9,0,4,0,4
+SiteLog,hr.algebra.sitelog.job,JobRunLog,0,74,0,0,0,11,0,3,0,3
+SiteLog,hr.algebra.sitelog.job,UnsignedDailyLogsJob,0,36,0,0,0,10,0,4,0,4
 SiteLog,hr.algebra.sitelog.api.security,ApiRequests,0,4,0,0,0,1,0,1,0,1
 SiteLog,hr.algebra.sitelog.api.security,ApiAccessDeniedHandler,2,19,2,2,0,5,2,2,0,2
 SiteLog,hr.algebra.sitelog.api.security,CsrfTokenController,0,18,0,0,0,4,0,2,0,2

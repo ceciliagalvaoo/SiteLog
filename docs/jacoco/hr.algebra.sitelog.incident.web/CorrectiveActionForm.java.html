@@ -27,7 +27,7 @@ import jakarta.validation.constraints.Size;
 	@DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
 	private LocalDate dueDate;
 
-	@NotNull
+	@NotNull(message = &quot;{validation.version.required}&quot;)
 	private Long incidentVersion;
 
 	public static CorrectiveActionForm blank(Long incidentVersion, LocalDate dueDate) {

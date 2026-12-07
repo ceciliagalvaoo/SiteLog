@@ -11,7 +11,7 @@ import jakarta.validation.constraints.Size;
 	@Size(max = 2000, message = &quot;{validation.size.max}&quot;)
 	private String reason;
 
-	@NotNull
+	@NotNull(message = &quot;{validation.version.required}&quot;)
 	private Long version;
 
 	public static ReopenRequestForm forVersion(Long version) {

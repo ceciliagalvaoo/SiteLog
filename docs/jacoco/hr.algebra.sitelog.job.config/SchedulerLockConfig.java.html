@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>SchedulerLockConfig.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.job.config</a> &gt; <span class="el_source">SchedulerLockConfig.java</span></div><h1>SchedulerLockConfig.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.job.config;
+
+import javax.sql.DataSource;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import net.javacrumbs.shedlock.core.LockProvider;
+import net.javacrumbs.shedlock.provider.jdbctemplate.JdbcTemplateLockProvider;
+import net.javacrumbs.shedlock.spring.annotation.EnableSchedulerLock;
+
+/**
+ * Locking strategy of the scheduled jobs (ADR-0004): ShedLock with the lock in the
+ * {@code shedlock} table (V12) of the application's own PostgreSQL.
+ *
+ * &lt;p&gt;{@code @EnableSchedulerLock} wraps every method annotated with {@code @SchedulerLock} in an
+ * AOP proxy (mode PROXY_METHOD, the default): before the method runs, the proxy tries to take the
+ * row of the lock name ({@code UPDATE ... WHERE lock_until &lt;= now()}, or an INSERT the first time);
+ * if another instance holds it, the call is skipped. Each instance fires its own cron trigger,
+ * only one of them gets the lock.
+ *
+ * &lt;p&gt;{@code defaultLockAtMostFor} = 10 min is the safety net for a lock whose instance died
+ * mid-run (the row then frees itself after 10 min); each job also states its own values.
+ *
+ * &lt;p&gt;{@code usingDbTime()}: lock times are computed by PostgreSQL ({@code now()} in UTC), not by
+ * each instance's clock, so two instances with slightly different clocks still agree on whether
+ * the lock has expired. The lock statements run in their own short transactions on the same
+ * DataSource (HikariCP), outside the job's transaction.
+ *
+ * &lt;p&gt;Always on, also in the tests (only the triggers are switched off, {@link SchedulingConfig}):
+ * a test that calls a job through its bean goes through the lock exactly as production does.
+ */
+@Configuration(proxyBeanMethods = false)
+@EnableSchedulerLock(defaultLockAtMostFor = &quot;PT10M&quot;)
+<span class="fc" id="L36">public class SchedulerLockConfig {</span>
+
+	@Bean
+	LockProvider lockProvider(DataSource dataSource) {
+<span class="fc" id="L40">		return new JdbcTemplateLockProvider(JdbcTemplateLockProvider.Configuration.builder()</span>
+<span class="fc" id="L41">			.withJdbcTemplate(new JdbcTemplate(dataSource))</span>
+<span class="fc" id="L42">			.usingDbTime()</span>
+<span class="fc" id="L43">			.build());</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

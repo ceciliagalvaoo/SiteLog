@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>JobRunLog.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.job</a> &gt; <span class="el_source">JobRunLog.java</span></div><h1>JobRunLog.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.job;
+
+import java.time.LocalDate;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.function.Supplier;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * One structured line per job run in the {@code sitelog.jobs} log - which job, for which day,
+ * how it ended, what it did and how long it took - in the same key=value style as the
+ * {@code sitelog.audit} lines of the domain actions:
+ *
+ * &lt;pre&gt;
+ * job_run job=overdue-corrective-actions day=2026-12-07 outcome=SUCCESS updated=3 notified=8 durationMs=41
+ * &lt;/pre&gt;
+ *
+ * A failed run is logged with {@code outcome=FAILED} and the exception class, and the exception
+ * is re-thrown (the scheduler logs it too, and ShedLock releases the lock). A run skipped
+ * because another instance holds the lock never reaches the job method, so it has no line here
+ * (ShedLock logs it at debug level).
+ */
+final class JobRunLog {
+
+<span class="fc" id="L27">	static final Logger LOG = LoggerFactory.getLogger(&quot;sitelog.jobs&quot;);</span>
+
+	private JobRunLog() {
+	}
+
+	/**
+	 * Runs {@code work} and logs its outcome.
+	 * @param fields the run's result as {@code key=value} pairs for the log line
+	 */
+	static &lt;T&gt; T run(String job, LocalDate day, Supplier&lt;T&gt; work, Function&lt;T, String&gt; fields) {
+<span class="fc" id="L37">		long start = System.nanoTime();</span>
+		try {
+<span class="fc" id="L39">			T result = work.get();</span>
+<span class="fc" id="L40">			LOG.info(&quot;job_run job={} day={} outcome=SUCCESS {} durationMs={}&quot;, job, day, fields.apply(result),</span>
+<span class="fc" id="L41">					elapsedMs(start));</span>
+<span class="fc" id="L42">			return result;</span>
+		}
+<span class="fc" id="L44">		catch (RuntimeException ex) {</span>
+<span class="fc" id="L45">			LOG.error(&quot;job_run job={} day={} outcome=FAILED error={} durationMs={}&quot;, job, day,</span>
+<span class="fc" id="L46">					ex.getClass().getSimpleName(), elapsedMs(start), ex);</span>
+<span class="fc" id="L47">			throw ex;</span>
+		}
+	}
+
+	private static long elapsedMs(long start) {
+<span class="fc" id="L52">		return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>UnsignedDailyLogsJob.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.job</a> &gt; <span class="el_source">UnsignedDailyLogsJob.java</span></div><h1>UnsignedDailyLogsJob.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.job;
+
+import java.time.Clock;
+import java.time.LocalDate;
+
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+import hr.algebra.sitelog.dailylog.service.UnsignedDailyLogReminderService;
+import hr.algebra.sitelog.dailylog.service.UnsignedDailyLogReminderService.ReminderRun;
+import net.javacrumbs.shedlock.core.LockAssert;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
+
+/**
+ * Every morning ({@code sitelog.jobs.unsigned-daily-logs.cron}, 08:00 in the sites' time zone):
+ * daily logs of earlier days still DRAFT or REOPENED -&gt; {@code DAILY_LOG_UNSIGNED} reminder to the
+ * site's manager. The work is in {@link UnsignedDailyLogReminderService}; same lock settings and
+ * reasons as {@link OverdueCorrectiveActionsJob}.
+ */
+@Component
+public class UnsignedDailyLogsJob {
+
+	public static final String NAME = &quot;unsigned-daily-logs&quot;;
+
+	private final UnsignedDailyLogReminderService service;
+
+	private final Clock clock;
+
+<span class="fc" id="L29">	public UnsignedDailyLogsJob(UnsignedDailyLogReminderService service, Clock clock) {</span>
+<span class="fc" id="L30">		this.service = service;</span>
+<span class="fc" id="L31">		this.clock = clock;</span>
+<span class="fc" id="L32">	}</span>
+
+	@Scheduled(cron = &quot;${sitelog.jobs.unsigned-daily-logs.cron}&quot;, zone = &quot;${sitelog.time-zone}&quot;)
+	@SchedulerLock(name = NAME, lockAtMostFor = &quot;PT10M&quot;, lockAtLeastFor = &quot;PT1M&quot;)
+	public void run() {
+<span class="fc" id="L37">		LockAssert.assertLocked();</span>
+<span class="fc" id="L38">		LocalDate today = LocalDate.now(clock);</span>
+<span class="fc" id="L39">		JobRunLog.run(NAME, today, () -&gt; service.remind(today), UnsignedDailyLogsJob::fields);</span>
+<span class="fc" id="L40">	}</span>
+
+	static String fields(ReminderRun run) {
+<span class="fc" id="L43">		return &quot;unsigned=&quot; + run.unsignedLogs() + &quot; notified=&quot; + run.notifications() + &quot; skipped=&quot;</span>
+<span class="fc" id="L44">				+ run.alreadyReminded();</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>
