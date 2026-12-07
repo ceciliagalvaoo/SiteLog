@@ -27,7 +27,7 @@ public class CorrectiveActionForm {
 	@DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
 	private LocalDate dueDate;
 
-	@NotNull
+	@NotNull(message = "{validation.version.required}")
 	private Long incidentVersion;
 
 	public static CorrectiveActionForm blank(Long incidentVersion, LocalDate dueDate) {

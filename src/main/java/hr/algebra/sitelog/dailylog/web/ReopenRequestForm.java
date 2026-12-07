@@ -11,7 +11,7 @@ public class ReopenRequestForm {
 	@Size(max = 2000, message = "{validation.size.max}")
 	private String reason;
 
-	@NotNull
+	@NotNull(message = "{validation.version.required}")
 	private Long version;
 
 	public static ReopenRequestForm forVersion(Long version) {
