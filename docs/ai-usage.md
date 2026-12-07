@@ -605,3 +605,101 @@ I supplied the technical decisions and expected behaviour before requesting impl
 By the end of the week, I had completed the compliance report, verified both performance optimisations, and selected a prompt revision supported by comparative evaluation.
 
 AI assistance reduced repetitive coding, measurement setup and documentation effort. The reporting rules, query and index decisions, execution and interpretation of measurements, investigation of regressions, evaluation judgements, integration and final validation remained under my responsibility.
+
+## Week 13 (done early, 7 Dec 2026) — M4: Scheduled Jobs with ShedLock and the Internationalisation Audit
+
+### My decisions and work
+
+This week, I implemented the two scheduled jobs required by the assignment and completed the English/Croatian internationalisation audit. I wrote the configuration, migrations, repository queries, system services, scheduled methods and automated tests. I defined the scheduling, locking, notification and recovery rules and verified their behaviour through concurrency and idempotency tests.
+
+- **Locking architecture.** I evaluated ShedLock and Quartz JDBC and selected ShedLock for the two daily jobs. It uses one lock table in the existing PostgreSQL database and works with standard `@Scheduled` methods. Quartz would introduce approximately eleven tables and a separate job/trigger model without a corresponding need in this scope. I documented the comparison and decision in ADR-0004.
+
+- **Overdue corrective actions.** I implemented a daily run at 00:15 in the Zagreb time zone, outside the daylight-saving transition period. Open actions past their due date become `OVERDUE`, with notifications sent to the Safety Supervisors and the assignee. I restricted notifications to rows changed by that execution, preventing duplicate notices on repeated runs.
+
+- **Unsigned daily log reminders.** I implemented an 08:00 reminder for managers of active sites with draft or reopened logs from previous days. I limited the search to a seven-day window and enforced at most one reminder per log per day.
+
+- **System execution boundary.** I implemented dedicated system services for scheduled operations, without exposing them over HTTP. I rejected a simulated “system” login because an automated operation should not appear as a human user in the audit trail.
+
+- **Idempotency and concurrency.** I established separate guarantees for overlapping executions and repeated runs. I configured ShedLock to protect concurrent execution and implemented update and notification rules to prevent duplicate effects when a job runs again.
+
+- **Internationalisation audit.** I wrote automated checks for matching message-bundle keys, fixed visible text in templates, unresolved keys and unintended language mixing. I integrated the Croatian translations and checked their technical consistency across screens, validation messages and REST responses.
+
+- **Deployment behaviour.** I assessed the effect of Render’s free-plan sleeping behaviour on scheduling. I documented that missed executions do not run while the instance sleeps, that the overdue job processes outstanding actions on its next execution, and that reminders cover the preceding seven days.
+
+### Where AI assisted
+
+I used Claude Code for Croatian translation and documentation editing. I implemented the application changes and automated tests myself.
+
+- **Croatian translation.** As I do not speak Croatian, I used Claude Code to translate all user-facing text into Croatian from the English source messages I supplied. This included interface labels, notifications, validation messages, error messages and role and domain terminology.
+
+- **Terminology consistency.** AI helped identify and unify competing Croatian translations for the same concepts. I applied the translations and checked that each concept used the same message keys and terminology throughout the application.
+
+- **Documentation wording.** AI helped improve the grammar, clarity and organisation of technical notes I had written for ADR-0004 and the architecture, database, deployment and README updates. I supplied and verified the technical content.
+
+- **Presentation consistency.** AI helped check headings, terminology and formatting across the documentation. I reviewed the suggested edits before incorporating them.
+
+My verification of the Croatian version covered translation completeness, rendering, message resolution and technical consistency. It did not constitute an independent linguistic review by a fluent Croatian speaker.
+
+### What I reviewed and corrected
+
+During integration and the internationalisation audit, I identified issues involving numerical precision, terminology consistency, validation messages and query performance.
+
+- **Rounded work-entry hours.** I found that values such as 7.25 appeared as 7.3. I corrected the presentation to preserve two decimal places where needed and apply language-specific formatting, such as `7.25 hrs` and `7,25 h`. I also aligned percentage formatting with each language’s typography: `83%` and `83 %`.
+
+- **Inconsistent Croatian terminology.** The translation review identified competing terms for the Safety Supervisor role and corrective actions. I used Claude Code to propose consistent translations and applied the resulting terminology across the screens.
+
+- **Untranslated REST validation detail.** I found that field validation messages were localised while the general REST error `detail` remained a fixed English sentence. I changed it to resolve through the request’s language.
+
+- **Unused keys and conversion errors.** I removed sixteen unused message keys and added translated fallback messages for conversion failures, replacing Spring’s technical text.
+
+- **Overdue-query performance.** I measured the overdue scan before and after adding a partial index on open corrective actions by due date. Buffer usage fell from approximately **2,000 pages to 17**, supporting the decision to retain the index.
+
+- **Recovery limits on free hosting.** I distinguished idempotent recovery from guaranteed execution at the scheduled time. I documented that catch-up occurs on a subsequent scheduled run and that reminders outside the seven-day window are not covered.
+
+### What I verified
+
+I validated my implementation through PostgreSQL integration tests, concurrent execution tests, automated language audits and documentation checks.
+
+- Executed `./mvnw clean verify` against PostgreSQL 17 using Testcontainers, obtaining **1,547 tests, 0 failures, 0 errors and 0 skipped tests**. The JaCoCo coverage requirement was met.
+
+- Verified that two executors competing for the same ShedLock lock allow only one execution of the protected job.
+
+- Verified that running each job twice on the same day produces no duplicate notifications.
+
+- Checked the schedules, Zagreb time-zone configuration, recipient selection and reminder window against the rules I defined.
+
+- Verified through `MessageBundleAuditTests` and `I18nRenderingAuditTests` that approximately **63 screens**, together with error pages, form errors and REST problem details, render in English and Croatian without unresolved message keys.
+
+- Checked that the English and Croatian bundles have matching keys and that the supplied translations are consistently integrated across the application.
+
+- Verified that the documentation site builds successfully with strict broken-link validation.
+
+### Representative AI prompts (summarised)
+
+I limited AI requests to translation, language support and presentation improvements based on content I supplied.
+
+1. **Croatian translation.** Translate the supplied English user-facing messages into Croatian, preserving message keys, placeholders and formatting syntax.
+
+2. **Terminology consistency.** Use consistent Croatian terms for roles, daily logs, incidents and corrective actions, and flag competing translations of the same concept.
+
+3. **ADR wording.** Improve the grammar and readability of my ShedLock decision notes without adding technical claims or changing the comparison and conclusions.
+
+4. **Deployment documentation.** Make my explanation of sleeping instances, subsequent job execution and the reminder window clearer while preserving the stated limitations.
+
+5. **Documentation consistency.** Check headings, terminology and formatting across the supplied architecture, database, deployment and README sections.
+
+### Review outcome
+
+- **Scheduled behaviour.** I confirmed the schedules, notification recipients, reminder window and system-service boundaries against the requirements.
+
+- **Concurrency and idempotency.** I confirmed that the lock protects concurrent execution and that repeated runs do not duplicate notifications.
+
+- **Performance.** I retained the partial index based on the measured reduction in buffer usage.
+
+- **Internationalisation.** I confirmed message-bundle consistency, bilingual rendering and localised formatting and validation responses. The Croatian translations were produced with Claude Code; my checks verified their technical integration rather than independently certifying their linguistic accuracy.
+
+- **Deployment and documentation.** I reviewed ADR-0004 and the architecture, database, deployment and README updates against the code, including the limits of scheduling on a sleeping instance.
+
+By the end of the week, I had implemented and verified the scheduled jobs and completed the internationalisation audit, closing the remaining LO7 requirements.
+
+AI assistance was limited to Croatian translation, terminology consistency, wording and formatting. I carried out the architecture, application and test implementation, technical investigations, corrections, measurements, integration and final validation.
