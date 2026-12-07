@@ -37,7 +37,7 @@ import hr.algebra.sitelog.user.service.UserOption;
  * past date of an overdue action may stay); the assignee must be an active site manager or
  * safety supervisor; a DONE action is final (no edit, no delete).</li>
  * <li><b>Status</b> - OPEN -> DONE (completed_at set, {@code ck_corrective_action_completed});
- * OPEN -> OVERDUE is the nightly job (M4); moving the due date of an OVERDUE action to today or
+ * OPEN -> OVERDUE is the nightly job ({@link CorrectiveActionOverdueService}); moving the due date of an OVERDUE action to today or
  * later makes it OPEN again.</li>
  * <li><b>Concurrency</b> - the incident is the aggregate root: it is loaded with
  * {@code OPTIMISTIC_FORCE_INCREMENT}, so every change of an action bumps the incident's version

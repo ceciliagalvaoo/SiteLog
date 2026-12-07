@@ -2,9 +2,9 @@ package hr.algebra.sitelog.notification.domain;
 
 /** What produced the notification. Values match {@code ck_notification_type} (V6, extended in V10). */
 public enum NotificationType {
-	/** Scheduled job: a corrective action passed its due date. Sent to the assignee. */
+	/** Nightly job: a corrective action passed its due date and became OVERDUE. Sent to the safety supervisors and the assignee. */
 	CORRECTIVE_ACTION_OVERDUE,
-	/** Scheduled job: a daily log is still unsigned more than 24 h after its day. Sent to the site manager. */
+	/** Morning job: a daily log of an earlier day is still DRAFT or REOPENED. Sent to the site manager, once a day. */
 	DAILY_LOG_UNSIGNED,
 	/** Domain event: a site manager asked to reopen a signed-off log. Sent to safety supervisors. */
 	REOPEN_REQUESTED,

@@ -2,7 +2,7 @@ package hr.algebra.sitelog.audit.domain;
 
 /**
  * The domain actions recorded by the {@code @AuditedAction} aspect, each tied to the kind of
- * record it changes. Values match {@code ck_domain_action_action} (V7, extended in V10). Corrective action
+ * record it changes. Values match {@code ck_domain_action_action} (V7, extended in V10 and V13). Corrective action
  * changes are recorded on their incident, so they appear in the incident's timeline.
  */
 public enum DomainActionType {
@@ -25,6 +25,8 @@ public enum DomainActionType {
 	CORRECTIVE_ACTION_UPDATED(AuditedEntityType.INCIDENT),
 	CORRECTIVE_ACTION_DONE(AuditedEntityType.INCIDENT),
 	CORRECTIVE_ACTION_DELETED(AuditedEntityType.INCIDENT),
+	/** The nightly job marked an action OVERDUE (V13); actor = system, detail = the action's id. */
+	CORRECTIVE_ACTION_OVERDUE(AuditedEntityType.INCIDENT),
 
 	/** Review of an AI incident draft by a safety supervisor (V10). */
 	INCIDENT_DRAFT_UPDATED(AuditedEntityType.INCIDENT_DRAFT),

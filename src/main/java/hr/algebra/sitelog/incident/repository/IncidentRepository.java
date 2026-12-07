@@ -10,8 +10,10 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.transaction.annotation.Transactional;
 
 import hr.algebra.sitelog.incident.domain.Incident;
 import hr.algebra.sitelog.incident.domain.IncidentStatus;
@@ -57,6 +59,17 @@ public interface IncidentRepository extends JpaRepository<Incident, Long>, JpaSp
 	@Lock(LockModeType.OPTIMISTIC_FORCE_INCREMENT)
 	@Query("select i from Incident i where i.id = :id")
 	Optional<Incident> findForChildUpdateById(@Param("id") Long id);
+
+	/**
+	 * Job "corrective actions -> OVERDUE": the incident is the aggregate root, so a change of one
+	 * of its actions must change the incident's version, as {@code OPTIMISTIC_FORCE_INCREMENT}
+	 * does for a user's change. A user who opened the incident before the job ran then gets a
+	 * 409 instead of silently writing the old status back. One UPDATE for every incident touched.
+	 */
+	@Transactional
+	@Modifying(flushAutomatically = true)
+	@Query("update Incident i set i.version = i.version + 1 where i.id in :ids")
+	int incrementVersions(@Param("ids") Collection<Long> ids);
 
 	// ---- authorization (IncidentAccess) ----
 

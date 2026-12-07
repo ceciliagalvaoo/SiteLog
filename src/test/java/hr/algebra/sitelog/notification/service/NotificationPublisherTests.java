@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.LocalDate;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -20,6 +21,7 @@ import hr.algebra.sitelog.notification.domain.MessageArgsConverter;
 import hr.algebra.sitelog.notification.domain.Notification;
 import hr.algebra.sitelog.notification.domain.NotificationType;
 import hr.algebra.sitelog.notification.repository.NotificationRepository;
+import hr.algebra.sitelog.notification.repository.SentNotification;
 import hr.algebra.sitelog.support.TestEntities;
 import hr.algebra.sitelog.user.domain.AppUser;
 import hr.algebra.sitelog.user.domain.RoleName;
@@ -74,6 +76,38 @@ class NotificationPublisherTests {
 		verify(notifications).save(saved.capture());
 		assertThat(saved.getValue().getRecipient()).isSameAs(recipient);
 		assertThat(saved.getValue().getBodyArgs()).containsExactly("ZG-01", "2026-10-29");
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void notifyUsers_createsOneNotificationPerGivenUser() {
+		AppUser supervisor = user(9L, "Ivana Babic", RoleName.SAFETY_SUPERVISOR, true);
+		AppUser assignee = manager(7L);
+
+		int count = new NotificationPublisher(notifications, users, TestEntities.fixedClock()).notifyUsers(
+				new LinkedHashSet<>(List.of(supervisor, assignee)), NotificationType.CORRECTIVE_ACTION_OVERDUE,
+				"/incidents/4", "ZG-01", "Reinstall edge protection", LocalDate.of(2026, 11, 10));
+
+		assertThat(count).isEqualTo(2);
+		ArgumentCaptor<List<Notification>> saved = ArgumentCaptor.forClass(List.class);
+		verify(notifications).saveAll(saved.capture());
+		assertThat(saved.getValue()).extracting(Notification::getRecipient).containsExactly(supervisor, assignee);
+		assertThat(saved.getValue()).allSatisfy(n -> {
+			assertThat(n.getBodyKey()).isEqualTo("notification.body.CORRECTIVE_ACTION_OVERDUE");
+			assertThat(n.getBodyArgs()).containsExactly("ZG-01", "Reinstall edge protection", "2026-11-10");
+			assertThat(n.getLink()).isEqualTo("/incidents/4");
+			assertThat(n.getCreatedAt()).isEqualTo(NOW);
+		});
+	}
+
+	@Test
+	void sentSince_returnsTheRecipientAndLinkPairsAsASet() {
+		when(notifications.findSentSince(NotificationType.DAILY_LOG_UNSIGNED, NOW))
+			.thenReturn(List.of(new SentNotification(7L, "/daily-logs/3"), new SentNotification(7L, "/daily-logs/3")));
+
+		assertThat(new NotificationPublisher(notifications, users, TestEntities.fixedClock())
+			.sentSince(NotificationType.DAILY_LOG_UNSIGNED, NOW))
+			.containsExactly(new SentNotification(7L, "/daily-logs/3"));
 	}
 
 	@Test

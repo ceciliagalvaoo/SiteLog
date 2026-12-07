@@ -53,32 +53,60 @@ class CorrectiveActionRepositoryTests {
 	}
 
 	@Test
-	void findByStatusAndDueDateBefore_returnsOnlyOpenActionsStrictlyBeforeTheDay() {
-		List<CorrectiveAction> due = actions.findByStatusAndDueDateBefore(CorrectiveActionStatus.OPEN,
-				LocalDate.parse("2026-12-31"));
-
-		assertThat(due).extracting(CorrectiveAction::getDescription)
-			.containsExactly("Provide pallet trucks and lifting aids for block deliveries.");
+	void markOverdueDueBefore_changesOnlyOpenActionsStrictlyBeforeTheDay_andReturnsExactlyThoseIds() {
 		// due date equal to the parameter is not "before"
-		assertThat(actions.findByStatusAndDueDateBefore(CorrectiveActionStatus.OPEN, LocalDate.parse("2026-12-15")))
-			.isEmpty();
+		assertThat(actions.markOverdueDueBefore(LocalDate.parse("2026-12-15"))).isEmpty();
+
+		List<Long> changed = actions.markOverdueDueBefore(LocalDate.parse("2026-12-31"));
+
+		assertThat(changed).hasSize(1);
+		fixtures.flushAndClear();
+		CorrectiveAction action = actions.findById(changed.getFirst()).orElseThrow();
+		assertThat(action.getDescription()).isEqualTo("Provide pallet trucks and lifting aids for block deliveries.");
+		assertThat(action.getStatus()).isEqualTo(CorrectiveActionStatus.OVERDUE);
+		// a second run the same day finds nothing left to change
+		assertThat(actions.markOverdueDueBefore(LocalDate.parse("2026-12-31"))).isEmpty();
 	}
 
 	@Test
-	void findByStatusAndDueDateBefore_includesActionsWithoutAssigneeAndFetchesIncidentSite() {
+	void markOverdueDueBefore_neverTouchesDoneOrAlreadyOverdueActions() {
+		long doneBefore = countByStatus(CorrectiveActionStatus.DONE);
+		long overdueBefore = countByStatus(CorrectiveActionStatus.OVERDUE);
+
+		List<Long> changed = actions.markOverdueDueBefore(LocalDate.parse("2027-03-01"));
+
+		assertThat(changed).hasSize(3);
+		fixtures.flushAndClear();
+		assertThat(countByStatus(CorrectiveActionStatus.DONE)).isEqualTo(doneBefore);
+		assertThat(countByStatus(CorrectiveActionStatus.OVERDUE)).isEqualTo(overdueBefore + 3);
+		assertThat(countByStatus(CorrectiveActionStatus.OPEN)).isZero();
+	}
+
+	@Test
+	void findForNotificationByIdIn_fetchesIncidentSiteAndOptionalAssigneeInOneStatement() {
+		List<Long> ids = actions.findAll().stream()
+			.filter(a -> a.getStatus() == CorrectiveActionStatus.OPEN)
+			.map(CorrectiveAction::getId)
+			.toList();
 		fixtures.flushAndClear();
 		Statistics statistics = fixtures.freshStatistics();
 
-		List<CorrectiveAction> due = actions.findByStatusAndDueDateBefore(CorrectiveActionStatus.OPEN,
-				LocalDate.parse("2027-03-01"));
+		List<CorrectiveAction> loaded = actions.findForNotificationByIdIn(ids);
 
-		assertThat(due).hasSize(3);
-		// the entity graph uses a left join on the optional assignee
-		assertThat(due).filteredOn(a -> a.getAssignee() == null).hasSize(1);
-		assertThat(due).extracting(a -> a.getIncident().getSite().getCode())
-			.containsExactlyInAnyOrder("ZG-01", "ZG-02", "ST-01");
-		assertThat(due).allSatisfy(a -> assertThat(Hibernate.isInitialized(a.getIncident())).isTrue());
+		assertThat(loaded).hasSize(3);
+		// ordered by due date; the entity graph uses a left join on the optional assignee
+		assertThat(loaded).extracting(a -> a.getIncident().getSite().getCode())
+			.containsExactly("ZG-02", "ZG-01", "ST-01");
+		assertThat(loaded).filteredOn(a -> a.getAssignee() == null).hasSize(1);
+		assertThat(loaded).allSatisfy(a -> {
+			assertThat(Hibernate.isInitialized(a.getIncident())).isTrue();
+			assertThat(Hibernate.isInitialized(a.getIncident().getSite())).isTrue();
+		});
 		assertThat(statistics.getPrepareStatementCount()).isEqualTo(1);
+	}
+
+	private long countByStatus(CorrectiveActionStatus status) {
+		return actions.findAll().stream().filter(a -> a.getStatus() == status).count();
 	}
 
 	@Test

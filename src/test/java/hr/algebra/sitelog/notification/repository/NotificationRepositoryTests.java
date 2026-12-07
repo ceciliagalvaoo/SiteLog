@@ -118,16 +118,15 @@ class NotificationRepositoryTests {
 	}
 
 	@Test
-	void existsUnreadByRecipientTypeAndLink_deduplicatesUntilRead() {
-		assertThat(notifications.existsByRecipient_IdAndTypeAndLinkAndReadAtIsNull(supervisor.getId(),
-				NotificationType.DAILY_LOG_UNSIGNED, "/daily-logs/3")).isTrue();
-		// same link but already read, other type, other recipient: no duplicate
-		assertThat(notifications.existsByRecipient_IdAndTypeAndLinkAndReadAtIsNull(supervisor.getId(),
-				NotificationType.DAILY_LOG_UNSIGNED, "/daily-logs/99")).isFalse();
-		assertThat(notifications.existsByRecipient_IdAndTypeAndLinkAndReadAtIsNull(supervisor.getId(),
-				NotificationType.REOPEN_REQUESTED, "/daily-logs/3")).isFalse();
-		assertThat(notifications.existsByRecipient_IdAndTypeAndLinkAndReadAtIsNull(inspector.getId(),
-				NotificationType.DAILY_LOG_UNSIGNED, "/daily-logs/3")).isFalse();
+	void findSentSince_returnsRecipientAndLinkOfTheTypeSinceTheMoment_readOrNot() {
+		List<SentNotification> sent = notifications.findSentSince(NotificationType.DAILY_LOG_UNSIGNED,
+				T0.plusSeconds(60L * 10));
+
+		// supervisor: the two last unread ones and the read one (a day later); inspector: before the moment
+		assertThat(sent).containsExactlyInAnyOrder(new SentNotification(supervisor.getId(), "/daily-logs/10"),
+				new SentNotification(supervisor.getId(), "/daily-logs/11"),
+				new SentNotification(supervisor.getId(), "/daily-logs/99"));
+		assertThat(notifications.findSentSince(NotificationType.REOPEN_REQUESTED, T0)).isEmpty();
 	}
 
 	private static Notification notification(AppUser recipient, String link, Instant createdAt) {

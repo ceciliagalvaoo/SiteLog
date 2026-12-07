@@ -38,9 +38,14 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
 	int markAllRead(@Param("recipientId") Long recipientId, @Param("now") Instant now);
 
 	/**
-	 * De-duplication for the scheduled jobs: true when the user already has an unread
-	 * notification of this type for the same link, so a job running every hour does not repeat it.
+	 * De-duplication for the scheduled jobs: who already got a notification of {@code type}, and
+	 * about which link, since {@code since} (the start of today in the sites' time zone) - read or
+	 * not. One query for the whole run instead of one per candidate.
 	 */
-	boolean existsByRecipient_IdAndTypeAndLinkAndReadAtIsNull(Long recipientId, NotificationType type, String link);
+	@Query("""
+			select new hr.algebra.sitelog.notification.repository.SentNotification(n.recipient.id, n.link)
+			from Notification n
+			where n.type = :type and n.createdAt >= :since""")
+	List<SentNotification> findSentSince(@Param("type") NotificationType type, @Param("since") Instant since);
 
 }

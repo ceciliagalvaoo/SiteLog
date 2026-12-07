@@ -3,7 +3,10 @@ package hr.algebra.sitelog.notification.service;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -12,6 +15,7 @@ import hr.algebra.sitelog.notification.domain.MessageArgsConverter;
 import hr.algebra.sitelog.notification.domain.Notification;
 import hr.algebra.sitelog.notification.domain.NotificationType;
 import hr.algebra.sitelog.notification.repository.NotificationRepository;
+import hr.algebra.sitelog.notification.repository.SentNotification;
 import hr.algebra.sitelog.user.domain.AppUser;
 import hr.algebra.sitelog.user.domain.RoleName;
 import hr.algebra.sitelog.user.repository.AppUserRepository;
@@ -56,7 +60,30 @@ public class NotificationPublisher {
 		return recipients.size();
 	}
 
-	/** One notification for one user (the assignee of an overdue action, the manager of an unsigned log). */
+	/**
+	 * One notification for each of {@code recipients} (e.g. the safety supervisors plus the
+	 * assignee of an overdue action); returns how many were created.
+	 */
+	@Transactional
+	public int notifyUsers(Collection<AppUser> recipients, NotificationType type, String link, Object... args) {
+		Instant now = Instant.now(clock);
+		List<String> values = Arrays.stream(args).map(MessageArgsConverter::clean).toList();
+		notifications.saveAll(recipients.stream()
+			.map(user -> Notification.translatable(user, type, type.bodyKey(), values, link, now))
+			.toList());
+		return recipients.size();
+	}
+
+	/**
+	 * Recipient + link of every notification of {@code type} created since {@code since}: a job
+	 * skips a candidate in this set, so running it twice the same day does not notify twice.
+	 */
+	@Transactional(readOnly = true)
+	public Set<SentNotification> sentSince(NotificationType type, Instant since) {
+		return new HashSet<>(notifications.findSentSince(type, since));
+	}
+
+	/** One notification for one user (the manager of an unsigned log). */
 	@Transactional
 	public void notifyUser(AppUser recipient, NotificationType type, String link, Object... args) {
 		List<String> values = Arrays.stream(args).map(MessageArgsConverter::clean).toList();
