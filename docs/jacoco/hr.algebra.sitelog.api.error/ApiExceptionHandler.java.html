@@ -3,6 +3,7 @@
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Locale;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,17 +11,23 @@ import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.beans.TypeMismatchException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -62,6 +69,7 @@ import jakarta.validation.ConstraintViolation;
  * &lt;tr&gt;&lt;td&gt;422&lt;/td&gt;&lt;td&gt;well-formed request refused by a business rule on one field (duplicate
  * code, future date, inactive crew...) or, for a HIGH / CRITICAL incident, by the AR2 rule on
  * its extra fields (every missing field in {@code errors})&lt;/td&gt;&lt;/tr&gt;
+ * &lt;tr&gt;&lt;td&gt;406 / 415&lt;/td&gt;&lt;td&gt;{@code Accept} the API cannot produce / {@code Content-Type} other than JSON&lt;/td&gt;&lt;/tr&gt;
  * &lt;tr&gt;&lt;td&gt;429&lt;/td&gt;&lt;td&gt;AI request cap: no AI draft left today for this user&lt;/td&gt;&lt;/tr&gt;
  * &lt;tr&gt;&lt;td&gt;500&lt;/td&gt;&lt;td&gt;anything else, without internals in the body&lt;/td&gt;&lt;/tr&gt;
  * &lt;/table&gt;
@@ -71,6 +79,12 @@ import jakarta.validation.ConstraintViolation;
  * {@code @Controller}, which {@code @RestController} also carries; Spring uses the first advice,
  * in order, that has a handler for the exception, so this one must come first. The screens
  * never reach this class (not in the package), so their behaviour is unchanged.
+ *
+ * &lt;p&gt;The request-format errors Spring MVC itself detects (malformed JSON, wrong Content-Type or
+ * Accept, missing or mistyped parameter...) are built by {@link ResponseEntityExceptionHandler};
+ * {@link #handleExceptionInternal} gives them the same {@code code} and localized {@code detail}
+ * (see there). Unknown paths and wrong methods never reach an API controller:
+ * {@code ApiRouteExceptionHandler} handles them.
  *
  * &lt;p&gt;401 (not signed in) and 403 for a missing CSRF token happen in the security filter chain,
  * before any controller; {@code ApiAuthenticationEntryPoint} and {@code ApiAccessDeniedHandler}
@@ -102,18 +116,82 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
 	static final String SERVER_ERROR_KEY = &quot;error.500.body&quot;;
 
+	/** Codes (and message keys) of the request-format errors Spring MVC detects; see {@link #handleExceptionInternal}. */
+	static final String UNREADABLE_BODY_KEY = &quot;error.api.unreadableBody&quot;;
+
+	static final String UNSUPPORTED_MEDIA_TYPE_KEY = &quot;error.api.unsupportedMediaType&quot;;
+
+	static final String NOT_ACCEPTABLE_KEY = &quot;error.api.notAcceptable&quot;;
+
+	static final String MISSING_PARAMETER_KEY = &quot;error.api.missingParameter&quot;;
+
+	static final String INVALID_PARAMETER_KEY = &quot;error.api.invalidParameter&quot;;
+
+	/** Any other 4xx Spring MVC builds (not expected on this API). */
+	static final String REQUEST_REJECTED_KEY = &quot;error.api.requestRejected&quot;;
+
 	/** SQLSTATE and message of the V3 lock trigger (same check as {@link WebExceptionHandler}). */
 	static final String LOCK_TRIGGER_SQLSTATE = &quot;P0001&quot;;
 
 	static final String LOCK_TRIGGER_MESSAGE = &quot;daily_log_locked&quot;;
 
-<span class="fc" id="L110">	private static final Logger LOG = LoggerFactory.getLogger(ApiExceptionHandler.class);</span>
+<span class="fc" id="L138">	private static final Logger LOG = LoggerFactory.getLogger(ApiExceptionHandler.class);</span>
 
 	private final MessageSource messages;
 
-<span class="fc" id="L114">	public ApiExceptionHandler(MessageSource messages) {</span>
-<span class="fc" id="L115">		this.messages = messages;</span>
-<span class="fc" id="L116">	}</span>
+<span class="fc" id="L142">	public ApiExceptionHandler(MessageSource messages) {</span>
+<span class="fc" id="L143">		this.messages = messages;</span>
+<span class="fc" id="L144">	}</span>
+
+	// ---------------------------------------------------------------- 4xx built by Spring MVC
+
+	/**
+	 * Every ProblemDetail built by {@link ResponseEntityExceptionHandler} passes through here:
+	 * 400 malformed JSON, 400 missing or mistyped parameter, 415 wrong Content-Type, 406
+	 * unsupported Accept, and so on. Spring fills status, title and instance but leaves an English
+	 * detail and no {@code code}; this method replaces the detail with the text of an API key in
+	 * the request's language (the {@code lang} cookie) and sets {@code code} to that key, like every
+	 * other error of the API. The codes are the API's own ({@code error.api.*}), not Spring class
+	 * names, so the contract does not change if the framework does. A framework 4xx this API does
+	 * not expect gets {@code error.api.requestRejected}, a 5xx {@code error.500.body}: the client
+	 * never sees Spring's default text. The handlers that already set a {@code code} (Bean
+	 * Validation 400) are left alone.
+	 */
+	@Override
+	protected ResponseEntity&lt;Object&gt; handleExceptionInternal(Exception ex, Object body, HttpHeaders headers,
+			HttpStatusCode statusCode, WebRequest request) {
+<span class="fc" id="L163">		ResponseEntity&lt;Object&gt; response = super.handleExceptionInternal(ex, body, headers, statusCode, request);</span>
+<span class="pc bpc" id="L164" title="2 of 4 branches missed.">		if (response != null &amp;&amp; response.getBody() instanceof ProblemDetail problem</span>
+<span class="pc bpc" id="L165" title="3 of 4 branches missed.">				&amp;&amp; (problem.getProperties() == null || !problem.getProperties().containsKey(CODE))) {</span>
+<span class="fc bfc" id="L166" title="All 6 branches covered.">			String key = switch (ex) {</span>
+<span class="fc" id="L167">				case HttpMessageNotReadableException _ -&gt; UNREADABLE_BODY_KEY;</span>
+<span class="fc" id="L168">				case HttpMediaTypeNotSupportedException _ -&gt; UNSUPPORTED_MEDIA_TYPE_KEY;</span>
+<span class="fc" id="L169">				case HttpMediaTypeNotAcceptableException _ -&gt; NOT_ACCEPTABLE_KEY;</span>
+<span class="fc" id="L170">				case MissingServletRequestParameterException _ -&gt; MISSING_PARAMETER_KEY;</span>
+<span class="pc bpc" id="L171" title="1 of 2 branches missed.">				case TypeMismatchException _ when !statusCode.is5xxServerError() -&gt; INVALID_PARAMETER_KEY;</span>
+<span class="pc bpc" id="L172" title="1 of 2 branches missed.">				default -&gt; statusCode.is5xxServerError() ? SERVER_ERROR_KEY : REQUEST_REJECTED_KEY;</span>
+<span class="fc" id="L173">			};</span>
+<span class="fc" id="L174">			problem.setDetail(text(key, detailArguments(ex)));</span>
+<span class="fc" id="L175">			problem.setProperty(CODE, key);</span>
+		}
+<span class="fc" id="L177">		return response;</span>
+	}
+
+	/**
+	 * The values the texts show: {0} = content type / parameter name / supported types, {1} = the
+	 * rejected value of a mistyped parameter.
+	 */
+	private static Object[] detailArguments(Exception ex) {
+<span class="fc bfc" id="L185" title="All 5 branches covered.">		return switch (ex) {</span>
+<span class="fc" id="L186">			case HttpMediaTypeNotSupportedException unsupported -&gt; new Object[] { String.valueOf(unsupported.getContentType()) };</span>
+<span class="fc" id="L187">			case HttpMediaTypeNotAcceptableException notAcceptable -&gt;</span>
+<span class="fc" id="L188">				new Object[] { notAcceptable.getSupportedMediaTypes().stream().map(MediaType::toString)</span>
+<span class="fc" id="L189">					.collect(Collectors.joining(&quot;, &quot;)) };</span>
+<span class="fc" id="L190">			case MissingServletRequestParameterException missing -&gt; new Object[] { missing.getParameterName() };</span>
+<span class="fc" id="L191">			case TypeMismatchException mismatch -&gt; new Object[] { mismatch.getPropertyName(), String.valueOf(mismatch.getValue()) };</span>
+<span class="fc" id="L192">			default -&gt; new Object[0];</span>
+		};
+	}
 
 	// ---------------------------------------------------------------- 400: request format
 
@@ -121,33 +199,33 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	@Override
 	protected ResponseEntity&lt;Object&gt; handleMethodArgumentNotValid(MethodArgumentNotValidException ex,
 			HttpHeaders headers, HttpStatusCode status, WebRequest request) {
-<span class="fc" id="L124">		List&lt;FieldViolation&gt; errors = ex.getBindingResult().getAllErrors().stream().map(this::violation).toList();</span>
-<span class="fc" id="L125">		return problem(HttpStatus.BAD_REQUEST, text(VALIDATION_KEY), VALIDATION_KEY, errors);</span>
+<span class="fc" id="L202">		List&lt;FieldViolation&gt; errors = ex.getBindingResult().getAllErrors().stream().map(this::violation).toList();</span>
+<span class="fc" id="L203">		return problem(HttpStatus.BAD_REQUEST, text(VALIDATION_KEY), VALIDATION_KEY, errors);</span>
 	}
 
 	/** Constraint on a handler parameter (method validation) failed. */
 	@Override
 	protected ResponseEntity&lt;Object&gt; handleHandlerMethodValidationException(HandlerMethodValidationException ex,
 			HttpHeaders headers, HttpStatusCode status, WebRequest request) {
-<span class="nc" id="L132">		List&lt;FieldViolation&gt; errors = ex.getParameterValidationResults().stream()</span>
-<span class="nc" id="L133">			.flatMap(result -&gt; result.getResolvableErrors().stream()</span>
-<span class="nc" id="L134">				.map(error -&gt; new FieldViolation(result.getMethodParameter().getParameterName(),</span>
-<span class="nc bnc" id="L135" title="All 4 branches missed.">						error.getCodes() == null || error.getCodes().length == 0 ? null : error.getCodes()[0],</span>
-<span class="nc" id="L136">						messages.getMessage(error, locale()))))</span>
-<span class="nc" id="L137">			.toList();</span>
-<span class="nc" id="L138">		return problem(HttpStatus.BAD_REQUEST, text(VALIDATION_KEY), VALIDATION_KEY, errors);</span>
+<span class="nc" id="L210">		List&lt;FieldViolation&gt; errors = ex.getParameterValidationResults().stream()</span>
+<span class="nc" id="L211">			.flatMap(result -&gt; result.getResolvableErrors().stream()</span>
+<span class="nc" id="L212">				.map(error -&gt; new FieldViolation(result.getMethodParameter().getParameterName(),</span>
+<span class="nc bnc" id="L213" title="All 4 branches missed.">						error.getCodes() == null || error.getCodes().length == 0 ? null : error.getCodes()[0],</span>
+<span class="nc" id="L214">						messages.getMessage(error, locale()))))</span>
+<span class="nc" id="L215">			.toList();</span>
+<span class="nc" id="L216">		return problem(HttpStatus.BAD_REQUEST, text(VALIDATION_KEY), VALIDATION_KEY, errors);</span>
 	}
 
 	@ExceptionHandler(InvalidPageRequestException.class)
 	public ResponseEntity&lt;Object&gt; invalidPageRequest(InvalidPageRequestException ex) {
-<span class="fc" id="L143">		return problem(HttpStatus.BAD_REQUEST, ex.getMessage(), &quot;validation.page.invalid&quot;, null);</span>
+<span class="fc" id="L221">		return problem(HttpStatus.BAD_REQUEST, ex.getMessage(), &quot;validation.page.invalid&quot;, null);</span>
 	}
 
 	// ---------------------------------------------------------------- domain exceptions
 
 	@ExceptionHandler(NotFoundException.class)
 	public ResponseEntity&lt;Object&gt; notFound(NotFoundException ex) {
-<span class="fc" id="L150">		return domainProblem(HttpStatus.NOT_FOUND, ex);</span>
+<span class="fc" id="L228">		return domainProblem(HttpStatus.NOT_FOUND, ex);</span>
 	}
 
 	/**
@@ -158,17 +236,17 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	 */
 	@ExceptionHandler(InvalidReportPeriodException.class)
 	public ResponseEntity&lt;Object&gt; invalidReportPeriod(InvalidReportPeriodException ex) {
-<span class="fc" id="L161">		String text = text(ex.getMessageKey(), ex.getArgs());</span>
-<span class="fc" id="L162">		return problem(HttpStatus.BAD_REQUEST, text, ex.getMessageKey(),</span>
-<span class="fc" id="L163">				List.of(new FieldViolation(ex.getField(), ex.getMessageKey(), text)));</span>
+<span class="fc" id="L239">		String text = text(ex.getMessageKey(), ex.getArgs());</span>
+<span class="fc" id="L240">		return problem(HttpStatus.BAD_REQUEST, text, ex.getMessageKey(),</span>
+<span class="fc" id="L241">				List.of(new FieldViolation(ex.getField(), ex.getMessageKey(), text)));</span>
 	}
 
 	/** A business rule on one field: 422 with the field in {@code errors} (same key as the form shows). */
 	@ExceptionHandler(InvalidFieldException.class)
 	public ResponseEntity&lt;Object&gt; invalidField(InvalidFieldException ex) {
-<span class="fc" id="L169">		String text = text(ex.getMessageKey(), ex.getArgs());</span>
-<span class="fc" id="L170">		return problem(HttpStatus.UNPROCESSABLE_CONTENT, text, ex.getMessageKey(),</span>
-<span class="fc" id="L171">				List.of(new FieldViolation(ex.getField(), ex.getMessageKey(), text)));</span>
+<span class="fc" id="L247">		String text = text(ex.getMessageKey(), ex.getArgs());</span>
+<span class="fc" id="L248">		return problem(HttpStatus.UNPROCESSABLE_CONTENT, text, ex.getMessageKey(),</span>
+<span class="fc" id="L249">				List.of(new FieldViolation(ex.getField(), ex.getMessageKey(), text)));</span>
 	}
 
 	/**
@@ -177,11 +255,11 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	 */
 	@ExceptionHandler(MissingSeverityFieldsException.class)
 	public ResponseEntity&lt;Object&gt; missingSeverityFields(MissingSeverityFieldsException ex) {
-<span class="fc" id="L180">		List&lt;FieldViolation&gt; errors = ex.getFields().stream().map(field -&gt; {</span>
-<span class="fc" id="L181">			String key = SEVERITY_FIELD_KEY.formatted(field);</span>
-<span class="fc" id="L182">			return new FieldViolation(field, key, text(key));</span>
-<span class="fc" id="L183">		}).toList();</span>
-<span class="fc" id="L184">		return problem(HttpStatus.UNPROCESSABLE_CONTENT, text(ex.getMessageKey(), ex.getArgs()), ex.getMessageKey(),</span>
+<span class="fc" id="L258">		List&lt;FieldViolation&gt; errors = ex.getFields().stream().map(field -&gt; {</span>
+<span class="fc" id="L259">			String key = SEVERITY_FIELD_KEY.formatted(field);</span>
+<span class="fc" id="L260">			return new FieldViolation(field, key, text(key));</span>
+<span class="fc" id="L261">		}).toList();</span>
+<span class="fc" id="L262">		return problem(HttpStatus.UNPROCESSABLE_CONTENT, text(ex.getMessageKey(), ex.getArgs()), ex.getMessageKey(),</span>
 				errors);
 	}
 
@@ -189,7 +267,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	@ExceptionHandler({ LogLockedException.class, InvalidTransitionException.class,
 			DeletionNotAllowedException.class })
 	public ResponseEntity&lt;Object&gt; conflict(DomainException ex) {
-<span class="fc" id="L192">		return domainProblem(HttpStatus.CONFLICT, ex);</span>
+<span class="fc" id="L270">		return domainProblem(HttpStatus.CONFLICT, ex);</span>
 	}
 
 	/**
@@ -198,7 +276,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	 */
 	@ExceptionHandler(AiRequestLimitExceededException.class)
 	public ResponseEntity&lt;Object&gt; aiRequestLimit(AiRequestLimitExceededException ex) {
-<span class="fc" id="L201">		return domainProblem(HttpStatus.TOO_MANY_REQUESTS, ex);</span>
+<span class="fc" id="L279">		return domainProblem(HttpStatus.TOO_MANY_REQUESTS, ex);</span>
 	}
 
 	/**
@@ -207,7 +285,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	 */
 	@ExceptionHandler(DomainException.class)
 	public ResponseEntity&lt;Object&gt; businessRule(DomainException ex) {
-<span class="fc" id="L210">		return domainProblem(HttpStatus.UNPROCESSABLE_CONTENT, ex);</span>
+<span class="fc" id="L288">		return domainProblem(HttpStatus.UNPROCESSABLE_CONTENT, ex);</span>
 	}
 
 	// ---------------------------------------------------------------- concurrency and database
@@ -220,28 +298,28 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	 */
 	@ExceptionHandler(ObjectOptimisticLockingFailureException.class)
 	public ResponseEntity&lt;Object&gt; optimisticLock(ObjectOptimisticLockingFailureException ex) {
-<span class="fc" id="L223">		LOG.info(&quot;Optimistic lock conflict on {} {}&quot;, ex.getPersistentClassName(), ex.getIdentifier());</span>
-<span class="fc bfc" id="L224" title="All 2 branches covered.">		String key = isIncidentAggregate(ex.getPersistentClassName()) ? INCIDENT_CONFLICT_KEY : CONFLICT_KEY;</span>
-<span class="fc" id="L225">		return problem(HttpStatus.CONFLICT, text(key), key, null);</span>
+<span class="fc" id="L301">		LOG.info(&quot;Optimistic lock conflict on {} {}&quot;, ex.getPersistentClassName(), ex.getIdentifier());</span>
+<span class="fc bfc" id="L302" title="All 2 branches covered.">		String key = isIncidentAggregate(ex.getPersistentClassName()) ? INCIDENT_CONFLICT_KEY : CONFLICT_KEY;</span>
+<span class="fc" id="L303">		return problem(HttpStatus.CONFLICT, text(key), key, null);</span>
 	}
 
 	static boolean isIncidentAggregate(String persistentClassName) {
-<span class="fc bfc" id="L229" title="All 2 branches covered.">		return Incident.class.getName().equals(persistentClassName)</span>
-<span class="pc bpc" id="L230" title="1 of 2 branches missed.">				|| CorrectiveAction.class.getName().equals(persistentClassName);</span>
+<span class="fc bfc" id="L307" title="All 2 branches covered.">		return Incident.class.getName().equals(persistentClassName)</span>
+<span class="pc bpc" id="L308" title="1 of 2 branches missed.">				|| CorrectiveAction.class.getName().equals(persistentClassName);</span>
 	}
 
 	/** Second line of defence: a rule caught only by a constraint or the V3 lock trigger. */
 	@ExceptionHandler(DataAccessException.class)
 	public ResponseEntity&lt;Object&gt; dataAccess(DataAccessException ex) {
-<span class="fc bfc" id="L236" title="All 2 branches covered.">		if (isLockTrigger(ex)) {</span>
-<span class="fc" id="L237">			LOG.warn(&quot;Lock trigger rejected a write the service did not stop: {}&quot;, ex.getMostSpecificCause().getMessage());</span>
-<span class="fc" id="L238">			return problem(HttpStatus.CONFLICT, text(LOCKED_KEY), LOCKED_KEY, null);</span>
+<span class="fc bfc" id="L314" title="All 2 branches covered.">		if (isLockTrigger(ex)) {</span>
+<span class="fc" id="L315">			LOG.warn(&quot;Lock trigger rejected a write the service did not stop: {}&quot;, ex.getMostSpecificCause().getMessage());</span>
+<span class="fc" id="L316">			return problem(HttpStatus.CONFLICT, text(LOCKED_KEY), LOCKED_KEY, null);</span>
 		}
-<span class="pc bpc" id="L240" title="1 of 2 branches missed.">		if (ex instanceof DataIntegrityViolationException) {</span>
-<span class="fc" id="L241">			LOG.warn(&quot;Constraint violation: {}&quot;, ex.getMostSpecificCause().getMessage());</span>
-<span class="fc" id="L242">			return problem(HttpStatus.CONFLICT, text(DATA_CONFLICT_KEY), DATA_CONFLICT_KEY, null);</span>
+<span class="pc bpc" id="L318" title="1 of 2 branches missed.">		if (ex instanceof DataIntegrityViolationException) {</span>
+<span class="fc" id="L319">			LOG.warn(&quot;Constraint violation: {}&quot;, ex.getMostSpecificCause().getMessage());</span>
+<span class="fc" id="L320">			return problem(HttpStatus.CONFLICT, text(DATA_CONFLICT_KEY), DATA_CONFLICT_KEY, null);</span>
 		}
-<span class="nc" id="L244">		return serverError(ex);</span>
+<span class="nc" id="L322">		return serverError(ex);</span>
 	}
 
 	// ---------------------------------------------------------------- security and fallback
@@ -249,18 +327,18 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	/** {@code @PreAuthorize} on the service refused the call (the caller is signed in). */
 	@ExceptionHandler(AccessDeniedException.class)
 	public ResponseEntity&lt;Object&gt; accessDenied(AccessDeniedException ex) {
-<span class="fc" id="L252">		return problem(HttpStatus.FORBIDDEN, text(FORBIDDEN_KEY), FORBIDDEN_KEY, null);</span>
+<span class="fc" id="L330">		return problem(HttpStatus.FORBIDDEN, text(FORBIDDEN_KEY), FORBIDDEN_KEY, null);</span>
 	}
 
 	/** Unexpected error: logged with the stack trace, the client gets no internals. */
 	@ExceptionHandler(Exception.class)
 	public ResponseEntity&lt;Object&gt; unexpected(Exception ex) {
-<span class="fc" id="L258">		return serverError(ex);</span>
+<span class="fc" id="L336">		return serverError(ex);</span>
 	}
 
 	private ResponseEntity&lt;Object&gt; serverError(Exception ex) {
-<span class="fc" id="L262">		LOG.error(&quot;Unexpected error in the REST API&quot;, ex);</span>
-<span class="fc" id="L263">		return problem(HttpStatus.INTERNAL_SERVER_ERROR, text(SERVER_ERROR_KEY), SERVER_ERROR_KEY, null);</span>
+<span class="fc" id="L340">		LOG.error(&quot;Unexpected error in the REST API&quot;, ex);</span>
+<span class="fc" id="L341">		return problem(HttpStatus.INTERNAL_SERVER_ERROR, text(SERVER_ERROR_KEY), SERVER_ERROR_KEY, null);</span>
 	}
 
 	// ---------------------------------------------------------------- helpers
@@ -271,27 +349,27 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	 * SQLSTATE) is not mistaken for it.
 	 */
 	static boolean isLockTrigger(Throwable ex) {
-<span class="pc bpc" id="L274" title="1 of 4 branches missed.">		for (Throwable cause = ex; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {</span>
-<span class="pc bpc" id="L275" title="1 of 4 branches missed.">			if (cause instanceof SQLException sql &amp;&amp; LOCK_TRIGGER_SQLSTATE.equals(sql.getSQLState())</span>
-<span class="pc bpc" id="L276" title="2 of 4 branches missed.">					&amp;&amp; sql.getMessage() != null &amp;&amp; sql.getMessage().contains(LOCK_TRIGGER_MESSAGE)) {</span>
-<span class="fc" id="L277">				return true;</span>
+<span class="pc bpc" id="L352" title="1 of 4 branches missed.">		for (Throwable cause = ex; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {</span>
+<span class="pc bpc" id="L353" title="1 of 4 branches missed.">			if (cause instanceof SQLException sql &amp;&amp; LOCK_TRIGGER_SQLSTATE.equals(sql.getSQLState())</span>
+<span class="pc bpc" id="L354" title="2 of 4 branches missed.">					&amp;&amp; sql.getMessage() != null &amp;&amp; sql.getMessage().contains(LOCK_TRIGGER_MESSAGE)) {</span>
+<span class="fc" id="L355">				return true;</span>
 			}
 		}
-<span class="fc" id="L280">		return false;</span>
+<span class="fc" id="L358">		return false;</span>
 	}
 
 	private ResponseEntity&lt;Object&gt; domainProblem(HttpStatus status, DomainException ex) {
-<span class="fc" id="L284">		return problem(status, text(ex.getMessageKey(), ex.getArgs()), ex.getMessageKey(), null);</span>
+<span class="fc" id="L362">		return problem(status, text(ex.getMessageKey(), ex.getArgs()), ex.getMessageKey(), null);</span>
 	}
 
 	private static ResponseEntity&lt;Object&gt; problem(HttpStatus status, String detail, String code,
 			List&lt;FieldViolation&gt; errors) {
-<span class="fc" id="L289">		ProblemDetail body = ProblemDetail.forStatusAndDetail(status, detail);</span>
-<span class="fc" id="L290">		body.setProperty(CODE, code);</span>
-<span class="fc bfc" id="L291" title="All 2 branches covered.">		if (errors != null) {</span>
-<span class="fc" id="L292">			body.setProperty(ERRORS, errors);</span>
+<span class="fc" id="L367">		ProblemDetail body = ProblemDetail.forStatusAndDetail(status, detail);</span>
+<span class="fc" id="L368">		body.setProperty(CODE, code);</span>
+<span class="fc bfc" id="L369" title="All 2 branches covered.">		if (errors != null) {</span>
+<span class="fc" id="L370">			body.setProperty(ERRORS, errors);</span>
 		}
-<span class="fc" id="L294">		return ResponseEntity.status(status).body(body);</span>
+<span class="fc" id="L372">		return ResponseEntity.status(status).body(body);</span>
 	}
 
 	/**
@@ -300,23 +378,23 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	 * the same key the screens use; {@code message} was interpolated in the request's language.
 	 */
 	private FieldViolation violation(ObjectError error) {
-<span class="pc bpc" id="L303" title="1 of 2 branches missed.">		String field = error instanceof FieldError fieldError ? fieldError.getField() : error.getObjectName();</span>
-<span class="fc" id="L304">		String code = error.getCode();</span>
-<span class="pc bpc" id="L305" title="1 of 2 branches missed.">		if (error.contains(ConstraintViolation.class)) {</span>
-<span class="fc" id="L306">			String template = error.unwrap(ConstraintViolation.class).getMessageTemplate();</span>
-<span class="pc bpc" id="L307" title="2 of 4 branches missed.">			if (template.startsWith(&quot;{&quot;) &amp;&amp; template.endsWith(&quot;}&quot;)) {</span>
-<span class="fc" id="L308">				code = template.substring(1, template.length() - 1);</span>
+<span class="pc bpc" id="L381" title="1 of 2 branches missed.">		String field = error instanceof FieldError fieldError ? fieldError.getField() : error.getObjectName();</span>
+<span class="fc" id="L382">		String code = error.getCode();</span>
+<span class="pc bpc" id="L383" title="1 of 2 branches missed.">		if (error.contains(ConstraintViolation.class)) {</span>
+<span class="fc" id="L384">			String template = error.unwrap(ConstraintViolation.class).getMessageTemplate();</span>
+<span class="pc bpc" id="L385" title="2 of 4 branches missed.">			if (template.startsWith(&quot;{&quot;) &amp;&amp; template.endsWith(&quot;}&quot;)) {</span>
+<span class="fc" id="L386">				code = template.substring(1, template.length() - 1);</span>
 			}
 		}
-<span class="fc" id="L311">		return new FieldViolation(field, code, messages.getMessage(error, locale()));</span>
+<span class="fc" id="L389">		return new FieldViolation(field, code, messages.getMessage(error, locale()));</span>
 	}
 
 	private String text(String key, Object... args) {
-<span class="fc" id="L315">		return messages.getMessage(key, args, key, locale());</span>
+<span class="fc" id="L393">		return messages.getMessage(key, args, key, locale());</span>
 	}
 
 	private static Locale locale() {
-<span class="fc" id="L319">		return LocaleContextHolder.getLocale();</span>
+<span class="fc" id="L397">		return LocaleContextHolder.getLocale();</span>
 	}
 
 }

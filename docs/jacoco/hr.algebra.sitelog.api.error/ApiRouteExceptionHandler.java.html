@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>ApiRouteExceptionHandler.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.api.error</a> &gt; <span class="el_source">ApiRouteExceptionHandler.java</span></div><h1>ApiRouteExceptionHandler.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.api.error;
+
+import java.net.URI;
+import java.util.Locale;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import org.springframework.context.MessageSource;
+import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+
+import hr.algebra.sitelog.api.security.ApiRequests;
+import jakarta.servlet.http.HttpServletRequest;
+
+/**
+ * ProblemDetail for {@code /api/**} requests that never reach an API controller: an unknown
+ * path (404) or a known path with the wrong HTTP method (405).
+ *
+ * &lt;p&gt;Why a second advice: {@link ApiExceptionHandler} is scoped to the controllers of
+ * {@code hr.algebra.sitelog.api}, and Spring applies a scoped advice only when the handler of the
+ * request is one of them. These two errors happen while Spring is still looking for the
+ * handler: there is none (405) or it is the static-resource handler (404), so the scoped
+ * advice is skipped and Spring Boot's {@code /error} answered with its own JSON instead of
+ * {@code application/problem+json}.
+ *
+ * &lt;p&gt;This advice has no scope, so it sees those errors for every URL, and decides by path:
+ * &lt;ul&gt;
+ * &lt;li&gt;{@code /api/**} (the same matcher as the security chain): ProblemDetail with the usual
+ * members (type, title, status, detail in the {@code lang} cookie's language, instance, code).&lt;/li&gt;
+ * &lt;li&gt;anything else (the screens): the exception is re-thrown. Spring treats an
+ * {@code @ExceptionHandler} that re-throws the exception it received as &quot;not handled&quot; and goes on
+ * with its default resolver, so the screens still get the HTML error pages, exactly as before.&lt;/li&gt;
+ * &lt;/ul&gt;
+ */
+@RestControllerAdvice
+@Order(Ordered.HIGHEST_PRECEDENCE + 1)
+public class ApiRouteExceptionHandler {
+
+	static final String ROUTE_NOT_FOUND_KEY = &quot;error.api.routeNotFound&quot;;
+
+	static final String METHOD_NOT_ALLOWED_KEY = &quot;error.api.methodNotAllowed&quot;;
+
+	private final MessageSource messages;
+
+<span class="fc" id="L57">	public ApiRouteExceptionHandler(MessageSource messages) {</span>
+<span class="fc" id="L58">		this.messages = messages;</span>
+<span class="fc" id="L59">	}</span>
+
+	/** No controller and no static file for the path (Spring MVC 6.1+ raises NoResourceFoundException). */
+	@ExceptionHandler({ NoResourceFoundException.class, NoHandlerFoundException.class })
+	public ResponseEntity&lt;ProblemDetail&gt; routeNotFound(Exception ex, HttpServletRequest request) throws Exception {
+<span class="fc" id="L64">		requireApi(ex, request);</span>
+<span class="fc" id="L65">		return problem(HttpStatus.NOT_FOUND, ROUTE_NOT_FOUND_KEY, request, new HttpHeaders());</span>
+	}
+
+	/** The path exists for other methods; {@code Allow} lists them (RFC 9110, section 15.5.6). */
+	@ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+	public ResponseEntity&lt;ProblemDetail&gt; methodNotAllowed(HttpRequestMethodNotSupportedException ex,
+			HttpServletRequest request) throws Exception {
+<span class="fc" id="L72">		requireApi(ex, request);</span>
+<span class="fc" id="L73">		Set&lt;HttpMethod&gt; allowed = ex.getSupportedHttpMethods();</span>
+<span class="fc" id="L74">		HttpHeaders headers = new HttpHeaders();</span>
+<span class="pc bpc" id="L75" title="2 of 4 branches missed.">		if (allowed != null &amp;&amp; !allowed.isEmpty()) {</span>
+<span class="fc" id="L76">			headers.setAllow(allowed);</span>
+		}
+<span class="pc bpc" id="L78" title="1 of 2 branches missed.">		String allowedList = allowed == null ? &quot;&quot;</span>
+<span class="fc" id="L79">				: allowed.stream().map(HttpMethod::name).sorted().collect(Collectors.joining(&quot;, &quot;));</span>
+<span class="fc" id="L80">		return problem(HttpStatus.METHOD_NOT_ALLOWED, METHOD_NOT_ALLOWED_KEY, request, headers, ex.getMethod(),</span>
+				allowedList);
+	}
+
+	/** Re-throws the exception for a screen URL, which hands it back to Spring's default handling. */
+	private static void requireApi(Exception ex, HttpServletRequest request) throws Exception {
+<span class="fc bfc" id="L86" title="All 2 branches covered.">		if (!ApiRequests.API.matches(request)) {</span>
+<span class="fc" id="L87">			throw ex;</span>
+		}
+<span class="fc" id="L89">	}</span>
+
+	private ResponseEntity&lt;ProblemDetail&gt; problem(HttpStatus status, String key, HttpServletRequest request,
+			HttpHeaders headers, Object... args) {
+<span class="fc" id="L93">		Locale locale = LocaleContextHolder.getLocale();</span>
+<span class="fc" id="L94">		ProblemDetail body = ProblemDetail.forStatusAndDetail(status, messages.getMessage(key, args, key, locale));</span>
+<span class="fc" id="L95">		body.setInstance(URI.create(request.getRequestURI()));</span>
+<span class="fc" id="L96">		body.setProperty(ApiExceptionHandler.CODE, key);</span>
+<span class="fc" id="L97">		return ResponseEntity.status(status)</span>
+<span class="fc" id="L98">			.headers(headers)</span>
+<span class="fc" id="L99">			.contentType(MediaType.APPLICATION_PROBLEM_JSON)</span>
+<span class="fc" id="L100">			.body(body);</span>
+	}
+
+}
+</pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

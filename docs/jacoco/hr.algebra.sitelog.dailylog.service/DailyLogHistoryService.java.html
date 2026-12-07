@@ -168,9 +168,9 @@ public class DailyLogHistoryService {
 <span class="fc" id="L168">			Long id = state.getId();</span>
 <span class="fc" id="L169">			Map&lt;String, Snapshot&gt; before = last.get(id);</span>
 			EntityChange change;
-<span class="pc bpc" id="L171" title="1 of 2 branches missed.">			if (type == RevisionType.DEL) {</span>
-<span class="nc" id="L172">				change = new EntityChange(entity, id, &quot;DELETED&quot;, lastLabel.get(id), diff(before, null));</span>
-<span class="nc" id="L173">				last.remove(id);</span>
+<span class="fc bfc" id="L171" title="All 2 branches covered.">			if (type == RevisionType.DEL) {</span>
+<span class="fc" id="L172">				change = new EntityChange(entity, id, &quot;DELETED&quot;, lastLabel.get(id), diff(before, null));</span>
+<span class="fc" id="L173">				last.remove(id);</span>
 			}
 			else {
 <span class="fc" id="L176">				Map&lt;String, Snapshot&gt; after = snapshot.apply(state);</span>
@@ -181,7 +181,7 @@ public class DailyLogHistoryService {
 <span class="fc bfc" id="L181" title="All 2 branches covered.">						diff(added ? null : before, after));</span>
 <span class="fc" id="L182">				last.put(id, after);</span>
 			}
-<span class="pc bpc" id="L184" title="3 of 4 branches missed.">			if (!change.fields().isEmpty() || !&quot;MODIFIED&quot;.equals(change.changeType())) {</span>
+<span class="pc bpc" id="L184" title="1 of 4 branches missed.">			if (!change.fields().isEmpty() || !&quot;MODIFIED&quot;.equals(change.changeType())) {</span>
 <span class="fc" id="L185">				changesByRevision.computeIfAbsent(revision.getRev(), r -&gt; new ArrayList&lt;&gt;()).add(change);</span>
 			}
 <span class="fc" id="L187">		}</span>
@@ -193,13 +193,13 @@ public class DailyLogHistoryService {
 <span class="fc bfc" id="L193" title="All 2 branches covered.">		if (before != null) {</span>
 <span class="fc" id="L194">			keys.putAll(before);</span>
 		}
-<span class="pc bpc" id="L196" title="1 of 2 branches missed.">		if (after != null) {</span>
+<span class="fc bfc" id="L196" title="All 2 branches covered.">		if (after != null) {</span>
 <span class="fc" id="L197">			keys.putAll(after);</span>
 		}
 <span class="fc" id="L199">		List&lt;FieldChange&gt; changes = new ArrayList&lt;&gt;();</span>
 <span class="fc" id="L200">		keys.forEach((labelKey, any) -&gt; {</span>
 <span class="pc bpc" id="L201" title="1 of 4 branches missed.">			Object old = before == null || before.get(labelKey) == null ? null : before.get(labelKey).value();</span>
-<span class="pc bpc" id="L202" title="2 of 4 branches missed.">			Object now = after == null || after.get(labelKey) == null ? null : after.get(labelKey).value();</span>
+<span class="pc bpc" id="L202" title="1 of 4 branches missed.">			Object now = after == null || after.get(labelKey) == null ? null : after.get(labelKey).value();</span>
 <span class="fc bfc" id="L203" title="All 2 branches covered.">			if (!sameValue(old, now)) {</span>
 <span class="fc" id="L204">				changes.add(new FieldChange(labelKey, old, now, any.valueKeyPrefix()));</span>
 			}
@@ -209,7 +209,7 @@ public class DailyLogHistoryService {
 
 	/** {@code BigDecimal} 8.0 and 8.00 are the same number of hours. */
 	private static boolean sameValue(Object a, Object b) {
-<span class="pc bpc" id="L212" title="1 of 4 branches missed.">		if (a instanceof java.math.BigDecimal x &amp;&amp; b instanceof java.math.BigDecimal y) {</span>
+<span class="fc bfc" id="L212" title="All 4 branches covered.">		if (a instanceof java.math.BigDecimal x &amp;&amp; b instanceof java.math.BigDecimal y) {</span>
 <span class="pc bpc" id="L213" title="1 of 2 branches missed.">			return x.compareTo(y) == 0;</span>
 		}
 <span class="fc" id="L215">		return Objects.equals(a, b);</span>
