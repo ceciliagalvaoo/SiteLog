@@ -34,10 +34,15 @@ USER sitelog
 
 # Render injects PORT; the app listens on ${PORT:8080} (server.port in application.yml).
 ENV PORT=8080
-# Render free plan: 512 MB and 0.1 CPU. Heap sized from the container limit; C1-only JIT and
-# SerialGC cut startup at 0.1 CPU from ~350 s to ~170 s (measured with docker run --cpus=0.1
-# --memory=512m) at the cost of peak throughput, which this low-traffic app does not need.
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:TieredStopAtLevel=1 -XX:+UseSerialGC"
+# Render free plan: 512 MB and 0.1 CPU. C1-only JIT and SerialGC cut startup at 0.1 CPU from
+# ~350 s to ~170 s (measured with docker run --cpus=0.1 --memory=512m) at the cost of peak
+# throughput, which this low-traffic app does not need.
+# Heap = 40 % of the limit (~205 MB): everything outside the heap (metaspace ~105 MB, code cache,
+# symbols, threads, malloc) takes ~240 MB of the 512 MB once /v3/api-docs has loaded springdoc
+# (measured with NMT). With 75 % the heap could grow to 384 MB, the total passed 512 MB and the
+# kernel killed the container (OOMKilled) on the first /v3/api-docs call. The live data after a
+# full GC is ~60-85 MB, so ~205 MB of heap still leaves room.
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=40 -XX:TieredStopAtLevel=1 -XX:+UseSerialGC"
 EXPOSE 8080
 
 # Used by docker compose; Render uses its own health check on the same path.
