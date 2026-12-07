@@ -84,6 +84,12 @@ class ConcurrentDecisionTests {
 	LogReopenService reopenService;
 
 	@Autowired
+	WorkEntryService workEntryService;
+
+	@Autowired
+	CrewAssignmentService crewAssignmentService;
+
+	@Autowired
 	JdbcTemplate jdbc;
 
 	Long siteId;
@@ -225,7 +231,85 @@ class ConcurrentDecisionTests {
 		}
 	}
 
+	// ------------------------------------------------------------------ concurrent child edits
+
+	@RepeatedTest(3)
+	void twoEditsOfDifferentWorkEntries_fromTheSameLogVersion_exactlyOneWins_theOtherIsAVersionConflict()
+			throws Exception {
+		Long logId = draftLogWithTwoEntries();
+		DailyLogDetails loaded = RunAs.user(users, MANAGER, () -> dailyLogService.getDetail(logId));
+		WorkEntryView first = loaded.workEntries().get(0);
+		WorkEntryView second = loaded.workEntries().get(1);
+
+		// two managers' tabs, each changing another child of the same log
+		List<Throwable> outcomes = race(
+				() -> RunAs.user(users, MANAGER, () -> workEntryService.update(logId, first.id(), loaded.version(),
+						entry(first, "Formwork - edited in tab 1"))),
+				() -> RunAs.user(users, MANAGER, () -> workEntryService.update(logId, second.id(), loaded.version(),
+						entry(second, "Rebar - edited in tab 2"))));
+
+		assertExactlyOneWon(outcomes);
+		assertThat(loser(outcomes)).as("the API and web handlers map exactly this type to 409")
+			.isInstanceOf(ObjectOptimisticLockingFailureException.class);
+		assertThat(((Number) row("select version from daily_log where id = ?", logId).get("version")).longValue())
+			.as("OPTIMISTIC_FORCE_INCREMENT: one increment for the single winner").isEqualTo(loaded.version() + 1);
+		List<String> descriptions = jdbc.queryForList(
+				"select description from work_entry where daily_log_id = ? order by id", String.class, logId);
+		if (outcomes.get(0) == null) {
+			assertThat(descriptions).containsExactly("Formwork - edited in tab 1", "Rebar");
+		}
+		else {
+			assertThat(descriptions).containsExactly("Formwork", "Rebar - edited in tab 2");
+		}
+	}
+
+	@RepeatedTest(3)
+	void newWorkEntryRacingACrewRowEdit_fromTheSameLogVersion_exactlyOneIsApplied() throws Exception {
+		Long logId = draftLog();
+		DailyLogDetails loaded = RunAs.user(users, MANAGER, () -> dailyLogService.getDetail(logId));
+		WorkEntryView entry = loaded.workEntries().getFirst();
+		Long rowId = entry.crewAssignments().getFirst().id();
+
+		List<Throwable> outcomes = race(
+				() -> RunAs.user(users, MANAGER, () -> workEntryService.create(logId, loaded.version(),
+						new WorkEntryCommand(null, "Cleanup", null, LocalTime.of(15, 0), LocalTime.of(16, 0),
+								List.of()))),
+				() -> RunAs.user(users, MANAGER, () -> crewAssignmentService.update(logId, rowId, loaded.version(),
+						new CrewAssignmentCommand(null, crewId, new BigDecimal("6.5"), 3, "task"))));
+
+		assertExactlyOneWon(outcomes);
+		assertThat(loser(outcomes)).isInstanceOf(ObjectOptimisticLockingFailureException.class);
+		assertThat(((Number) row("select version from daily_log where id = ?", logId).get("version")).longValue())
+			.isEqualTo(loaded.version() + 1);
+		long entries = count("select count(*) from work_entry where daily_log_id = ?", logId);
+		BigDecimal hours = (BigDecimal) row("select hours_worked from crew_assignment where id = ?", rowId)
+			.get("hours_worked");
+		if (outcomes.get(0) == null) {
+			assertThat(entries).as("entry added").isEqualTo(2);
+			assertThat(hours).as("crew edit rolled back").isEqualByComparingTo("8");
+		}
+		else {
+			assertThat(entries).as("entry insert rolled back").isEqualTo(1);
+			assertThat(hours).as("crew edit applied").isEqualByComparingTo("6.5");
+		}
+	}
+
 	// ------------------------------------------------------------------ helpers
+
+	private Long draftLogWithTwoEntries() {
+		Long logId = draftLog();
+		RunAs.user(users, MANAGER, () -> workEntryService.create(logId, dailyLogService.getDetail(logId).version(),
+				new WorkEntryCommand(null, "Rebar", "Level 2", LocalTime.of(8, 0), LocalTime.of(12, 0), List.of())));
+		return logId;
+	}
+
+	private static WorkEntryCommand entry(WorkEntryView loaded, String description) {
+		return new WorkEntryCommand(loaded.id(), description, loaded.location(), loaded.startTime(), loaded.endTime(),
+				loaded.crewAssignments().stream()
+					.map(row -> new CrewAssignmentCommand(row.id(), row.crewId(), row.hoursWorked(), row.workerCount(),
+							row.task()))
+					.toList());
+	}
 
 	private Long draftLog() {
 		return RunAs.user(users, MANAGER, () -> dailyLogService.create(siteId,
