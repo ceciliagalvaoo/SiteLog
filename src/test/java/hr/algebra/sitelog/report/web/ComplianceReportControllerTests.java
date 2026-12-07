@@ -68,7 +68,7 @@ class ComplianceReportControllerTests extends WebSliceTest {
 			.andExpect(content().string(containsString("Compliance report")))
 			.andExpect(content().string(containsString("All sites")))
 			.andExpect(content().string(containsString("Incidents by severity")))
-			.andExpect(content().string(containsString("83 %")))
+			.andExpect(content().string(containsString(">83%<")))
 			.andExpect(content().string(containsString("5 of 6 actions")))
 			.andExpect(content().string(containsString("Overdue 3")))
 			.andExpect(content().string(containsString("INC-1042 · Fall from slab edge")))
@@ -77,6 +77,20 @@ class ComplianceReportControllerTests extends WebSliceTest {
 			// the segment links keep the applied period
 			.andExpect(content().string(containsString("/reports/compliance?from=2026-10-17&amp;to=2026-11-15&amp;actions=DONE")))
 			.andExpect(content().string(not(containsString("class=\"tabs\""))));
+	}
+
+	/** format.percent: "83%" in English, "83 %" in Croatian (space before the sign, as Croatian writes it). */
+	@Test
+	void everySite_percentFollowsTheLanguage() throws Exception {
+		when(reportService.siteOptions()).thenReturn(List.of(new ReportSiteOption(3L, "ZG-01", "Lanište")));
+		when(reportService.report(null, null, null)).thenReturn(ComplianceReportFixtures.report(null));
+		when(reportService.correctiveActions(isNull(), eq(FROM), eq(TO), eq(ActionFilter.ALL), any()))
+			.thenAnswer(call -> ComplianceReportFixtures.actions(call.getArgument(4, Pageable.class)));
+
+		mvc.perform(get("/reports/compliance").cookie(new jakarta.servlet.http.Cookie("lang", "hr")))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString(">83 %<")))
+			.andExpect(content().string(containsString("5 od 6 mjera")));
 	}
 
 	@Test

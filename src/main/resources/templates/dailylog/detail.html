@@ -121,7 +121,7 @@
 					<div><dt th:text="#{dailyLog.detail.totalWorkers}">Total workers</dt>
 						<dd th:text="${#lists.isEmpty(log.workEntries)} ? 0 : ${#aggregates.sum(log.workEntries.![totalWorkers()])}">14</dd></div>
 					<div><dt th:text="#{dailyLog.detail.totalHours}">Crew hours</dt>
-						<dd th:text="${#numbers.formatDecimal(log.totalHours(), 1, 'DEFAULT', 1, 'DEFAULT')}">24.0</dd></div>
+						<dd th:text="#{format.hours(${log.totalHours()})}">24</dd></div>
 				</dl>
 				<div>
 					<h3 class="facts__label" th:text="#{dailyLog.field.notes}">Site notes</h3>
@@ -165,7 +165,7 @@
 					<ul class="entry-view__crews">
 						<li th:each="row : ${entry.crewAssignments}" class="crew-line">
 							<strong class="crew-line__name" th:text="${row.crewActive} ? ${row.crewName} : #{crewAssignment.inactive(${row.crewName})}">Kovač Formwork</strong>
-							<span th:text="#{dailyLog.detail.hours(${#numbers.formatDecimal(row.hoursWorked, 1, 'DEFAULT', 1, 'DEFAULT')})}">8.0 hrs</span>
+							<span th:text="#{dailyLog.detail.hours(${row.hoursWorked})}">8 hrs</span>
 							<span th:text="#{dailyLog.detail.workers(${row.workerCount})}">6 workers</span>
 							<span class="crew-line__task" th:text="${row.task}">Formwork panels</span>
 							<span class="crew-line__actions" th:if="${canEdit}">

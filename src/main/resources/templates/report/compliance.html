@@ -175,7 +175,7 @@
 			<section class="kpi kpi--purple" aria-labelledby="kpi-ontime">
 				<h2 class="kpi__label" id="kpi-ontime" th:text="#{report.compliance.closedOnTime}">Closed on time</h2>
 				<p class="kpi__value kpi__value--xl"
-				   th:text="${report.actions.onTimePercent != null} ? ${report.actions.onTimePercent} + ' %' : '–'">82 %</p>
+				   th:text="${report.actions.onTimePercent != null} ? #{format.percent(${report.actions.onTimePercent})} : '–'">82%</p>
 				<p class="kpi__caption" th:text="${report.actions.done > 0}
 				   ? #{report.compliance.closedOnTime.caption(${report.actions.doneOnTime}, ${report.actions.done})}
 				   : #{report.compliance.closedOnTime.none}">5 of 6 actions</p>

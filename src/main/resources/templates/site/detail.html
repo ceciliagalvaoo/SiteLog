@@ -176,7 +176,7 @@
 			<td th:replace="~{fragments/table-row :: cell(#{dailyLog.field.weather}, ${log.weather != null} ? #{${'weather.' + log.weather}} : #{common.notSet}, null)}"></td>
 			<td th:replace="~{fragments/table-row :: cell(#{dailyLog.list.workEntries}, ${#numbers.formatInteger(log.workEntryCount, 1, 'DEFAULT')}, null)}"></td>
 			<td th:replace="~{fragments/table-row :: cell(#{dailyLog.list.crews}, ${#numbers.formatInteger(log.crewCount, 1, 'DEFAULT')}, null)}"></td>
-			<td th:replace="~{fragments/table-row :: cell(#{dailyLog.list.hours}, ${#numbers.formatDecimal(log.totalHours, 1, 'DEFAULT', 1, 'DEFAULT')}, null)}"></td>
+			<td th:replace="~{fragments/table-row :: cell(#{dailyLog.list.hours}, #{format.hours(${log.totalHours})}, null)}"></td>
 			<td th:replace="~{fragments/table-row :: chipCell(#{common.status}, 'log', ${log.status})}"></td>
 		</tr>
 	</tbody>
