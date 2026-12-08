@@ -22,9 +22,9 @@ The deployed version is the current `main`: the stylesheet served by production
 | 3 | `prod` reads every secret from env vars without defaults; no secret in any response | Pass (API `404`/`405` format fixed afterwards, see below) |
 | 4 | Demo accounts per role: login, one allowed and one forbidden page | Pass (5 of 5 accounts) |
 | 5 | AI feature with the real provider and the request cap | Pass |
-| 6 | Scheduled jobs | Partly verifiable from outside; run lines checked in the Render log |
+| 6 | Scheduled jobs | Both jobs ran in production on 8 Dec 2026 with `outcome=SUCCESS` (Render log); first state change expected on 16 Dec |
 | 7 | Honest cold-start note | Pass (README and [Deployment](deployment.md#cold-start-and-pausing)); restart on the first `/v3/api-docs` was OOM, fixed (heap 40 %) |
-| 8 | Redeploy in front of the examiner, including a configuration change | Procedure below |
+| 8 | Redeploy in front of the examiner, including a configuration change | Rehearsed on 8 Dec 2026: cap 20 → 25 visible in the API, then set back to 20 |
 
 ## Setup used for the checks
 
@@ -236,6 +236,16 @@ job_run job=overdue-corrective-actions day=2026-12-08 outcome=SUCCESS updated=0 
 job_run job=unsigned-daily-logs day=2026-12-08 outcome=SUCCESS unsigned=0 notified=0 skipped=… durationMs=…
 ```
 
+**Observed in production (Render log, 8 Dec 2026):**
+
+```text
+2026-12-07T23:15:00.513Z INFO sitelog.jobs : job_run job=overdue-corrective-actions day=2026-12-08 outcome=SUCCESS updated=0 notified=0 durationMs=267
+2026-12-08T07:00:00.892Z INFO sitelog.jobs : job_run job=unsigned-daily-logs day=2026-12-08 outcome=SUCCESS unsigned=0 notified=0 skipped=0 durationMs=709
+```
+
+Both triggers fired at the configured Zagreb times (00:15 and 08:00, logged in UTC) on the instance
+kept awake by the uptime monitor, and found nothing to change, as expected for the demo data.
+
 A line with `outcome=FAILED` would show the error class. In Supabase,
 `select * from shedlock;` shows `locked_at` of each job's last run (UTC).
 
@@ -305,6 +315,11 @@ from 20 to 25.
    cap back to 20: either set `value: "25"` for `AI_DAILY_REQUEST_LIMIT` in `render.yaml` and
    push (the versioned way, which also shows auto-deploy on commit), or put `20` back in the
    dashboard and deploy again.
+
+**Rehearsal done (8 Dec 2026, by the developer):** `AI_DAILY_REQUEST_LIMIT` changed from 20 to 25 in
+the dashboard and deployed; after signing in again as `manager@sitelog.test`,
+`GET /api/v1/incident-drafts/usage` answered `{"used":0,"limit":25,"remaining":25}`. The value was
+then set back to 20 in the dashboard, so the dashboard and `render.yaml` agree again.
 
 The versioned alternative from the start: edit `render.yaml` (`value: "25"`), commit, push;
 Render syncs the Blueprint and deploys; verify as in step 3.
