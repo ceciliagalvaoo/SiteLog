@@ -37,30 +37,19 @@ Roles: `ADMIN`, `SITE_MANAGER`, `SAFETY_SUPERVISOR`, `INSPECTOR` — see
 ## Technology
 
 Spring Boot 4.1 (Java 25) · Spring Security 7 · Spring Data JPA / Hibernate 7 · Thymeleaf ·
-PostgreSQL + Flyway · springdoc-openapi 3.x · Spring AI 2.x with Anthropic Claude (product AI
+PostgreSQL + Flyway · ShedLock · springdoc-openapi 3.x · Spring AI 2.x with Anthropic Claude (product AI
 feature) · JUnit 6, Mockito, Testcontainers · Docker Compose · GitHub Actions.
 
 Hosting: **Render** (application) + **Supabase** (managed PostgreSQL). This documentation
 site is published separately on GitHub Pages.
 
-## Status
+## Live instance and progress
 
-Milestone M4 in progress (M1–M3 done; weeks 12 and 13 done). From M2: database (Flyway
-`V1`–`V6`), JPA entities with Envers auditing, and the screens for sites, crews, daily logs (work
-entries, crew rows, sign-off and lock) and notifications, in English and Croatian. From M3 week
-9: login with the four roles, authorization on every service, user administration, profile and
-password change, and the deployment on Render + Supabase
-([Deployment](./operations/deployment.md)). From M3 week 10: the REST API with OpenAPI, the
-audited reopen with revision history (AR1), the incident severity workflow with corrective
-actions (AR2), the domain action aspect and the notifications for reopen requests and
-high-severity incidents (`V7`). From M3 week 11: the AI incident draft (shift note → draft with
-Claude or the stub, request cap, supervisor review that creates the signed incident, `V8`, `V10`),
-stricter non-blank constraints (`V9`) and session expiry when an admin deactivates a user or
-changes the role. From M4 week 12: the compliance report (AR3) on screens and REST, with
-the indexes of `V11` and the N+1 fixes of the detail pages ([Performance](./performance.md)).
-From M4 week 13: the two scheduled jobs with ShedLock (`V12`, `V13`,
-[ADR-0004](./adr/0004-scheduling-lock.md)) and the i18n audit of every screen in English and
-Croatian.
+The application runs at [sitelog-aq2e.onrender.com](https://sitelog-aq2e.onrender.com)
+(Render + Supabase, free plans: the first request after a pause can take 1–3 minutes, see
+[Deployment — Cold start and pausing](./operations/deployment.md#cold-start-and-pausing)).
+Demo accounts per role, how to run it locally and the progress per milestone are in the
+[`README.md`](https://github.com/ceciliagalvaoo/SiteLog#readme).
 
 ## Where to go next
 
@@ -72,4 +61,6 @@ Croatian.
 - [ADR-0003 Reopen audit trail](./adr/0003-reopen-audit-trail.md) — how changes to a reopened log are recorded (Hibernate Envers).
 - [ADR-0004 Scheduled jobs and locking](./adr/0004-scheduling-lock.md) — ShedLock vs. Quartz JDBC, lock settings, idempotent jobs.
 - [AI evaluation](./ai-evaluation.md) — test cases for the AI feature with the real model.
+- [Performance](./performance.md) — N+1 fixes and indexes, measured before and after.
+- [Deployment](./operations/deployment.md) — Render + Supabase, environment variables, redeploy; [checklist verified against production](./operations/deployment-checklist.md).
 - Source code and `README.md` (how to run): [github.com/ceciliagalvaoo/SiteLog](https://github.com/ceciliagalvaoo/SiteLog).

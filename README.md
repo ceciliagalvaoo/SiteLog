@@ -19,6 +19,9 @@ of Java Applications Using Programming Frameworks*, Algebra Bernays University, 
   [`docs/design-rationale.md`](docs/design-rationale.md)
 - **Wireframes (low-fi, M1):** [`docs/prototype/wireframes.pdf`](docs/prototype/wireframes.pdf) ·
   review in [`docs/design/wireframes.md`](docs/design/wireframes.md)
+- **Live application:** https://sitelog-aq2e.onrender.com (Render + Supabase; read the
+  [cold start](#cold-start) note first) · [demo accounts per role](#demo-accounts-and-permissions)
+- **Demo recording:** link added before the submission
 
 ## What it does
 
@@ -54,12 +57,12 @@ Domain model, roles and state machines: [`docs/architecture/domain-model.md`](do
 | Milestone | Due | Scope | Status |
 |---|---|---|---|
 | M1 | week 4 (delivered week 5, 2026-11-01) | Domain model, ADR-0001, empty project running with PostgreSQL in Docker, CI, low-fi wireframes, hosting and AI provider chosen | Done |
-| M2 | week 8 (2026-11-22) | Architecture and database design, migrations + seed, parent-child CRUD on screens, hi-fi prototype and component set | Implemented; checkpoint 2026-11-22 |
-| M3 | week 11 (2026-12-13) | Security with all roles, REST API + OpenAPI, audited reopen and severity workflow, AI feature behind a port with stub + evaluation cases, first deployment | In progress. Week 9 done: login, roles and method-level authorization, user administration and password change, production profile, Dockerfile, Render Blueprint, app + database in Docker Compose, first deployment on Render + Supabase. Week 10 done early (24–25 Nov 2026, during the calendar week of week 9): REST API with OpenAPI and ProblemDetail, audited reopen (AR1) with revision history, incident severity workflow (AR2) with corrective actions, domain action aspect, notifications for reopen requests and high-severity incidents (migration V7). Week 11 done early (29 Nov – 1 Dec 2026): AI incident draft behind the `IncidentDraftExtractor` port with Anthropic Claude (Spring AI 2.0.3, profile `ai`) and a deterministic stub, output validation, per-user daily request cap (V8), supervisor review that creates the signed incident (V10), non-blank constraints with `~ '\S'` (V9), session expiry when an admin deactivates a user or changes the role, ADR-0002, eight AI evaluation cases run against the real model (6 Pass, 1 Partial, 1 Fail), Claude enabled in production. |
+| M2 | week 8 (2026-11-22) | Architecture and database design, migrations + seed, parent-child CRUD on screens, hi-fi prototype and component set | Done |
+| M3 | week 11 (2026-12-13) | Security with all roles, REST API + OpenAPI, audited reopen and severity workflow, AI feature behind a port with stub + evaluation cases, first deployment | Implemented; checkpoint 2026-12-13. Week 9 done: login, roles and method-level authorization, user administration and password change, production profile, Dockerfile, Render Blueprint, app + database in Docker Compose, first deployment on Render + Supabase. Week 10 done early (24–25 Nov 2026, during the calendar week of week 9): REST API with OpenAPI and ProblemDetail, audited reopen (AR1) with revision history, incident severity workflow (AR2) with corrective actions, domain action aspect, notifications for reopen requests and high-severity incidents (migration V7). Week 11 done early (29 Nov – 1 Dec 2026): AI incident draft behind the `IncidentDraftExtractor` port with Anthropic Claude (Spring AI 2.0.3, profile `ai`) and a deterministic stub, output validation, per-user daily request cap (V8), supervisor review that creates the signed incident (V10), non-blank constraints with `~ '\S'` (V9), session expiry when an admin deactivates a user or changes the role, ADR-0002, eight AI evaluation cases run against the real model (6 Pass, 1 Partial, 1 Fail), Claude enabled in production. |
 | M4 | week 14 (2027-01-03) | Compliance report, test coverage, i18n (en/hr), scheduled jobs, performance measurement, final deployment | Implemented; checkpoint 2027-01-03. Week 12 done early (2 Dec 2026): compliance report (AR3) on screens and REST, N+1 measurements on the daily log and incident detail, composite indexes for the report (V11), prompt v2 for the AI draft with evaluation cases 9–10. Week 13 done early (7 Dec 2026): scheduled jobs with ShedLock (overdue corrective actions, unsigned daily log reminders), complete i18n audit en/hr. Week 14 done early (7 Dec 2026): production deployment checklist with evidence, OOM fix for the free instance (heap 40 %), ProblemDetail for every API error, daily log lifecycle and concurrent child-edit integration tests. |
-| Final | week 15 (2027-01-10) | Everything, including the 10-minute video | Planned |
+| Final | week 15 (2027-01-10) | Everything, including the 10-minute video | Final (week 15, done early, 8 Dec 2026): documentation and README finalised; the 10-minute recording is added before submission. |
 
-What exists today (M1, M2, M3 and M4):
+What exists (M1–M4):
 
 - Flyway migrations `V1`–`V13`: domain tables with constraints, lock triggers for signed-off
   daily logs, append-only audit tables (Envers and `domain_action`), notifications, AI drafts and
@@ -170,7 +173,7 @@ only a safety supervisor turns it into an incident, already signed off
 | Bean Validation | Constraint annotations on form objects and DTOs, messages in en/hr. |
 | Spring Boot Actuator | `/actuator/health` for Docker and the Render health check. |
 | springdoc-openapi 3.x (3.2.0) | OpenAPI 3.1 document and Swagger UI generated from the REST controllers, with the status codes and `ProblemDetail` examples of every operation. |
-| Spring AI 2.x + Anthropic Claude *(M3)* | Provider abstraction with structured output; see [AI provider](#ai-provider). |
+| Spring AI 2.x (2.0.3) + Anthropic Claude | Provider abstraction with structured output; see [AI provider](#ai-provider). |
 | ShedLock 7.11 | Lock row in PostgreSQL around each `@Scheduled` job, so only one instance runs it; one table instead of Quartz's ~11 (see [ADR-0004](docs/adr/0004-scheduling-lock.md)). |
 | JUnit 6, Mockito, Testcontainers | Unit tests with mocks; integration tests against real PostgreSQL, not H2. |
 | JaCoCo | Coverage report in `docs/jacoco/`; `./mvnw verify` fails if a `service` package drops below 80 % line coverage. |
@@ -241,8 +244,16 @@ use the same credentials. Flyway creates the schema and the demo data on the fir
 | http://localhost:8080/actuator/health | Health check (public) |
 | `?lang=hr` / `?lang=en` on any page | Switch the language (kept in a cookie) |
 
-Profiles: `dev` (local) and `prod` (Render + Supabase, every value from environment variables);
-add `ai` to call Anthropic Claude (`dev,ai`, `prod,ai`), otherwise the AI stub answers — see
+### Profiles
+
+| Profile | File | Use |
+|---|---|---|
+| `dev` | `application-dev.yml` | Local run against the Docker Compose PostgreSQL; credentials from the git-ignored `.env`. |
+| `prod` | `application-prod.yml` | Render + Supabase and the Docker Compose `app` service: datasource from `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` with no defaults, no stack traces, only `/actuator/health` exposed. |
+| `ai` | `application-ai.yml` | Added to `dev` or `prod` (`dev,ai`, `prod,ai`): the incident draft calls Anthropic Claude; needs `ANTHROPIC_API_KEY` (no default, the app does not start without it). Production runs `prod,ai`. |
+| `stub` | `application-stub.yml` | Makes the keyword stub explicit (`dev,stub`). The stub is already used whenever `ai` is not active, so tests and CI never call the provider and every screen works offline. |
+
+Run without the provider: `./mvnw spring-boot:run -Dspring-boot.run.profiles=dev,stub`. Details:
 [AI provider](#ai-provider-1).
 
 ### Run app and database with one command (Docker Compose)
@@ -489,7 +500,8 @@ What else the seed contains: [Database schema — Demo data](docs/architecture/d
 | Wireframes and review | [`docs/design/wireframes.md`](docs/design/wireframes.md) |
 | Hi-fi prototype and design rationale | [`docs/prototype.pdf`](docs/prototype.pdf) · [`docs/design-rationale.md`](docs/design-rationale.md) |
 | Performance (N+1 on the daily log list and detail, incident detail; composite indexes for the compliance report) | [`docs/performance.md`](docs/performance.md) |
-| AI usage log | [`docs/ai-usage.md`](docs/ai-usage.md) |
+| Test coverage report (JaCoCo, committed) | [`docs/jacoco/index.html`](docs/jacoco/index.html) |
+| AI usage log (assistance while building) | [`docs/ai-usage.md`](docs/ai-usage.md) |
 | Deployment (Render + Supabase, env vars, scheduled jobs, redeploy, cold start) | [`docs/operations/deployment.md`](docs/operations/deployment.md) |
 | Deployment checklist verified against production (with evidence) | [`docs/operations/deployment-checklist.md`](docs/operations/deployment-checklist.md) |
 
@@ -517,7 +529,11 @@ The site is live at https://ceciliagalvaoo.github.io/SiteLog/. It is deployed by
 │   ├── architecture/                   domain model, architecture overview, database schema
 │   ├── adr/                            architecture decision records (0001–0004)
 │   ├── design/  prototype/             wireframes review and PDF export
-│   ├── ai-usage.md                     AI usage log
+│   ├── prototype.pdf, design-rationale.md   hi-fi prototype export and design rationale
+│   ├── ai-usage.md, ai-evaluation.md   AI usage log, evaluation of the AI feature
+│   ├── performance.md                  measured performance improvements
+│   ├── operations/                     deployment guide and production checklist
+│   ├── jacoco/                         committed JaCoCo coverage report
 │   └── docusaurus.config.ts, sidebars.ts, src/, static/   site configuration
 ├── .github/workflows/                  ci.yml, docs.yml
 ├── Dockerfile, .dockerignore           multi-stage image (JDK 25 build, JRE 25 runtime, non-root)
@@ -639,7 +655,3 @@ HikariCP defaults (10 connections, 30 s timeout).
   one instance.
 - Croatian plural forms with ICU `MessageFormat` (`plural` with `one` / `few` / `other`).
 - Catch-up of missed job runs on start-up, so a sleeping instance does not skip a day.
-
-## Coming later
-
-### Video (10 minutes) — *coming with the final submission*
