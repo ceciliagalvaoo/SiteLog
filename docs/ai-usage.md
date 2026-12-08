@@ -42,7 +42,7 @@ The AI feature within SiteLog is evaluated separately in `docs/ai-evaluation.md`
 - The documentation site built with broken links configured to fail the build.
 - I checked in the Supabase dashboard that the project used PostgreSQL 17.11, the same major version as the local and test databases.
 
-### Representative prompts (summarised)
+### Representative AI prompts (summarised)
 
 1. **Project configuration.** Draft the application YAML, Docker Compose configuration, and Flyway baseline for the stack and package name I selected. Keep the scope to setup files. I am implementing security and tests myself.
 2. **CI workflow.** Draft a minimal GitHub Actions workflow using Java 25 to run my existing `./mvnw verify` command on pushes and pull requests.
@@ -91,7 +91,7 @@ The AI feature within SiteLog is evaluated separately in `docs/ai-evaluation.md`
 - The new diagrams parsed with the Mermaid version used by the documentation site.
 - The documentation site built with broken links configured to fail the build.
 
-### Representative prompts (summarised)
+### Representative AI prompts (summarised)
 
 1. **Signed-off logs.** Draft PostgreSQL triggers that reject `INSERT`, `UPDATE`, and `DELETE` on work entries and crew assignments belonging to a signed-off daily log. For the daily log itself, implement the reopen conditions I specify.
 2. **Envers schema.** Draft the audit tables using the table names, column names, and types expected by the Hibernate Envers version in the project. Check these against that version's source.
@@ -152,18 +152,14 @@ I used Claude Code to support implementation within the requirements and technic
 - The documentation site built successfully with broken links configured to fail the build.
 - The templates rendered in the running application in both English and Croatian.
 
-### Representative prompts (summarised)
+### Representative AI prompts (summarised)
 
 My prompts specified the expected behaviour and implementation constraints before requesting supporting drafts.
 
 1. **Entity mapping.** Map migrations V1–V6 to JPA entities using lazy associations, `@Version` on the daily log and incident roots, a `CrewAssignment` entity with its own identifier, and an Envers revision entity recording the username. Validate the mappings with `ddl-auto=validate`.
-
 2. **Repository queries.** Draft queries for the screen requirements: a daily log list without N+1 queries, a detail query fetching work entries, crew assignments and crews, site KPI counts, and existence checks supporting the deletion rules.
-
 3. **Services and controllers.** Draft CRUD flows for sites, crews and daily logs, including nested form lists, PRG, flash messages, the specified deletion policies, and a forced parent version increment when daily log children change.
-
 4. **Layout and localisation.** Translate the Figma components into a Thymeleaf layout and parameterised fragments, using the defined typography, spacing and colour tokens, with English and Croatian validation messages.
-
 5. **Repository tests.** Draft PostgreSQL integration tests that check single-statement detail queries and verify that database constraints reject invalid data.
 
 ### Review outcome
@@ -210,7 +206,7 @@ I used Claude Code for repetitive drafting where I could provide a clear pattern
 - I ran the application with demo data and navigated every screen at **1440 px** and **390 px**. None required horizontal scrolling.
 - I verified that the documentation site built successfully with broken links configured to fail the build.
 
-### Representative prompts (summarised)
+### Representative AI prompts (summarised)
 
 I gave Claude Code specific drafting tasks with requirements I could verify in the resulting markup or tests.
 
@@ -375,13 +371,9 @@ I established the validation criteria and verified the implementation through au
 I used focused prompts to accelerate implementation and reduce repetitive work, providing the technical decisions, constraints, and expected behaviour beforehand.
 
 1. **REST implementation support.** Assist with controller and DTO structures for the existing service commands, following my REST conventions, response status codes, resource locations, and version-handling strategy.
-
 2. **Workflow implementation support.** Assist with initial service method drafts and authorization annotations based on my predefined incident, corrective action, and reopen rules, including state restrictions and concurrency requirements.
-
 3. **Audit and configuration support.** Assist with the Spring AOP structure, annotation handling, audit persistence, and API security configuration according to my specified advice order, recorded fields, and authentication requirements.
-
 4. **Test automation.** Generate repetitive HTTP and service test cases using my predefined permission matrix, workflow scenarios, expected status codes, and validation requirements.
-
 5. **Technical documentation.** Improve the consistency and readability of the OpenAPI annotations, architecture documentation, and database descriptions without modifying the established technical decisions.
 
 ### Review outcome
@@ -487,13 +479,9 @@ I established the validation criteria and checked the implementation through aut
 I used focused prompts to support implementation and reduce repetitive work, supplying the decisions, constraints, and expected behaviour beforehand.
 
 1. **Adapter implementation support.** Assist with the port and adapter structures using my profile selection, structured-output requirements, and configurable model, timeout, retry, and token limits.
-
 2. **Validation support.** Draft validation routines based on my required fields, allowed enums, supplied crew identifiers, and manual-input fallback rules.
-
 3. **Review workflow support.** Assist with service method drafts following my supervisor permissions, AR2 requirements, transaction boundary, and pessimistic-locking strategy.
-
 4. **Test automation.** Generate repetitive test cases from my validation scenarios, permission matrix, request limits, concurrency requirements, session rules, and expected status codes.
-
 5. **Technical documentation.** Improve the structure and consistency of ADR-0002, evaluation cases, and supporting documentation without changing the established design decisions.
 
 ### Review outcome
@@ -581,13 +569,9 @@ I checked reporting correctness, query counts, performance changes and prompt be
 I supplied the technical decisions and expected behaviour before requesting implementation or editing support.
 
 1. **Report implementation support.** Assist with query drafts, projection records and recurring controller structures using my report figures, period rules, time-zone interpretation and percentage calculation.
-
 2. **Measurement tooling.** Help prepare dataset-loading routines and repeated measurement commands for my before-and-after procedure, including median execution times and buffer usage.
-
 3. **Statement-count tests.** Draft repetitive fixtures and assertions for the child-row counts and query budgets I specified.
-
 4. **Prompt editing.** Suggest wording and example revisions addressing the evaluation failures I identified, preserving the cases and assessment scale.
-
 5. **Documentation.** Organise the procedure and result tables so I can record my measurements, interpretations and evaluation judgements alongside the supporting evidence.
 
 ### Review outcome
@@ -679,13 +663,9 @@ I validated my implementation through PostgreSQL integration tests, concurrent e
 I limited AI requests to translation, language support and presentation improvements based on content I supplied.
 
 1. **Croatian translation.** Translate the supplied English user-facing messages into Croatian, preserving message keys, placeholders and formatting syntax.
-
 2. **Terminology consistency.** Use consistent Croatian terms for roles, daily logs, incidents and corrective actions, and flag competing translations of the same concept.
-
 3. **ADR wording.** Improve the grammar and readability of my ShedLock decision notes without adding technical claims or changing the comparison and conclusions.
-
 4. **Deployment documentation.** Make my explanation of sleeping instances, subsequent job execution and the reminder window clearer while preserving the stated limitations.
-
 5. **Documentation consistency.** Check headings, terminology and formatting across the supplied architecture, database, deployment and README sections.
 
 ### Review outcome
@@ -769,18 +749,14 @@ I validated the changes through PostgreSQL integration tests, production HTTP ch
 I limited AI requests to explanations and presentation improvements based on the implementation, measurements and observations I supplied.
 
 1. **Checklist presentation.** Organise my production-check observations into a clear evidence table without adding checks or claiming results that are not recorded.
-
 2. **Memory terminology.** Explain the distinction between JVM heap, non-heap memory and total container usage so I can check the wording of my measurement notes.
-
 3. **Deployment documentation.** Improve the readability of my explanation of the heap-setting change and first-request latency without altering the measurements or conclusions.
-
 4. **Evaluation summary.** Format the supplied results from runs 1, 2 and 3 consistently, preserving the recorded judgements and showing the current result first.
-
 5. **Documentation consistency.** Check the wording and formatting of the deployment guide, architecture page and README limitations against the notes I supplied.
 
 ### Review outcome
 
-- **Deployment.** I confirmed the recorded production-check results and identified the operational checks still requiring a subsequent deployment: the configuration-change rehearsal on Render and evidence of the first scheduled executions in the logs.
+- **Deployment.** I confirmed the recorded production-check results and completed the two operational checks after the deployment: I rehearsed the configuration change on Render (the AI cap from 20 to 25, visible in the API, then back to 20), and I found both scheduled jobs in the production log with `outcome=SUCCESS`.
 
 - **Memory.** I confirmed that the reproduced restart was consistent with the container exceeding its memory limit. I selected the 40% heap setting from the measured results and documented the limits of the tested workload.
 
@@ -790,6 +766,84 @@ I limited AI requests to explanations and presentation improvements based on the
 
 - **Documentation.** I checked the deployment evidence, memory explanation, evaluation summary and validation-responsibility notes against the implementation and recorded results.
 
-By the end of the week, milestone M4 was complete on the code side. Production verification evidence was recorded, with the remaining post-deployment checks explicitly identified.
+By the end of the week, milestone M4 was complete on the code side. Production verification evidence was recorded, including the configuration-change rehearsal and the first scheduled job runs.
 
 AI assistance was limited to supporting explanations, evidence organisation, wording and formatting. I carried out the implementation, test development, production checks, memory investigation, configuration decisions, corrections and final validation.
+
+## Week 15 (done early, 8 Dec 2026) — Final: README, Documentation Site, and Preparation for the Recording and the Defence
+
+### My decisions and work
+
+This week, I finalised the written deliverables, reviewed the project against the assignment requirements, and prepared the recording and defence. I updated the documentation myself and checked that it accurately describes the implemented application.
+
+- **README.** I reviewed every item of the assignment’s README requirements and completed the missing information. I placed the live application link at the top, added a profiles table covering `dev`, `prod`, `ai` and `stub`, linked the coverage report, and updated the milestone status table.
+
+- **Documentation site.** I aligned the introduction page with the requirement to keep progress reporting in the README. I checked the documentation structure and verified that the site builds without broken links.
+
+- **AI usage log.** I standardised the section titles, list formatting and spacing across the weekly entries without changing their recorded content.
+
+- **Recording preparation.** I planned the ten-minute recording scene by scene using the deployed application. I selected the workflows, demonstration accounts and data needed to show the required behaviour within the available time.
+
+- **Defence preparation.** I prepared an eight-minute presentation and personal study notes covering the architecture, implementation decisions, likely questions and eight live-modification tasks. I kept these preparation materials outside the repository.
+
+- **Final rubric review.** I checked the repository against the full grading rubric, mapped the available evidence to each learning outcome, and assessed whether any outcome risked falling below half of its available points. I identified the recording as the remaining artifact to add before submission.
+
+### Where AI assisted
+
+I used Claude Code for editorial support and practice suggestions. I made the documentation changes, selected the demonstration content and carried out the final checks myself.
+
+- **README wording.** AI suggested clearer wording and formatting for sections based on the project information I supplied. I checked the text against the assignment and implementation before applying it.
+
+- **Recording structure.** AI suggested ways to organise and shorten my scene outline. I selected the final sequence and checked its feasibility in the deployed application.
+
+- **Practice questions.** AI suggested possible defence questions for self-assessment. I prepared and checked my answers against the code.
+
+- **Presentation consistency.** AI helped identify inconsistent headings, spacing and terminology in the written material. I applied the final edits.
+
+### What I reviewed and corrected
+
+- **Outdated milestone status.** I found that the README still marked M2 and M3 as in progress. I updated the table to reflect the professor’s feedback and the implemented scope.
+
+- **Inconsistent log formatting.** I corrected the prompt-section titles and spacing in weeks 5–8 to match the later entries while preserving their content.
+
+- **Recording plan and demo data.** I checked that the planned screens, buttons and records exist in the deployed application. I adjusted the compliance-report demonstration to use a period starting in October because the relevant demo data is from October.
+
+- **Preparation notes and implementation.** I checked the presentation explanations and practice answers against the current code so the defence material reflects the application’s actual behaviour.
+
+### What I verified
+
+- Verified that the documentation site builds successfully with strict broken-link validation.
+
+- Checked that the README’s local links point to existing files.
+
+- Confirmed that the continuous integration and documentation workflows are green on the main branch.
+
+- Confirmed that the personal preparation files are excluded from the repository.
+
+- Checked the required deliverables against the repository and recorded the remaining recording task.
+
+### Representative AI prompts (summarised)
+
+I limited AI requests to wording, organisation and practice suggestions based on material I supplied.
+
+1. **README wording.** Improve the clarity and formatting of these sections without adding features, results or completion claims.
+
+2. **Recording structure.** Suggest how to organise my scene outline within ten minutes, preserving the workflows I selected.
+
+3. **Defence practice.** Suggest questions an examiner might ask about the supplied architectural decisions so I can prepare and verify my own answers.
+
+4. **Documentation consistency.** Identify inconsistent headings, spacing and terminology without changing the technical content or weekly records.
+
+### Review outcome
+
+- **Written deliverables.** I confirmed that the README, documentation site, ADRs, AI usage log, AI evaluation, prototype and coverage report are present and aligned with the implemented project.
+
+- **Recording.** I completed the recording plan and checked it against the deployed application. Producing and adding the recording remains the final submission task.
+
+- **Defence.** I prepared the presentation and study notes, checked the explanations against the code, and identified the live-modification tasks to practise before the defence.
+
+- **Submission readiness.** My review found the project ready for submission once the recording is added. This assessment records my checks against the rubric rather than predicting the examiner’s final marks.
+
+By the end of the week, the written deliverables and preparation materials were complete, with the recording remaining before submission.
+
+AI assistance was limited to wording, formatting, organisational suggestions and practice questions. I carried out the documentation updates, requirements review, demonstration planning, preparation of technical explanations and final verification.
