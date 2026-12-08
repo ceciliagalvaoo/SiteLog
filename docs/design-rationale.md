@@ -14,7 +14,7 @@ The high-fidelity prototype and component set were reviewed against the assignme
 top of the prototype is listed in [From prototype to implementation](#from-prototype-to-implementation).
 
 - **Figma prototype (presentation mode, starts at Flow 1 – Sites):**
-  [open the prototype](https://www.figma.com/proto/OdFchbgQXPWVLw115Wc3iz/SiteLog?node-id=20-3626&p=f&scaling=min-zoom&content-scaling=fixed&page-id=9%3A3&starting-point-node-id=20%3A3626)
+  [open the prototype](https://www.figma.com/proto/OdFchbgQXPWVLw115Wc3iz/SiteLog?node-id=49-74&p=f&scaling=min-zoom&content-scaling=fixed&page-id=9%3A3&starting-point-node-id=49%3A74)
 - **Figma file:** [SiteLog](https://www.figma.com/design/OdFchbgQXPWVLw115Wc3iz/SiteLog) — one file,
   three pages: `Wireframes` (low-fi, M1), `Components`, `Screens`
 - **Component set (Figma):** [Components page](https://www.figma.com/design/OdFchbgQXPWVLw115Wc3iz/SiteLog?node-id=9-2) ·
@@ -412,7 +412,7 @@ non-text and decorative: the value is always printed next to them.
 ## Clickable flow
 
 Presentation mode starts at **Flow 1 – Sites** on the Sites list
-([open the prototype](https://www.figma.com/proto/OdFchbgQXPWVLw115Wc3iz/SiteLog?node-id=20-3626&starting-point-node-id=20%3A3626)).
+([open the prototype](https://www.figma.com/proto/OdFchbgQXPWVLw115Wc3iz/SiteLog?node-id=49-74&starting-point-node-id=49%3A74)).
 All interactions are *On click → Navigate to* (407 in total, none pointing to a missing frame).
 
 - **Global navigation, on every desktop screen:** the sidebar (Sites, Incidents, Assisted

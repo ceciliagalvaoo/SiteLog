@@ -10,7 +10,7 @@ of Java Applications Using Programming Frameworks*, Algebra Bernays University, 
 
 - **Documentation site:** https://ceciliagalvaoo.github.io/SiteLog/ (built from `docs/` by
   Docusaurus and published to GitHub Pages, see [Documentation](#documentation))
-- **Figma prototype (clickable):** https://www.figma.com/proto/OdFchbgQXPWVLw115Wc3iz/SiteLog?node-id=20-3626&starting-point-node-id=20%3A3626 ·
+- **Figma prototype (clickable):** https://www.figma.com/proto/OdFchbgQXPWVLw115Wc3iz/SiteLog?node-id=49-74&starting-point-node-id=49%3A74 ·
   design file: https://www.figma.com/design/OdFchbgQXPWVLw115Wc3iz/SiteLog
 - **Component set (Figma):** https://www.figma.com/design/OdFchbgQXPWVLw115Wc3iz/SiteLog?node-id=9-2 ·
   **Screens (Figma):** https://www.figma.com/design/OdFchbgQXPWVLw115Wc3iz/SiteLog?node-id=9-3 ·
