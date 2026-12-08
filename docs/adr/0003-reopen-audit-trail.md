@@ -11,7 +11,6 @@ description: How changes to a reopened daily log are recorded — Hibernate Enve
 - **Status:** Accepted
 - **Decision date:** 2026-10-31
 - **Written:** 2026-11-04
-- **Milestone:** M2 (schema and Envers mapping), M3 (reopen workflow and audit view)
 
 ## Context
 
@@ -85,8 +84,8 @@ PostgreSQL 17 everywhere.
 
 ## Consequences accepted
 
-- **One more dependency and its rules.** `hibernate-envers` (managed by Spring Boot) must be
-  added; non-audited targets need `NOT_AUDITED` or Envers fails at startup.
+- **One more dependency and its rules.** `hibernate-envers` (managed by Spring Boot) is a
+  dependency; non-audited targets need `NOT_AUDITED` or Envers fails at startup.
 - **Audit schema maintained by hand.** Every change to an audited column needs the same change
   in its `*_aud` table in the same migration. `validate` and the Testcontainers test catch a
   mismatch.
@@ -95,7 +94,7 @@ PostgreSQL 17 everywhere.
 - **Audit rows also for `DRAFT`.** Storage grows with every edit, not only reopen edits;
   accepted for the reasons in decision 5.
 - **Before/after is computed, not stored.** The reopen history page needs a query that pairs
-  revisions; it is tested since M3 week 10 (`ReopenAndIncidentFlowTests`, `FieldChangeTests`). Field-level differences are calculated in the service, not
+  revisions; it is tested in `ReopenAndIncidentFlowTests` and `FieldChangeTests`. Field-level differences are calculated in the service, not
   read from a column.
 - **Same transaction as the change.** Envers writes in the business transaction: if the change
   rolls back (409, trigger error), its audit rows roll back too, so the trail never records a

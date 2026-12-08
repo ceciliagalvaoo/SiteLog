@@ -15,9 +15,9 @@ of Java Applications Using Programming Frameworks*, Algebra Bernays University, 
 - **Component set (Figma):** https://www.figma.com/design/OdFchbgQXPWVLw115Wc3iz/SiteLog?node-id=9-2 ·
   **Screens (Figma):** https://www.figma.com/design/OdFchbgQXPWVLw115Wc3iz/SiteLog?node-id=9-3 ·
   frame → template table: [Figma frame → template mapping](#figma-frame--template-mapping)
-- **Hi-fi prototype (M2):** [`docs/prototype.pdf`](docs/prototype.pdf) · rationale in
+- **Hi-fi prototype:** [`docs/prototype.pdf`](docs/prototype.pdf) · rationale in
   [`docs/design-rationale.md`](docs/design-rationale.md)
-- **Wireframes (low-fi, M1):** [`docs/prototype/wireframes.pdf`](docs/prototype/wireframes.pdf) ·
+- **Wireframes (low-fi):** [`docs/prototype/wireframes.pdf`](docs/prototype/wireframes.pdf) ·
   review in [`docs/design/wireframes.md`](docs/design/wireframes.md)
 - **Live application:** https://sitelog-aq2e.onrender.com (Render + Supabase; read the
   [cold start](#cold-start) note first) · [demo accounts per role](#demo-accounts-and-permissions)
@@ -57,12 +57,12 @@ Domain model, roles and state machines: [`docs/architecture/domain-model.md`](do
 | Milestone | Due | Scope | Status |
 |---|---|---|---|
 | M1 | week 4 (delivered week 5, 2026-11-01) | Domain model, ADR-0001, empty project running with PostgreSQL in Docker, CI, low-fi wireframes, hosting and AI provider chosen | Done |
-| M2 | week 8 (2026-11-22) | Architecture and database design, migrations + seed, parent-child CRUD on screens, hi-fi prototype and component set | Done |
-| M3 | week 11 (2026-12-13) | Security with all roles, REST API + OpenAPI, audited reopen and severity workflow, AI feature behind a port with stub + evaluation cases, first deployment | Implemented; checkpoint 2026-12-13. Week 9 done: login, roles and method-level authorization, user administration and password change, production profile, Dockerfile, Render Blueprint, app + database in Docker Compose, first deployment on Render + Supabase. Week 10 done early (24–25 Nov 2026, during the calendar week of week 9): REST API with OpenAPI and ProblemDetail, audited reopen (AR1) with revision history, incident severity workflow (AR2) with corrective actions, domain action aspect, notifications for reopen requests and high-severity incidents (migration V7). Week 11 done early (29 Nov – 1 Dec 2026): AI incident draft behind the `IncidentDraftExtractor` port with Anthropic Claude (Spring AI 2.0.3, profile `ai`) and a deterministic stub, output validation, per-user daily request cap (V8), supervisor review that creates the signed incident (V10), non-blank constraints with `~ '\S'` (V9), session expiry when an admin deactivates a user or changes the role, ADR-0002, eight AI evaluation cases run against the real model (6 Pass, 1 Partial, 1 Fail), Claude enabled in production. |
-| M4 | week 14 (2027-01-03) | Compliance report, test coverage, i18n (en/hr), scheduled jobs, performance measurement, final deployment | Implemented; checkpoint 2027-01-03. Week 12 done early (2 Dec 2026): compliance report (AR3) on screens and REST, N+1 measurements on the daily log and incident detail, composite indexes for the report (V11), prompt v2 for the AI draft with evaluation cases 9–10. Week 13 done early (7 Dec 2026): scheduled jobs with ShedLock (overdue corrective actions, unsigned daily log reminders), complete i18n audit en/hr. Week 14 done early (7 Dec 2026): production deployment checklist with evidence, OOM fix for the free instance (heap 40 %), ProblemDetail for every API error, daily log lifecycle and concurrent child-edit integration tests. |
-| Final | week 15 (2027-01-10) | Everything, including the 10-minute video | Final (week 15, done early, 8 Dec 2026): documentation and README finalised; the 10-minute recording is added before submission. |
+| M2 | week 8 (2026-11-22) | Architecture and database design, migrations + seed, parent-child CRUD on screens, hi-fi prototype and component set | Done (professor's feedback: "All items in place") |
+| M3 | week 11 (2026-12-13) | Security with all roles, REST API + OpenAPI, audited reopen and severity workflow, AI feature behind a port with stub + evaluation cases, first deployment | Done: implemented and verified; official checkpoint 2026-12-13 |
+| M4 | week 14 (2027-01-03) | Compliance report, test coverage, i18n (en/hr), scheduled jobs, performance measurement, final deployment | Done: implemented and verified; official checkpoint 2027-01-03 |
+| Final | week 15 (2027-01-10) | Everything, including the 10-minute video | Documentation finalised; the 10-minute recording is added before submission |
 
-What exists (M1–M4):
+What exists today:
 
 - Flyway migrations `V1`–`V13`: domain tables with constraints, lock triggers for signed-off
   daily logs, append-only audit tables (Envers and `domain_action`), notifications, AI drafts and
@@ -146,7 +146,7 @@ What exists (M1–M4):
   PostgreSQL (create, edit, sign off, lock trigger `P0001`, reopen, correct, sign off again, with
   the Envers history; `DailyLogLifecycleIntegrationTests`); concurrent sign-off and reopen
   decisions and concurrent edits of work entries and crew rows (`ConcurrentDecisionTests`); the
-  API error contract over real HTTP (`RestApiErrorContractHttpTests`). More than 1,560 tests;
+  API error contract over real HTTP (`RestApiErrorContractHttpTests`). 1,569 tests, 0 failures;
   JaCoCo line coverage 97.9 % for the project, at least 98.8 % in every `service` package. Coverage
   report: [`docs/jacoco/`](docs/jacoco/index.html).
 
@@ -174,9 +174,9 @@ only a safety supervisor turns it into an incident, already signed off
 | Spring Boot Actuator | `/actuator/health` for Docker and the Render health check. |
 | springdoc-openapi 3.x (3.2.0) | OpenAPI 3.1 document and Swagger UI generated from the REST controllers, with the status codes and `ProblemDetail` examples of every operation. |
 | Spring AI 2.x (2.0.3) + Anthropic Claude | Provider abstraction with structured output; see [AI provider](#ai-provider). |
-| ShedLock 7.11 | Lock row in PostgreSQL around each `@Scheduled` job, so only one instance runs it; one table instead of Quartz's ~11 (see [ADR-0004](docs/adr/0004-scheduling-lock.md)). |
+| ShedLock 7.11.0 | Lock row in PostgreSQL around each `@Scheduled` job, so only one instance runs it; one table instead of Quartz's ~11 (see [ADR-0004](docs/adr/0004-scheduling-lock.md)). |
 | JUnit 6, Mockito, Testcontainers | Unit tests with mocks; integration tests against real PostgreSQL, not H2. |
-| JaCoCo | Coverage report in `docs/jacoco/`; `./mvnw verify` fails if a `service` package drops below 80 % line coverage. |
+| JaCoCo 0.8.14 | Coverage report in `docs/jacoco/`; `./mvnw verify` fails if a `service` package drops below 80 % line coverage. |
 | Maven (wrapper) | Reproducible build without a local Maven install. |
 | Docker / Docker Compose | Multi-stage image (same for Render and local); `docker compose up` starts app + database with one command. |
 | GitHub Actions | `ci.yml`: build and tests on every push; `docs.yml`: documentation site. |
@@ -292,8 +292,8 @@ npm start          # dev server; `npm run build` fails on broken links
 ## REST API
 
 JSON API under `/api/v1` for the two branches of the aggregate (sites → daily logs → work
-entries → crew assignments; sites → incidents → corrective actions), plus reopen requests and
-the revision history. It calls the same services as the screens, so the same role rules apply
+entries → crew assignments; sites → incidents → corrective actions), plus reopen requests, the
+revision history, AI incident drafts and the compliance report. It calls the same services as the screens, so the same role rules apply
 (403 otherwise). Design and conventions:
 [Architecture — REST API](docs/architecture/overview.md#10-rest-api).
 
@@ -443,7 +443,7 @@ per role, AI with the real provider and the cap, jobs, configuration change and 
 ### Live URL
 
 **https://sitelog-aq2e.onrender.com** — Render free web service (Frankfurt) on a Supabase
-PostgreSQL database (session pooler, Frankfurt), first deployed in M3 week 9. Health check:
+PostgreSQL database (session pooler, Frankfurt). Health check:
 [`/actuator/health`](https://sitelog-aq2e.onrender.com/actuator/health). Sign in with the
 [demo accounts](#demo-accounts-and-permissions). If the page takes a while, the service is waking
 up (see Cold start below).
@@ -473,7 +473,7 @@ the account's preferred language.
 | Role | E-mail | Sites | What the account can do today |
 |---|---|---|---|
 | `ADMIN` | `admin@sitelog.test` | — | Create, edit and delete sites (and choose their manager); create, edit, deactivate and delete crews; create and edit users, activate / deactivate them, assign sites to a site manager. Reads everything. Does not write daily logs. |
-| `SITE_MANAGER` | `manager@sitelog.test` | `ZG-01`, `ZG-02` | **Only on ZG-01 and ZG-02:** create, edit and delete draft or reopened daily logs, work entries and crew rows; sign off logs; request a reopen; report incidents, edit them while reported, move `LOW` / `MEDIUM` incidents through review, sign-off and close, delete a reported incident without actions. Marks as done the corrective actions assigned to them. Reads every site. |
+| `SITE_MANAGER` | `manager@sitelog.test` | `ZG-01`, `ZG-02` | **Only on ZG-01 and ZG-02:** create daily logs, edit draft or reopened logs with their work entries and crew rows, delete a draft log; sign off logs; request a reopen; report incidents, edit them while reported, move `LOW` / `MEDIUM` incidents through review, sign-off and close, delete a reported incident without actions. Marks as done the corrective actions assigned to them. Reads every site. |
 | `SITE_MANAGER` | `manager.split@sitelog.test` | `ST-01` | The same on ST-01 only; a write on ZG-01 or ZG-02 answers 403 (shows the own-sites rule). |
 | `SAFETY_SUPERVISOR` | `supervisor@sitelog.test` | — (acts on every site) | Approves or rejects reopen requests (queue `/reopen-requests`); reviews, signs off and closes incidents of any severity (the only role for `HIGH` / `CRITICAL`) and edits them until sign-off; manages corrective actions. Receives the reopen and high-severity notifications. Reads everything. |
 | `INSPECTOR` | `inspector@sitelog.test` | — | Reads everything (including the revision history, the compliance report and the API); writes nothing. |
@@ -519,6 +519,8 @@ The site is live at https://ceciliagalvaoo.github.io/SiteLog/. It is deployed by
 │   ├── application.yml                 shared settings (HikariCP, ddl-auto=validate, Envers, actuator, springdoc, jobs)
 │   ├── application-dev.yml             local PostgreSQL from .env
 │   ├── application-prod.yml            Render + Supabase, all values from environment variables
+│   ├── application-ai.yml, application-stub.yml   AI provider (Anthropic Claude) / explicit stub
+│   ├── prompts/                        system prompt of the AI incident draft (incident-draft.st)
 │   ├── db/migration/                   Flyway migrations V1–V13 (schema, triggers, audit, seed, notifications, domain actions, AI drafts, report indexes, shedlock, overdue job)
 │   ├── templates/                      Thymeleaf screens, fragments/, error/
 │   ├── static/                         css/app.css, img/icons.svg, js/app.js
@@ -599,7 +601,7 @@ is cosmetic: the services refuse the same calls with 403.
 | 34 Sites – New site form | `site/form.html` | Error summary (Flash component) when the form has errors; the end date error is shown on *End date*. |
 | 35 Account – My profile (user menu open) | `user/profile.html` + `fragments/navbar :: userMenu` | Identity card shows e-mail and managed sites instead of *Last sign-in* (not stored). The e-mail is read-only: it is the login and only the Admin changes it. Language is the segmented control (English / Croatian) and applies at once. A *Change password* card is added below, with its own errors (current password wrong, too short, confirmation mismatch); passwords are never sent back to the browser. |
 | 36 Administration – Users list | `user/list.html` | *Role* and *Status* filter selects replaced by a text search (name or e-mail) and sortable *Name*, *E-mail* and *Status* columns. *Assigned sites* column omitted (one more query per row; the sites are on the user page); *Language* column added. Admin only. |
-| 37 Administration – User detail | `user/form.html` (edit) | Detail and edit are one page: header with name, role and status chips and *Deactivate user* / *Activate user* (not on the Admin's own account). *Recent activity* is omitted until the audit trail exists (Envers, M3). |
+| 37 Administration – User detail | `user/form.html` (edit) | Detail and edit are one page: header with name, role and status chips and *Deactivate user* / *Activate user* (not on the Admin's own account). *Recent activity* is omitted: the audit trail (Envers, `domain_action`) records daily logs, incidents and AI drafts, not changes to user accounts. |
 | 38–39 New user form (+ e-mail already used) | `user/form.html` | Same fields, summary and "Email is already used" on the field. *Assigned sites* is a separate card on the edit page, with checkboxes and its own POST, only for an active Site Manager (a site can never be left without a manager, so the whole assignment is checked at once). *Active* only when editing (a new user is active). The initial password needs at least 12 characters (the frame says 10), the password policy of the application. Own account: role and *Active* read-only. |
 | 40 Administration – Crews list | `crew/list.html` | Search, trade and status filters omitted: the list is short and Admin-only; *Edit* and *Delete* in each row. |
 | 41 Administration – New crew form | `crew/form.html` | *Trade* is a text field, not a select: `crew.trade` is free text in the model. Same template for *Edit crew*. |

@@ -12,7 +12,7 @@ reasoning behind the mapping is in [ADR-0001](../adr/0001-persistence-model.md).
 
 Entities in the code (`hr.algebra.sitelog.<feature>.domain`): `Site`, `Crew`, `AppUser`, `Role`,
 `DailyLog`, `WorkEntry`, `CrewAssignment`, `LogReopenRequest`, `Incident`, `CorrectiveAction`,
-`Notification`, `DomainAction` (`audit.domain`), `IncidentDraft` (`ai.domain`, M3 week 11), plus
+`Notification`, `DomainAction` (`audit.domain`), `IncidentDraft` (`ai.domain`), plus
 the Envers revision entity `AuditRevision` (`common.audit`). The AI request counter
 `ai_request_usage` is a table without entity (written by one SQL upsert).
 
@@ -276,7 +276,7 @@ no relation line to `DAILY_LOG` or `INCIDENT` because `entity_id` has no foreign
   `SIGNED_OFF` `daily_log` row the only accepted change is the reopen (`REOPENED`,
   `revision` + 1, content unchanged); `DELETE` fails. Details in
   [Database schema](./database.md#locked-daily-logs).
-- `DailyLog`, `WorkEntry` and `CrewAssignment` are `@Audited` (Envers, mapped in M2). Their
+- `DailyLog`, `WorkEntry` and `CrewAssignment` are `@Audited` (Envers). Their
   references to reference data (`Site`, `Crew`, `AppUser`) are
   `@Audited(targetAuditMode = NOT_AUDITED)`: the audit row keeps the foreign key value only.
 - An `IncidentDraft` never writes to `incident` by itself; an `Incident` is created only
@@ -323,16 +323,16 @@ evidence. The service checks first and answers with a flash message; the foreign
 ## Notifications
 
 `Notification` (V6) is an in-app message for one user, shown under the bell in the top bar
-until it is read (`read_at` set). M2 has the bell (unread counter and newest 10 unread), the
-list page and *mark as read* / *mark all as read* / *open*; only the recipient sees or reads it.
+until it is read (`read_at` set): the bell shows the unread counter and the newest 10 unread, the
+list page has *mark as read* / *mark all as read* / *open*; only the recipient sees or reads it.
 
-| Type | Created when | Recipients | Status |
+| Type | Created when | Recipients | Producer |
 |---|---|---|---|
-| `REOPEN_REQUESTED` | A site manager requests a reopen | Every active `SAFETY_SUPERVISOR` | M3 week 10 |
-| `HIGH_SEVERITY_INCIDENT` | An incident is reported as `HIGH` / `CRITICAL`, raised to it by an edit, or created from an accepted `HIGH` / `CRITICAL` AI draft | Every active `SAFETY_SUPERVISOR` | M3 week 10 (draft: week 11) |
-| `AI_DRAFT_CREATED` | A site manager's shift note became an AI draft | Every active `SAFETY_SUPERVISOR` | M3 week 11 (V10) |
-| `CORRECTIVE_ACTION_OVERDUE` | The nightly job marks an `OPEN` action past its due date as `OVERDUE` | Every active `SAFETY_SUPERVISOR` and the action's assignee if active (once, also when the assignee is a supervisor) | M4 week 13 |
-| `DAILY_LOG_UNSIGNED` | The morning job finds a log of an earlier day still `DRAFT` or `REOPENED` | The site's manager, if active; at most once per log and day | M4 week 13 |
+| `REOPEN_REQUESTED` | A site manager requests a reopen | Every active `SAFETY_SUPERVISOR` | `LogReopenService.request` |
+| `HIGH_SEVERITY_INCIDENT` | An incident is reported as `HIGH` / `CRITICAL`, raised to it by an edit, or created from an accepted `HIGH` / `CRITICAL` AI draft | Every active `SAFETY_SUPERVISOR` | `IncidentService.report`, `update`, `createSignedOffFromDraft` |
+| `AI_DRAFT_CREATED` | A site manager's shift note became an AI draft | Every active `SAFETY_SUPERVISOR` | `IncidentDraftService.createFromShiftNote` (type added in V10) |
+| `CORRECTIVE_ACTION_OVERDUE` | The nightly job marks an `OPEN` action past its due date as `OVERDUE` | Every active `SAFETY_SUPERVISOR` and the action's assignee if active (once, also when the assignee is a supervisor) | `CorrectiveActionOverdueService.markOverdue` (job) |
+| `DAILY_LOG_UNSIGNED` | The morning job finds a log of an earlier day still `DRAFT` or `REOPENED` | The site's manager, if active; at most once per log and day | `UnsignedDailyLogReminderService.remind` (job) |
 
 **Decision (2026-11-08): store a message key and arguments, not finished text.** The title is
 the key `notification.type.<TYPE>`, the body is `body_key` + `body_args` (V7), and both are
@@ -375,9 +375,9 @@ DAILY_LOG_AUDIT (proposed)
 - Cons: the service must write each row (risk of missing a field); more code and tests; values
   stored as text.
 
-**Decision (2026-10-31): (a) Hibernate Envers**, recorded in ADR-0003. The Envers mapping is in
-place since M2 (`@Audited` on the aggregate, revision entity `AuditRevision` with
-`AuditRevisionListener`); the reopen workflow and the before/after history page since M3 week 10.
+**Decision (2026-10-31): (a) Hibernate Envers**, recorded in ADR-0003: `@Audited` on the
+aggregate, revision entity `AuditRevision` with `AuditRevisionListener`, and the before/after
+history page `/daily-logs/{id}/history` built from the revisions.
 
 - Reopen edits touch the children (`WorkEntry`, `CrewAssignment`), including deletions. Envers
   records inserts, updates and deletes on every `@Audited` entity without per-field service code,
@@ -389,19 +389,18 @@ place since M2 (`@Audited` on the aggregate, revision entity `AuditRevision` wit
   append-only ([Database schema](./database.md#audit-tables-envers)).
 - The audit works in three layers: `LOG_REOPEN_REQUEST` (why and who decided), the domain
   aspect writing `DOMAIN_ACTION` (which action happened, by whom, with which outcome) and Envers
-  (what changed in the data). All three are implemented since M3 week 10
+  (what changed in the data)
   ([Architecture — AR1](./overview.md#11-ar1-audited-reopen)).
 
 ## Roles and capabilities
 
-Confirmed on 2026-11-24. Capabilities of each role; the AI draft is implemented in M3 week 11,
-the compliance report in M4 week 12.
+Confirmed on 2026-11-24. Capabilities of each role.
 
 | Role | Can | Cannot |
 |---|---|---|
 | `ADMIN` | Manage sites, crews and users (users are only deactivated, never deleted). Read everything. | Write daily logs, reopen requests, incidents or corrective actions. |
-| `SITE_MANAGER` | On the sites they manage: create, edit and delete daily logs, work entries and crew rows; sign off a log; request a reopen (with reason); report incidents; edit an own-site incident while `REPORTED`; start review, sign off and close `LOW` / `MEDIUM` incidents of the own site; delete a `REPORTED` incident without corrective actions; write shift notes for the AI draft (M3 week 11). Mark as done a corrective action assigned to them. Read every site. | Edit a signed-off log; approve or reject a reopen; move a `HIGH` / `CRITICAL` incident through the workflow or lower its severity; manage corrective actions; accept AI drafts. |
-| `SAFETY_SUPERVISOR` | On every site: approve or reject reopen requests (own queue); start review, sign off and close incidents of any severity (only role for `HIGH` / `CRITICAL`); edit incidents while `REPORTED` or `UNDER_REVIEW`, including lowering a `HIGH` / `CRITICAL` severity; create, edit, assign, mark as done and delete corrective actions; review and accept AI drafts (M3 week 11). Read everything. | Manage users, sites and crews; write daily logs; report incidents. |
+| `SITE_MANAGER` | On the sites they manage: create, edit and delete daily logs, work entries and crew rows; sign off a log; request a reopen (with reason); report incidents; edit an own-site incident while `REPORTED`; start review, sign off and close `LOW` / `MEDIUM` incidents of the own site; delete a `REPORTED` incident without corrective actions; write shift notes for the AI draft. Mark as done a corrective action assigned to them. Read every site. | Edit a signed-off log; approve or reject a reopen; move a `HIGH` / `CRITICAL` incident through the workflow or lower its severity; manage corrective actions; accept AI drafts. |
+| `SAFETY_SUPERVISOR` | On every site: approve or reject reopen requests (own queue); start review, sign off and close incidents of any severity (only role for `HIGH` / `CRITICAL`); edit incidents while `REPORTED` or `UNDER_REVIEW`, including lowering a `HIGH` / `CRITICAL` severity; create, edit, assign, mark as done and delete corrective actions; review and accept AI drafts. Read everything. | Manage users, sites and crews; write daily logs; report incidents. |
 | `INSPECTOR` | Read logs, incidents, revision history; view the compliance report. | Any write operation. |
 
 Authorization is enforced on service methods (`@PreAuthorize`), and the Thymeleaf security
@@ -411,7 +410,7 @@ the rule, for the screens and the REST API alike. How the checks are wired:
 
 ### Permissions
 
-Confirmed on 2026-11-24 (state after M3 week 10). "Own site" means `site.manager_id` is the
+Confirmed on 2026-11-24. "Own site" means `site.manager_id` is the
 signed-in user (checked by `SiteAccess` and `IncidentAccess`). **Read** = list and detail pages,
 the `GET` endpoints of the API and the read methods of the services, which require only a
 signed-in user.
@@ -421,7 +420,7 @@ signed-in user.
 | Read sites, daily logs, work entries, crew rows, crews, incidents, corrective actions, reopen requests of a log, revision history | yes | yes, every site | yes | yes |
 | Create, edit, delete a site; choose its manager | yes | no | no | no |
 | Create, edit, deactivate, delete a crew | yes | no | no | no |
-| Create, edit, delete a daily log (draft or reopened); open the *New daily log* form | no | own sites only | no | no |
+| Create a daily log (*New daily log* form); edit a draft or reopened log; delete a draft log | no | own sites only | no | no |
 | Add, edit, remove work entries and crew rows | no | own sites only | no | no |
 | Sign off a daily log | no | own sites only | no | no |
 | Request a reopen | no | own sites only | no | no |
@@ -486,8 +485,8 @@ Confirmed on 2026-11-24 (AR2). Implemented in `IncidentService` and `CorrectiveA
 
 ### AI incident drafts
 
-Implemented in M3 week 11 (`IncidentDraftService`, `IncidentDraftReviewService`;
-[ADR-0002](../adr/0002-ai-integration.md)).
+Classes: `IncidentDraftService`, `IncidentDraftReviewService`
+([ADR-0002](../adr/0002-ai-integration.md)).
 
 | Rule | Where it is checked |
 |---|---|
@@ -501,8 +500,8 @@ Implemented in M3 week 11 (`IncidentDraftService`, `IncidentDraftReviewService`;
 
 ### Compliance report (AR3)
 
-Implemented in M4 week 12 (`ComplianceReportService`, `CompliancePeriod`,
-`ComplianceReportRepository`; [Architecture — AR3](./overview.md#16-ar3-compliance-report)).
+Classes: `ComplianceReportService`, `CompliancePeriod`,
+`ComplianceReportRepository` ([Architecture — AR3](./overview.md#16-ar3-compliance-report)).
 The report only reads; every rule below is a counting rule.
 
 | Rule | Where it is applied |
@@ -520,8 +519,8 @@ The report only reads; every rule below is a counting rule.
 
 ### Scheduled jobs
 
-Implemented in M4 week 13 ([ADR-0004](../adr/0004-scheduling-lock.md),
-[Architecture — Scheduled jobs](./overview.md#17-scheduled-jobs)). Times are in the sites' time
+See [ADR-0004](../adr/0004-scheduling-lock.md) and
+[Architecture — Scheduled jobs](./overview.md#17-scheduled-jobs). Times are in the sites' time
 zone (`Europe/Zagreb`). Both jobs run under a ShedLock lock, so only one instance runs each of
 them.
 
@@ -544,9 +543,9 @@ them.
 | An inactive user cannot sign in. The login page shows the same message as for a wrong password, so it does not reveal which e-mails exist. | `AppUserPrincipal.isEnabled()` → Spring Security's authentication provider. |
 | Users are never deleted, only deactivated: daily logs, incidents and audit rows point to them (confirmed 2026-11-24). | `UserService` has no delete operation. |
 | An admin cannot deactivate their own account or change their own role. | `UserService.update` / `setActive`. |
-| Deactivating a user or changing the role ends the user's open sessions; the next request goes to `/login?expired` (API: 401). | `UserSessionExpirer.expireAfterCommit` (after the commit), `SessionRegistry` in `SecurityConfig` (M3 week 11). |
+| Deactivating a user or changing the role ends the user's open sessions; the next request goes to `/login?expired` (API: 401). | `UserSessionExpirer.expireAfterCommit` (after the commit), `SessionRegistry` in `SecurityConfig`. |
 | Every site has exactly one manager, an active `SITE_MANAGER`. A site leaves a manager only by being assigned to another one, so a user who still manages sites keeps the `SITE_MANAGER` role. | `UserService.assignSites` and `update`, `SiteService`; `site.manager_id NOT NULL`. |
-| Password: at least 12 characters and at most 72 bytes (BCrypt uses only the first 72 bytes). A change needs the current password and a matching confirmation, and must differ from the current one. Stored only as a BCrypt hash. | `PasswordPolicy` (service, also for the future API), `@PasswordLength` on the forms (one message per field). |
+| Password: at least 12 characters and at most 72 bytes (BCrypt uses only the first 72 bytes). A change needs the current password and a matching confirmation, and must differ from the current one. Stored only as a BCrypt hash. | `PasswordPolicy` (service), `@PasswordLength` on the forms (one message per field). |
 | The preferred language (`en` / `hr`) becomes the UI language at login. | `PreferredLanguageLoginSuccessHandler` (`lang` cookie). |
 
 ## State machines
@@ -606,7 +605,9 @@ stateDiagram-v2
     end note
 ```
 
-How an accepted AI draft enters this workflow is defined with the AI feature (M3 week 11).
+An accepted AI draft does not go through these steps: the supervisor's signature creates the
+incident directly as `SIGNED_OFF`, with the same AR2 field rules
+(`IncidentService.createSignedOffFromDraft`, see [Incident draft](#incident-draft-ai-output)).
 
 ### Corrective action
 

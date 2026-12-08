@@ -4,7 +4,7 @@ sidebar_position: 2
 description: Why the SiteLog high-fidelity prototype looks and behaves the way it does — layout, palette, components, WCAG AA contrast check, Croatian labels, mobile, role-based layout and what changed from the wireframes.
 ---
 
-# Design rationale (M2)
+# Design rationale
 
 The high-fidelity prototype and component set were reviewed against the assignment, the
 [domain model](./architecture/domain-model.md) and the Flyway migrations. The prototype was made
@@ -16,7 +16,7 @@ top of the prototype is listed in [From prototype to implementation](#from-proto
 - **Figma prototype (presentation mode, starts at Flow 1 – Sites):**
   [open the prototype](https://www.figma.com/proto/OdFchbgQXPWVLw115Wc3iz/SiteLog?node-id=49-74&p=f&scaling=min-zoom&content-scaling=fixed&page-id=9%3A3&starting-point-node-id=49%3A74)
 - **Figma file:** [SiteLog](https://www.figma.com/design/OdFchbgQXPWVLw115Wc3iz/SiteLog) — one file,
-  three pages: `Wireframes` (low-fi, M1), `Components`, `Screens`
+  three pages: `Wireframes` (low-fi), `Components`, `Screens`
 - **Component set (Figma):** [Components page](https://www.figma.com/design/OdFchbgQXPWVLw115Wc3iz/SiteLog?node-id=9-2) ·
   **Screens (Figma):** [Screens page](https://www.figma.com/design/OdFchbgQXPWVLw115Wc3iz/SiteLog?node-id=9-3)
 - **Export:** [`docs/prototype.pdf`](./prototype.pdf) — 46 pages, one screen per page in
@@ -116,7 +116,7 @@ Croatian label widens the button instead of overflowing it. Icons are fixed-size
 | 04 Status chips | Chip | 12 colour variants (neutral, teal, green, amber, blue, yellow, orange, red, cyan, grey, lavender, purple) | `chip` |
 | 04 Status chips | Chip families | Daily log status, Incident status, Corrective action status, Severity, User status, User role, Site status, Assisted report status | `chip` (`status(family, value)`) |
 | 05 Feedback | Flash message | success / info / error, dismissible | `flash` |
-| 06 Crew assignment row | Cell, row, crew group | cell: input / select; row with remove "×"; group with column labels and "+ Add another crew" | daily log form (M2-09), built from `input` + `button` |
+| 06 Crew assignment row | Cell, row, crew group | cell: input / select; row with remove "×"; group with column labels and "+ Add another crew" | daily log form (`fragments/crew-row`), built from `input` + `button` |
 | 07 Toggles and modal | Toggle | on / off (user and crew Active) | `toggle` |
 | 07 Toggles and modal | Modal | one instance (corrective action); its error state is drawn on the screens (pp. 7 and 21) | `modal` |
 | Screens | Sidebar navigation, user menu, notification bell and panel | used on every desktop screen | `navbar`, `notifications` |
@@ -194,7 +194,7 @@ action" → "Datum završetka korektivne radnje"). The component set is built fo
 crew-row columns have a minimum width rather than a fixed one. No text is placed in fixed-width
 boxes, so the CSS uses `min-width`, wrapping and flex/grid instead of fixed widths.
 
-**M4 i18n audit.** Every screen was captured with Playwright at 390 and 1440 px in both languages,
+**i18n audit.** Every screen was captured with Playwright at 390 and 1440 px in both languages,
 with an automatic check for horizontal page scroll and for buttons, chips, tabs, table headers and
 labels whose text is wider than their box: no overflow in either language. One deviation from the
 prototype came out of it: in the mobile daily-log card the status chip sat in a fixed column next to
@@ -264,7 +264,7 @@ work entry.") live under `*.form.error.*`.
 
 ## What changed from the wireframes
 
-| Wireframes (M1, rev. 3) | High fidelity (M2) | Reason |
+| Wireframes (low-fi, rev. 3) | High fidelity | Reason |
 |---|---|---|
 | Greyscale boxes, one frame per screen with a "frame variant" bar | Every state is its own frame (46 exported pages) | States must be exportable and clickable; the bar hid Draft, Reopened and the modal error |
 | Sidebar listed the wireframe screens 01–09 | Real app navigation, Admin group, user menu with EN / HR and Log out | Navigation becomes the implemented layout |
@@ -303,7 +303,7 @@ changed the details that matter on a site tablet:
 
 ## From prototype to implementation
 
-Design and model evolved together. The M2 review compared every frame with the migrations and
+Design and model evolved together. The high-fidelity review compared every frame with the migrations and
 corrected the prototype in Figma (login without password recovery, site fields, site cards without
 a progress figure, daily log timeline and weather values, profile fields, AI panel, compliance
 caption), so the screens and the model now describe the same system. The influence also went the
@@ -327,7 +327,7 @@ other way:
 | Reopened log | Crew rows become inline inputs with *Save changes* | The usual *Edit log* form and per-row controls | One form = one optimistic-lock version and one audited revision |
 | Daily log *Activity* card | Created / Signed off / Reopen requested / approved | *Reopen requests* card + a separate *Revision history* page (Envers before / after) | The full audit trail (AR1) needs more room than a side card |
 | Incident list | KPI strip, search, site filter | Status and severity filters; KPIs in the compliance report | AR2 questions: what is open, what is serious |
-| Change password | My profile shows the account fields | A *Change password* section is added to the profile (M3) | Users created by the Admin must replace their initial password |
+| Change password | My profile shows the account fields | A *Change password* section is added to the profile | Users created by the Admin must replace their initial password |
 | Contrast | Labels and placeholders pass since revision 2; page leads, card subtitles and eyebrows still use light greys (2.8–4.1:1) | All secondary text uses `#54625D` (5.8–6.4:1) or `#5D6B67` (≥ 5.07:1) | WCAG AA — see [contrast check](#accessibility-wcag-aa-contrast-check) |
 | Date and time inputs | Drawn as text fields with `dd/mm/yyyy` / `--:--` and an icon | Native `type="date"` / `type="time"`: the browser shows the format and picker of the user's locale | Right keyboard and picker on phones; the value is sent as ISO and bound to `LocalDate` / `LocalTime` |
 | Type size | 10–12 px body text at 1440 | 14 px base, 12 px minimum | Readability on site tablets |
@@ -337,10 +337,10 @@ These rows are repeated, per screen, in the Figma frame → template table in th
 
 ## Screen index
 
-PDF page → prototype frame → planned Thymeleaf template. The final mapping, with the implementation notes
+PDF page → prototype frame → Thymeleaf template. The full mapping, with the implementation notes
 per screen, is the Figma frame → template table in the README.
 
-| Page | Frame | Planned template |
+| Page | Frame | Template |
 |---|---|---|
 | 1 | Access – Login | `auth/login.html` |
 | 2–3 | Daily logs – New daily log form, validation errors | `dailylog/form.html` |
@@ -402,7 +402,7 @@ GET form, so a report can be bookmarked and the pager and segments keep the peri
 | 33 Site detail – compliance (p. 34) | `report/compliance.html` (`GET /sites/{id}/compliance`) | Same breadcrumbs, `ST-01 · Safety intelligence` eyebrow, tab bar with *Compliance* current and filter without *Site*. The tab counts of the frame ("Daily logs 18", "Incidents 3") are not repeated here: they would cost one more query per page. The Daily logs card shows the site's figures without the per-site table (it would be one row). The export carries `siteId`. |
 | — Invalid period (no frame) | `report/compliance.html` | "To must be on or after From" / "The period can be at most one year (366 days)" on the date field (`aria-invalid`, `aria-describedby`) and an error summary (*Check the period*) below the filter; no figures and no export while the period is invalid. |
 | — Empty period (no frame) | `report/compliance.html` | Each card keeps its place and says why it is empty: "No incidents in this period.", "No action closed yet" with "–" instead of a percentage, "No site was active in this period.", "No corrective actions match this filter." |
-| — 390 px (no frame) | `report/compliance.html` + `app.css` (M4-01 block) | Filter fields and *Apply filters* in one column, KPI cards stacked, the daily log figures in a 2 × 2 grid, segments in a 2 × 2 grid, both tables as stacked cards (`table--stack`). No horizontal scroll at 390 px (checked in Chromium). |
+| — 390 px (no frame) | `report/compliance.html` + `app.css` (compliance report block) | Filter fields and *Apply filters* in one column, KPI cards stacked, the daily log figures in a 2 × 2 grid, segments in a 2 × 2 grid, both tables as stacked cards (`table--stack`). No horizontal scroll at 390 px (checked in Chromium). |
 
 Contrast of the new pairs (WCAG AA): active segment white on `#167059` 6.01:1, inactive segment
 `#54625D` on `#FBFBFB` 6.2:1; alert figures (overdue, days without log) `#991B1B` on white 8.3:1;

@@ -10,7 +10,6 @@ description: How the two daily jobs run at most once per trigger when more than 
 
 - **Status:** Accepted
 - **Decision date:** 2026-12-07
-- **Milestone:** M4
 
 ## Context
 

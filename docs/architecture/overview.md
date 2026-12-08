@@ -38,12 +38,12 @@ flowchart TB
     pages -.-|"documents, not part of the runtime"| sitelog
 ```
 
-| Element | Status |
+| Element | Details |
 |---|---|
-| Four roles | Implemented (M3 week 9): form login with the users of `app_user`, one role each ([section 8](#8-security)). |
-| Supabase PostgreSQL | Chosen in M1 ([ADR-0001](../adr/0001-persistence-model.md)); `prod` profile, deployed in M3 week 9 ([section 9](#9-deployment)). |
-| Anthropic API | Chosen in M1; AI feature implemented in M3 week 11 ([ADR-0002](../adr/0002-ai-integration.md), [section 15](#15-ai-incident-drafts)). Called only when profile `ai` is active; otherwise the stub answers. |
-| GitHub Pages | Implemented: `docs.yml` publishes this site. It is not the application deployment. |
+| Four roles | Form login with the users of `app_user`, one role each ([section 8](#8-security)). |
+| Supabase PostgreSQL | Production database, reached by the `prod` profile through the session pooler ([ADR-0001](../adr/0001-persistence-model.md), [section 9](#9-deployment)). |
+| Anthropic API | Called only when profile `ai` is active; otherwise the stub answers ([ADR-0002](../adr/0002-ai-integration.md), [section 15](#15-ai-incident-drafts)). |
+| GitHub Pages | `docs.yml` publishes this site. It is not the application deployment. |
 
 ## 2. Containers
 
@@ -77,12 +77,12 @@ flowchart LR
     ci -.->|"builds and tests the same code<br/>(Testcontainers, profile stub)"| app
 ```
 
-| Container | Technology | Status |
+| Container | Technology | Details |
 |---|---|---|
-| SiteLog application | Spring Boot 4.1 jar in a Docker image on Render | Multi-stage `Dockerfile` and `render.yaml` implemented (M3 week 9); runs locally with `docker compose up`. Deployed on Render (https://sitelog-aq2e.onrender.com) in M3 week 9. |
-| Database | PostgreSQL 17 — `postgres:17-alpine` locally and in tests, Supabase 17.11 in production | Local + tests implemented (M1). Domain schema: implemented, migrations `V2`–`V13` ([Database schema](./database.md)). Supabase: connection settings in `application-prod.yml`, deployed in M3 week 9 (session pooler). |
-| AI provider | Anthropic Claude through Spring AI 2.x | M3. |
-| CI | GitHub Actions `ci.yml` (`./mvnw verify`), `docs.yml` (this site) | Implemented (M1). |
+| SiteLog application | Spring Boot 4.1 jar in a Docker image on Render | Multi-stage `Dockerfile` and `render.yaml`; runs locally with `docker compose up`. Deployed at https://sitelog-aq2e.onrender.com. |
+| Database | PostgreSQL 17 — `postgres:17-alpine` locally and in tests, Supabase 17.11 in production | Schema from Flyway migrations `V1`–`V13` ([Database schema](./database.md)). Production: connection settings in `application-prod.yml` (session pooler). |
+| AI provider | Anthropic Claude through Spring AI 2.0.3 | Profile `ai` only (`AnthropicIncidentDraftExtractor`); production runs `prod,ai` ([section 15](#15-ai-incident-drafts)). |
+| CI | GitHub Actions `ci.yml` (`./mvnw verify`), `docs.yml` (this site) | Every push; tests use Testcontainers and the stub. |
 
 ## 3. Components (inside the application)
 
@@ -157,26 +157,26 @@ flowchart TB
     jobs -->|"UnsignedDailyLogReminderService"| dl_service
 ```
 
-| Package | Contents today | Status |
+| Package | Contents | See also |
 |---|---|---|
-| `config` | `SecurityConfig` (filter chain: URL rules, form login, logout, BCrypt encoder, per-path 401/403 handlers), `MethodSecurityConfig` (`@EnableMethodSecurity`), `AuditConfig` (`@EnableAspectJAutoProxy(proxyTargetClass = true)`: Spring Boot 4 has no AOP auto-configuration without its AspectJ starter; `aspectjweaver` already comes with Spring Data JPA), `WebConfig` (`CookieLocaleResolver` + `LocaleChangeInterceptor`). | M2 (locale); M3 week 9 (security); M3 week 10 (`AuditConfig`, API handlers). |
-| `common.domain` | `BaseEntity`: identity key, equality by id. | M2. |
-| `common.exception` | `DomainException` (message key + arguments) and its subclasses `NotFoundException`, `InvalidFieldException`, `InvalidTransitionException`, `LogLockedException`, `DeletionNotAllowedException`, `MissingSeverityFieldsException` (AR2: the list of missing fields). | M2; `MissingSeverityFieldsException` M3 week 10. |
-| `common.validation` | `@Chronological` class-level constraint (end not before start) and its validator. | M2. |
-| `common.audit` | Envers revision entity `AuditRevision` (`revinfo`) and `AuditRevisionListener` (stores the user's email, or `system`). | M2 (mapped and writing revisions). |
-| `common.time` | `TimeConfig`: one `Clock` bean in `sitelog.time-zone` (Europe/Zagreb). | M2. |
-| `common.web` | `WebExceptionHandler`, `LayoutModelAdvice` (the two `@ControllerAdvice`s, section 7), `Flash` (flash message keys), `SafeRedirects` (back to the referer only if it is a local path), `Pages` (caps page size and whitelists sort fields). | M2; `LayoutModelAdvice` skips REST handlers since M3 week 10. |
-| `user` | `domain`: `AppUser`, `Role`, `RoleName`. `security`: `AppUserDetailsService` (login lookup), `AppUserPrincipal` (the user kept in the session), `PreferredLanguageLoginSuccessHandler`, `UserSessionExpirer` (ends a user's sessions after deactivation or a role change, M3 week 11). `service`: `UserService` (administration, profile, password change), `PasswordPolicy`, `CurrentUserProvider` with `SecurityContextCurrentUserProvider`. `web`: `LoginController`, `ProfileController`, `UserAdminController` (`/admin/users`), forms with `@PasswordLength`. | M2 (entities); M3 week 9 (login, administration, profile). |
-| `site` | CRUD screens, `Active` / `Finished` filter computed in the query, delete rule; `service.SiteAccess`, the `@siteAccess` bean of the own-site rule ([section 8](#8-security)). | M2; `SiteAccess` M3 week 9. |
-| `crew` | CRUD screens, delete only if unused, otherwise deactivate. | M2. |
-| `dailylog` | Aggregate `DailyLog → WorkEntry → CrewAssignment`: nested form, separate work entry and crew row pages, detail with lock notice, sign-off, delete. Reopen: `LogReopenService` (request, approve, reject, supervisor queue), `LogReopenController` (modals on the log detail, `/reopen-requests` queue, `/daily-logs/{id}/history`), `DailyLogHistoryService` (Envers `AuditReader`, before/after per field). | M2 (CRUD, sign-off, lock); M3 week 10 (reopen, history). |
-| `incident` | `Incident`, `CorrectiveAction`, enums, repositories; `IncidentStatsService` (open incident counter in the sidebar); `IncidentService` (report, edit, start review, sign-off, close, delete), `CorrectiveActionService`, `IncidentAccess` (`@incidentAccess` bean of the record-level rules), `IncidentRules` (AR2 field check, version check); `IncidentController`, `CorrectiveActionController` and their forms. | M2 (entities); M3 week 10 (workflow and screens). |
-| `notification` | `Notification` entity, bell data, list page, *mark as read*, *mark all as read*, *open*; `NotificationPublisher` (creates notifications as message key + arguments); `MessageArgsConverter` (`body_args` column). | M2 (reading); M3 week 10 (producers, [section 14](#14-notifications)). |
-| `audit` | `aspect`: `@AuditedAction`, `DomainActionAspect`. `domain`: `DomainAction`, `DomainActionType`, `ActionOutcome`, `AuditedEntityType`. `service`: `DomainActionRecorder` (writes the row), `DomainActionService` (timeline of one record). | M3 week 10 ([section 13](#13-domain-action-aspect)). |
-| `api` | One package for the REST API, split by resource: `api.site`, `api.dailylog`, `api.incident`, `api.reopen`, `api.ai`, `api.report` (controllers, request and response records; `api.ai` holds `IncidentDraftApiController`, `api.report` holds `ComplianceReportApiController`); `api.common` (`ApiPaging`, `PageResponse`); `api.error` (`ApiExceptionHandler`, `ApiRouteExceptionHandler` for unknown `/api/**` paths and wrong methods, `FieldViolation`); `api.security` (`CsrfTokenController`, `ApiSecurityHandlers`: 401/403 and expired session as ProblemDetail); `api.docs` (`OpenApiConfig`, example bodies). | M3 week 10 ([section 10](#10-rest-api)); `api.ai` M3 week 11; `api.report` M4 week 12. |
-| `ai` | `domain`: `IncidentDraft` (entity of `incident_draft`), `IncidentDraftStatus`, `ManualInputReason`, `CrewNamesConverter`. `service`: port `IncidentDraftExtractor` with `IncidentDraftProposal` / `ProposedCategory`, `IncidentDraftProposalValidator`, `IncidentDraftService` (create from shift note, read, list, usage), `IncidentDraftReviewService` (update, reject, accept), `AiRequestCap`. `adapter`: `AnthropicIncidentDraftExtractor` (`ai`), `StubIncidentDraftExtractor` (`!ai`). `repository`: `IncidentDraftRepository` (`FOR UPDATE` for the review), `AiRequestUsageRepository` (`JdbcClient` upsert). `config`: `AiConfig`, `AiProperties`. `web`: `AssistedReportingController` (`/assisted-reporting`), `ShiftNoteForm`, `DraftReviewForm`. | M3 week 11 ([section 15](#15-ai-incident-drafts)). |
-| `report` | Compliance report per site and period (AR3). `repository`: `ComplianceReportRepository` (aggregate JPQL queries with constructor expressions) and its records `SiteLogCounts`, `IncidentCount`, `CorrectiveActionCounts`, `ComplianceActionRow`, `ReportSiteOption`. `service`: `ComplianceReportService`, `CompliancePeriod` (defaults, limits, working days), `InvalidReportPeriodException`, `ActionFilter` and the view records (`ComplianceReport`, `LogCompliance`, `SiteLogCompliance`, `IncidentSummary`, `ActionSummary`, `CategoryCount`, `ComplianceActionItem`, `ReportSite`). `web`: `ComplianceReportController`, `ComplianceFilterForm`. | M4 week 12 ([section 16](#16-ar3-compliance-report)). |
-| `job` | `OverdueCorrectiveActionsJob`, `UnsignedDailyLogsJob` (`@Scheduled` + `@SchedulerLock`, only decide when and under which lock), `JobRunLog` (one `job_run` line per run). `job.config`: `SchedulingConfig` (`@EnableScheduling` behind `sitelog.jobs.enabled`), `SchedulerLockConfig` (`@EnableSchedulerLock`, `JdbcTemplateLockProvider` with database time). The work is in two system services: `incident.service.CorrectiveActionOverdueService` and `dailylog.service.UnsignedDailyLogReminderService`. | M4 week 13 ([section 17](#17-scheduled-jobs), [ADR-0004](../adr/0004-scheduling-lock.md)). |
+| `config` | `SecurityConfig` (filter chain: URL rules, form login, logout, BCrypt encoder, per-path 401/403 handlers), `MethodSecurityConfig` (`@EnableMethodSecurity`), `AuditConfig` (`@EnableAspectJAutoProxy(proxyTargetClass = true)`: Spring Boot 4 has no AOP auto-configuration without its AspectJ starter; `aspectjweaver` already comes with Spring Data JPA), `WebConfig` (`CookieLocaleResolver` + `LocaleChangeInterceptor`). | [Section 8](#8-security), [section 18](#18-internationalisation). |
+| `common.domain` | `BaseEntity`: identity key, equality by id. | — |
+| `common.exception` | `DomainException` (message key + arguments) and its subclasses `NotFoundException`, `InvalidFieldException`, `InvalidTransitionException`, `LogLockedException`, `DeletionNotAllowedException`, `MissingSeverityFieldsException` (AR2: the list of missing fields). | [Section 7](#7-cross-cutting-concerns). |
+| `common.validation` | `@Chronological` class-level constraint (end not before start) and its validator. | — |
+| `common.audit` | Envers revision entity `AuditRevision` (`revinfo`) and `AuditRevisionListener` (stores the user's email, or `system`). | [ADR-0003](../adr/0003-reopen-audit-trail.md). |
+| `common.time` | `TimeConfig`: one `Clock` bean in `sitelog.time-zone` (Europe/Zagreb). | — |
+| `common.web` | `WebExceptionHandler`, `LayoutModelAdvice` (the two `@ControllerAdvice`s, section 7), `Flash` (flash message keys), `SafeRedirects` (back to the referer only if it is a local path), `Pages` (caps page size and whitelists sort fields). `LayoutModelAdvice` skips REST handlers. | [Section 7](#7-cross-cutting-concerns). |
+| `user` | `domain`: `AppUser`, `Role`, `RoleName`. `security`: `AppUserDetailsService` (login lookup), `AppUserPrincipal` (the user kept in the session), `PreferredLanguageLoginSuccessHandler`, `UserSessionExpirer` (ends a user's sessions after deactivation or a role change). `service`: `UserService` (administration, profile, password change), `PasswordPolicy`, `CurrentUserProvider` with `SecurityContextCurrentUserProvider`. `web`: `LoginController`, `ProfileController`, `UserAdminController` (`/admin/users`), forms with `@PasswordLength`. | [Section 8](#8-security). |
+| `site` | CRUD screens, `Active` / `Finished` filter computed in the query, delete rule; `service.SiteAccess`, the `@siteAccess` bean of the own-site rule. | [Section 8](#8-security). |
+| `crew` | CRUD screens, delete only if unused, otherwise deactivate. | — |
+| `dailylog` | Aggregate `DailyLog → WorkEntry → CrewAssignment`: nested form, separate work entry and crew row pages, detail with lock notice, sign-off, delete. Reopen: `LogReopenService` (request, approve, reject, supervisor queue), `LogReopenController` (modals on the log detail, `/reopen-requests` queue, `/daily-logs/{id}/history`), `DailyLogHistoryService` (Envers `AuditReader`, before/after per field). | [Section 11](#11-ar1-audited-reopen). |
+| `incident` | `Incident`, `CorrectiveAction`, enums, repositories; `IncidentStatsService` (open incident counter in the sidebar); `IncidentService` (report, edit, start review, sign-off, close, delete), `CorrectiveActionService`, `IncidentAccess` (`@incidentAccess` bean of the record-level rules), `IncidentRules` (AR2 field check, version check); `IncidentController`, `CorrectiveActionController` and their forms. | [Section 12](#12-ar2-incident-severity-workflow). |
+| `notification` | `Notification` entity, bell data, list page, *mark as read*, *mark all as read*, *open*; `NotificationPublisher` (creates notifications as message key + arguments); `MessageArgsConverter` (`body_args` column). | [Section 14](#14-notifications). |
+| `audit` | `aspect`: `@AuditedAction`, `DomainActionAspect`. `domain`: `DomainAction`, `DomainActionType`, `ActionOutcome`, `AuditedEntityType`. `service`: `DomainActionRecorder` (writes the row), `DomainActionService` (timeline of one record). | [Section 13](#13-domain-action-aspect). |
+| `api` | One package for the REST API, split by resource: `api.site`, `api.dailylog`, `api.incident`, `api.reopen`, `api.ai`, `api.report` (controllers, request and response records; `api.ai` holds `IncidentDraftApiController`, `api.report` holds `ComplianceReportApiController`); `api.common` (`ApiPaging`, `PageResponse`); `api.error` (`ApiExceptionHandler`, `ApiRouteExceptionHandler` for unknown `/api/**` paths and wrong methods, `FieldViolation`); `api.security` (`CsrfTokenController`, `ApiSecurityHandlers`: 401/403 and expired session as ProblemDetail); `api.docs` (`OpenApiConfig`, example bodies). | [Section 10](#10-rest-api). |
+| `ai` | `domain`: `IncidentDraft` (entity of `incident_draft`), `IncidentDraftStatus`, `ManualInputReason`, `CrewNamesConverter`. `service`: port `IncidentDraftExtractor` with `IncidentDraftProposal` / `ProposedCategory`, `IncidentDraftProposalValidator`, `IncidentDraftService` (create from shift note, read, list, usage), `IncidentDraftReviewService` (update, reject, accept), `AiRequestCap`. `adapter`: `AnthropicIncidentDraftExtractor` (`ai`), `StubIncidentDraftExtractor` (`!ai`). `repository`: `IncidentDraftRepository` (`FOR UPDATE` for the review), `AiRequestUsageRepository` (`JdbcClient` upsert). `config`: `AiConfig`, `AiProperties`. `web`: `AssistedReportingController` (`/assisted-reporting`), `ShiftNoteForm`, `DraftReviewForm`. | [Section 15](#15-ai-incident-drafts), [ADR-0002](../adr/0002-ai-integration.md). |
+| `report` | Compliance report per site and period (AR3). `repository`: `ComplianceReportRepository` (aggregate JPQL queries with constructor expressions) and its records `SiteLogCounts`, `IncidentCount`, `CorrectiveActionCounts`, `ComplianceActionRow`, `ReportSiteOption`. `service`: `ComplianceReportService`, `CompliancePeriod` (defaults, limits, working days), `InvalidReportPeriodException`, `ActionFilter` and the view records (`ComplianceReport`, `LogCompliance`, `SiteLogCompliance`, `IncidentSummary`, `ActionSummary`, `CategoryCount`, `ComplianceActionItem`, `ReportSite`). `web`: `ComplianceReportController`, `ComplianceFilterForm`. | [Section 16](#16-ar3-compliance-report). |
+| `job` | `OverdueCorrectiveActionsJob`, `UnsignedDailyLogsJob` (`@Scheduled` + `@SchedulerLock`, only decide when and under which lock), `JobRunLog` (one `job_run` line per run). `job.config`: `SchedulingConfig` (`@EnableScheduling` behind `sitelog.jobs.enabled`), `SchedulerLockConfig` (`@EnableSchedulerLock`, `JdbcTemplateLockProvider` with database time). The work is in two system services: `incident.service.CorrectiveActionOverdueService` and `dailylog.service.UnsignedDailyLogReminderService`. | [Section 17](#17-scheduled-jobs), [ADR-0004](../adr/0004-scheduling-lock.md). |
 
 ## 4. Layering rules
 
@@ -184,7 +184,7 @@ flowchart TB
 |---|---|---|---|
 | `web` | `@Controller`, form objects (`DailyLogForm`, `WorkEntryForm`, ...; Bean Validation annotations), view names | its own and other features' `service` (for example the crew options of the daily log form) | contain business rules; touch repositories; open transactions; put entities in a form backing object |
 | `api` | `@RestController` under `/api/v1/...`, request/response **records**, mappers entity → record | its feature's `service` | return entities; contain business rules |
-| `service` | `@Service` classes: business rules, state transitions, transactions (class-level `@Transactional(readOnly = true)`, `@Transactional` on writes), authorization (`@PreAuthorize`); **commands** in (`DailyLogCommand`, ...) and **view records** out (`DailyLogDetails`, `SiteListItem`, ...) | own `repository`, other features' `repository` for existence checks of the delete rules, other features' `service`, the AI port (M3) | depend on `web`/`api` types (HTTP, `Model`, `RedirectAttributes`); return entities to controllers |
+| `service` | `@Service` classes: business rules, state transitions, transactions (class-level `@Transactional(readOnly = true)`, `@Transactional` on writes), authorization (`@PreAuthorize`); **commands** in (`DailyLogCommand`, ...) and **view records** out (`DailyLogDetails`, `SiteListItem`, ...) | own `repository`, other features' `repository` for existence checks of the delete rules, other features' `service`, the AI port | depend on `web`/`api` types (HTTP, `Model`, `RedirectAttributes`); return entities to controllers |
 | `repository` | Spring Data JPA interfaces; JPQL with fetch joins / `@EntityGraph`; record projections for reports | — | contain business decisions |
 | `domain` | JPA entities, enums, domain exceptions; invariants that depend only on the entity's own state | — | depend on Spring MVC or on other layers |
 
@@ -204,7 +204,7 @@ Rules applied everywhere:
   not found, 409 conflict / locked log / stale version / workflow step, 422 business rule;
   [section 10](#10-rest-api)); 429 when the daily AI request cap is used up
   (`AiRequestLimitExceededException`, [section 15](#15-ai-incident-drafts)).
-- **Schema only through Flyway**; Hibernate validates (`ddl-auto=validate`). Implemented.
+- **Schema only through Flyway**; Hibernate validates (`ddl-auto=validate`).
 
 ## 5. Profiles
 
@@ -212,13 +212,13 @@ Profiles are combined: one **datasource** profile plus one **AI** profile
 (for example `dev,stub`, `prod,ai`). No profile has default credentials; secrets come from the
 environment.
 
-| Profile | Datasource | AI adapter | Secrets come from | Status |
+| Profile | Datasource | AI adapter | Secrets come from | Notes |
 |---|---|---|---|---|
-| `dev` | PostgreSQL 17 from `docker-compose.yml`; pool settings shared from `application.yml` (5 by default) | — (combine with `stub` or `ai`) | git-ignored `.env` (template `.env.example`), read by Docker Compose and by Spring (`spring.config.import`) | Implemented (M1). |
-| Tests | Testcontainers `postgres:17-alpine`, connection injected by `@ServiceConnection` | stub (no `ai` profile) | none (container credentials are generated) | Implemented (M1), without a named profile. |
-| `stub` | — | `StubIncidentDraftExtractor`: deterministic keyword rules, no network; `application-stub.yml` only sets `spring.ai.model.chat: none`, which is already the default | none | M3 week 11. Optional: the stub runs in every profile combination without `ai`. |
-| `ai` | — | `AnthropicIncidentDraftExtractor` via Spring AI 2.0.3; model, `max-tokens`, timeout, retries, effort from environment variables (`application-ai.yml`) | `ANTHROPIC_API_KEY`, no default: **with `ai` and no key the application does not start** | M3 week 11. Never used by tests or CI. |
-| `prod` | Supabase through the Supavisor pooler, session mode, `sslmode=require`; Flyway migrates on startup | stub with `prod`; Claude with `prod,ai` | Render environment variables `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` (optional `DB_POOL_SIZE`); `ANTHROPIC_API_KEY` and the optional `AI_*` variables for `prod,ai` | M3 week 9; AI variables M3 week 11 ([deployment](../operations/deployment.md#ai-provider-anthropic)). |
+| `dev` | PostgreSQL 17 from `docker-compose.yml`; pool settings shared from `application.yml` (5 by default) | — (combine with `stub` or `ai`) | git-ignored `.env` (template `.env.example`), read by Docker Compose and by Spring (`spring.config.import`) | Activated explicitly (`-Dspring-boot.run.profiles=dev`). |
+| Tests | Testcontainers `postgres:17-alpine`, connection injected by `@ServiceConnection` | stub (no `ai` profile) | none (container credentials are generated) | No named profile. |
+| `stub` | — | `StubIncidentDraftExtractor`: deterministic keyword rules, no network; `application-stub.yml` only sets `spring.ai.model.chat: none`, which is already the default | none | Optional: the stub runs in every profile combination without `ai`. |
+| `ai` | — | `AnthropicIncidentDraftExtractor` via Spring AI 2.0.3; model, `max-tokens`, timeout, retries, effort from environment variables (`application-ai.yml`) | `ANTHROPIC_API_KEY`, no default: **with `ai` and no key the application does not start** | Never used by tests or CI. |
+| `prod` | Supabase through the Supavisor pooler, session mode, `sslmode=require`; Flyway migrates on startup | stub with `prod`; Claude with `prod,ai` | Render environment variables `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` (optional `DB_POOL_SIZE`); `ANTHROPIC_API_KEY` and the optional `AI_*` variables for `prod,ai` | Production runs `prod,ai` ([deployment](../operations/deployment.md#ai-provider-anthropic)). |
 
 Exactly one `IncidentDraftExtractor` bean exists in every combination: the Anthropic adapter is
 `@Profile("ai")`, the stub `@Profile("!ai")`. Without `ai` the Spring AI Anthropic
@@ -251,7 +251,7 @@ sequenceDiagram
         S->>R: load Site, check date not in the future and no log exists for (site, date)
         R->>DB: SELECT
         S->>R: save(new DailyLog, status DRAFT)
-        R->>DB: INSERT daily_log (and daily_log_aud + revinfo via Envers)
+        R->>DB: INSERT daily_log (and daily_log_aud and revinfo via Envers)
         Note over S,DB: commit: flush, UNIQUE (site_id, log_date) checked, connection returned
         S-->>C: id of the new log (no entity leaves the service)
         C-->>M: 302 redirect to /sites/42, flash "Daily log saved"
@@ -275,8 +275,8 @@ sequenceDiagram
   response record; a validation error answers 400 and a domain error its `ProblemDetail`
   status, instead of a re-rendered form or a flash message.
 
-Status: screens, service and Envers implemented (M2); `@PreAuthorize` with real roles
-implemented (M3 week 9); the REST variant implemented (M3 week 10, `DailyLogApiController`).
+Classes: `DailyLogController` (screen), `DailyLogApiController` (REST), `DailyLogService`
+(rules and `@PreAuthorize`).
 
 ### 6.2 Signing off a daily log, and two users at the same time
 
@@ -334,12 +334,12 @@ sequenceDiagram
   reopened are read back from the Envers revisions ([section 11](#11-ar1-audited-reopen),
   [ADR-0003](../adr/0003-reopen-audit-trail.md)).
 
-Status: implemented in M2 for sign-off and child edits — version check in the service
-(`DailyLogRules.requireVersion`), `OPTIMISTIC_FORCE_INCREMENT` (`findForChildUpdateById`),
-triggers, 409 page. The stale-version and lock cases are tested against PostgreSQL in `DailyLogAggregateFlowTests`
-(`childChangeBumpsTheLogVersionAndAStaleVersionIsRefused`, `signOffLocksTheLogAndItsChildren`).
-The reopen workflow is implemented (M3 week 10); `ConcurrentDecisionTests` (M3 week 11) signs
-off and decides reopen requests from two threads at the same time.
+Where it lives: version check in the service (`DailyLogRules.requireVersion`),
+`OPTIMISTIC_FORCE_INCREMENT` (`findForChildUpdateById`), triggers, 409 page. The stale-version
+and lock cases are tested against PostgreSQL in `DailyLogAggregateFlowTests`
+(`childChangeBumpsTheLogVersionAndAStaleVersionIsRefused`, `signOffLocksTheLogAndItsChildren`);
+`ConcurrentDecisionTests` signs off and decides reopen requests from two threads at the same
+time, and edits work entries and crew rows of the same log concurrently.
 
 ### 6.3 Shift note → AI draft → supervisor review
 
@@ -370,16 +370,16 @@ The AI never writes an `Incident`: only the supervisor's accept creates one. Det
 
 ## 7. Cross-cutting concerns
 
-| Concern | Design | Status |
+| Concern | Design | Details |
 |---|---|---|
-| **Security** | Form login with users from the database (BCrypt), four roles. URL rules in the `SecurityFilterChain` (public: health check, login, static assets); business authorization with `@PreAuthorize` on service methods, including ownership checks (a site manager only edits logs of the sites they manage). The Thymeleaf security dialect hides actions; it does not replace the service check. REST API secured with the same rules (same session, same CSRF protection). Deactivating a user or changing the role ends the user's open sessions (`SessionRegistry` + `UserSessionExpirer`). | **Implemented**: screens in M3 week 9 ([section 8](#8-security)); REST API in M3 week 10 ([section 10](#10-rest-api)); session expiry in M3 week 11. |
-| **Auditing** | Three layers: `LogReopenRequest` records **why** and who requested/decided; the domain aspect `DomainActionAspect` records **which action** (sign-off, reopen, incident and corrective action changes), by whom and with which outcome in `domain_action`; Hibernate Envers records **what changed** (before/after per revision) on `DailyLog`, `WorkEntry`, `CrewAssignment`. See [ADR-0003](../adr/0003-reopen-audit-trail.md). | Envers **implemented in M2** (`@Audited` on the three entities, `revinfo` with the user, append-only tables V5). Reopen workflow, aspect (append-only `domain_action`, V7) and the before/after history page: **implemented in M3 week 10** ([sections 11](#11-ar1-audited-reopen) and [13](#13-domain-action-aspect)). |
-| **Concurrency** | `@Version` on `DailyLog` and `Incident`; `OPTIMISTIC_FORCE_INCREMENT` when a child changes (work entry, crew row, corrective action); `SELECT ... FOR UPDATE` on a reopen request and on an AI draft while it is decided; atomic upsert for the AI request counter; conflict → 409 (section 6.2). | Implemented in M2 for the daily log; M3 week 10 for incidents, corrective actions and reopen decisions; M3 week 11 for AI drafts. `ConcurrentDecisionTests` runs concurrent reopen decisions and sign-offs in parallel threads against PostgreSQL. |
-| **i18n** | All UI text from `messages.properties` (en) and `messages_hr.properties` (hr); `fallback-to-system-locale: false`, so an unsupported language falls back to English. `WebConfig`: `?lang=hr` is read by a `LocaleChangeInterceptor` and stored in the `lang` cookie by a `CookieLocaleResolver` (default English, one year); an invalid value is ignored. Flash messages and domain errors are message keys, translated when the page renders. | **Implemented in M2** for every existing screen, validation and error page. The user's `preferred_language` is applied at login (M3 week 9). Audited in M4 week 13 ([section 18](#18-internationalisation)). |
-| **Error handling** | Domain exceptions thrown by services; `ApiExceptionHandler` (`@RestControllerAdvice`) → `ProblemDetail` for `/api/**`; screens get flash errors or an error page. No stack traces or internal messages in responses (`include-stacktrace: never`, `include-message: never` outside `dev`). | Screens **implemented in M2** (see below); REST `ProblemDetail` **implemented in M3 week 10** ([section 10](#10-rest-api)). |
-| **Scheduling** | Two daily `@Scheduled` jobs (overdue corrective actions, unsigned log reminder), protected against double execution by ShedLock ([ADR-0004](../adr/0004-scheduling-lock.md)). Each job calls a service method, which holds the transaction. The overdue job is what moves a corrective action from `OPEN` to `OVERDUE`. | **Implemented in M4 week 13** ([section 17](#17-scheduled-jobs)). |
-| **Transactions** | `@Transactional` on services only (`readOnly = true` for queries); `open-in-view=false`. | Implemented (M1/M2). |
-| **Health** | `/actuator/health` public, used by Docker and the Render health check; no details exposed. | Implemented (M1). |
+| **Security** | Form login with users from the database (BCrypt), four roles. URL rules in the `SecurityFilterChain` (public: health check, login, static assets); business authorization with `@PreAuthorize` on service methods, including ownership checks (a site manager only edits logs of the sites they manage). The Thymeleaf security dialect hides actions; it does not replace the service check. REST API secured with the same rules (same session, same CSRF protection). Deactivating a user or changing the role ends the user's open sessions (`SessionRegistry` + `UserSessionExpirer`). | [Section 8](#8-security); REST API in [section 10](#10-rest-api). |
+| **Auditing** | Three layers: `LogReopenRequest` records **why** and who requested/decided; the domain aspect `DomainActionAspect` records **which action** (sign-off, reopen, incident and corrective action changes), by whom and with which outcome in `domain_action`; Hibernate Envers records **what changed** (before/after per revision) on `DailyLog`, `WorkEntry`, `CrewAssignment`. See [ADR-0003](../adr/0003-reopen-audit-trail.md). | `@Audited` on the three entities, `revinfo` with the user, append-only tables (V5); append-only `domain_action` (V7); before/after history page `/daily-logs/{id}/history` ([sections 11](#11-ar1-audited-reopen) and [13](#13-domain-action-aspect)). |
+| **Concurrency** | `@Version` on `DailyLog` and `Incident`; `OPTIMISTIC_FORCE_INCREMENT` when a child changes (work entry, crew row, corrective action); `SELECT ... FOR UPDATE` on a reopen request and on an AI draft while it is decided; atomic upsert for the AI request counter; conflict → 409 (section 6.2). | `ConcurrentDecisionTests` runs concurrent sign-offs, reopen decisions and child edits in parallel threads against PostgreSQL. |
+| **i18n** | All UI text from `messages.properties` (en) and `messages_hr.properties` (hr); `fallback-to-system-locale: false`, so an unsupported language falls back to English. `WebConfig`: `?lang=hr` is read by a `LocaleChangeInterceptor` and stored in the `lang` cookie by a `CookieLocaleResolver` (default English, one year); an invalid value is ignored. Flash messages and domain errors are message keys, translated when the page renders. | Every screen, validation message, error page, notification and REST error. The user's `preferred_language` is applied at login. Checked by two audit tests ([section 18](#18-internationalisation)). |
+| **Error handling** | Domain exceptions thrown by services; `ApiExceptionHandler` (`@RestControllerAdvice`) → `ProblemDetail` for `/api/**`; screens get flash errors or an error page. No stack traces or internal messages in responses (`include-stacktrace: never`, `include-message: never` outside `dev`). | Screens: controller advices below; REST: [section 10](#10-rest-api). |
+| **Scheduling** | Two daily `@Scheduled` jobs (overdue corrective actions, unsigned log reminder), protected against double execution by ShedLock ([ADR-0004](../adr/0004-scheduling-lock.md)). Each job calls a service method, which holds the transaction. The overdue job is what moves a corrective action from `OPEN` to `OVERDUE`. | [Section 17](#17-scheduled-jobs). |
+| **Transactions** | `@Transactional` on services only (`readOnly = true` for queries); `open-in-view=false`. | Short transactions, so a pool of 5 connections is enough (README, *HikariCP configuration*). |
+| **Health** | `/actuator/health` public, used by Docker and the Render health check; no details exposed. | Also checks the database connection. |
 
 ### Controller advices (screens)
 
@@ -399,8 +399,7 @@ translated text only, never a stack trace or exception message.
 
 ## 8. Security
 
-Implemented in M3 week 9; the REST API (M3 week 10) goes through the same chain and the same
-service rules. Two layers, each with its own job: the **filter chain** decides who
+The REST API goes through the same chain and the same service rules. Two layers, each with its own job: the **filter chain** decides who
 may reach a URL at all, **method security** on the services decides who may perform an
 operation. The services are the rule; the URL rules and the hidden buttons are additional.
 
@@ -458,7 +457,7 @@ flowchart LR
 | AI draft: read, list, own daily usage | `isAuthenticated()` |
 | Profile, preferred language, password change | `isAuthenticated()` |
 
-- **Why on the services:** the REST API (M3 week 10) and any future caller go through the same methods,
+- **Why on the services:** the REST API and any future caller go through the same methods,
   so one rule protects screens and API. A refused call throws `AccessDeniedException` before the
   method body and before the transaction opens.
 - **`IncidentAccess`** (`incident.service`, bean name `incidentAccess`) does the same for incidents:
@@ -521,8 +520,7 @@ sequenceDiagram
 
 ## 9. Deployment
 
-Deployment setup and first deployment on Render (https://sitelog-aq2e.onrender.com) in M3 week 9. Full
-procedure, environment variables, redeploy and the wake-up steps before a demo:
+Deployed on Render at https://sitelog-aq2e.onrender.com. Full procedure, environment variables, redeploy and the wake-up steps before a demo:
 [Deployment (Render + Supabase)](../operations/deployment.md).
 
 ```mermaid
@@ -549,7 +547,7 @@ flowchart LR
 
 ## 10. REST API
 
-Implemented in M3 week 10, package `hr.algebra.sitelog.api`. The API is a second entry point to
+Package `hr.algebra.sitelog.api`. The API is a second entry point to
 the **same services** as the screens: the controllers map JSON records to the service commands
 and the service view records back to response records. No entity leaves the service, no rule
 lives in a controller, and `@PreAuthorize` protects both entry points with one set of rules.
@@ -674,8 +672,8 @@ signed-in users, and the `HIGH` incident flow below.
 
 ## 11. AR1: audited reopen
 
-Implemented in M3 week 10 (`LogReopenService`, `LogReopenController`, `ReopenApiController`,
-`DailyLogHistoryService`). Rules in [Domain model — Reopen requests](./domain-model.md#reopen-requests).
+Classes: `LogReopenService`, `LogReopenController`, `ReopenApiController`,
+`DailyLogHistoryService`. Rules in [Domain model — Reopen requests](./domain-model.md#reopen-requests).
 
 ```mermaid
 sequenceDiagram
@@ -697,7 +695,7 @@ sequenceDiagram
     S->>DB: UPDATE daily_log SET status = REOPENED, revision = revision + 1 (version + 1)
     DB->>DB: V3 trigger: the one change allowed on a SIGNED_OFF row
     S->>DB: UPDATE request APPROVED, approved_by, decided_at, decision_note
-    Note over S,DB: commit; Envers writes daily_log_aud + revinfo with the supervisor
+    Note over S,DB: commit, then Envers writes daily_log_aud and revinfo with the supervisor
     X->>DB: INSERT domain_action LOG_REOPEN_APPROVED, SUCCESS
     M->>S: edits (DailyLogService, audited by Envers), then sign-off again
 ```
@@ -726,9 +724,9 @@ checked; rejection needs a reason and keeps the log signed off; only one pending
 
 ## 12. AR2: incident severity workflow
 
-Implemented in M3 week 10 (`IncidentService`, `CorrectiveActionService`, `IncidentAccess`,
+Classes: `IncidentService`, `CorrectiveActionService`, `IncidentAccess`,
 `IncidentRules`; screens `incident/*`, `correctiveaction/form`; API `IncidentApiController`,
-`CorrectiveActionApiController`). State machine and rules in
+`CorrectiveActionApiController`. State machine and rules in
 [Domain model — Incidents and corrective actions](./domain-model.md#incidents-and-corrective-actions).
 
 | Check | Where |
@@ -752,7 +750,7 @@ action done → 200; close → 200.
 
 **What the aspect intercepts:** every Spring bean method annotated with `@AuditedAction`
 (pointcut `@annotation(hr.algebra.sitelog.audit.aspect.AuditedAction)`, an `@Around` advice in
-`DomainActionAspect`). Today these 18 service methods:
+`DomainActionAspect`). These 18 service methods:
 
 | Area | Methods (`DomainActionType`) |
 |---|---|
@@ -806,7 +804,7 @@ PostgreSQL.
 
 ## 14. Notifications
 
-`NotificationPublisher` (M3 week 10) creates notifications for other services; it has no
+`NotificationPublisher` creates notifications for other services; it has no
 `@PreAuthorize` (the caller's rule already decided that the event may happen, and the scheduled
 jobs have no signed-in user) and joins the caller's transaction, so a rolled-back change sends
 nothing.
@@ -826,7 +824,7 @@ reader's language. Only the recipient can see or mark it as read.
 
 ## 15. AI incident drafts
 
-Implemented in M3 week 11, package `hr.algebra.sitelog.ai` (+ `api.ai`). Decision and rejected
+Package `hr.algebra.sitelog.ai` (+ `api.ai`). Decision and rejected
 alternatives: [ADR-0002](../adr/0002-ai-integration.md); evaluation with the real model:
 [AI evaluation](../ai-evaluation.md).
 
@@ -912,7 +910,7 @@ Tests (stub or fake extractor only): `IncidentDraftProposalValidatorTests`,
 
 ## 16. AR3: compliance report
 
-Implemented in M4 week 12, packages `hr.algebra.sitelog.report` and `api.report`.
+Packages `hr.algebra.sitelog.report` and `api.report`.
 
 ### What it shows
 
@@ -994,7 +992,7 @@ Tests: `ComplianceReportRepositoryTests`, `ComplianceReportServiceTests`,
 
 ## 17. Scheduled jobs
 
-Implemented in M4 week 13, package `hr.algebra.sitelog.job` and two system services. Decision
+Package `hr.algebra.sitelog.job` and two system services. Decision
 and rejected alternatives: [ADR-0004](../adr/0004-scheduling-lock.md).
 
 ### The two jobs

@@ -23,7 +23,7 @@ whitespace-only text and no `CHECK` still uses `btrim`); V10 through the AI revi
 job tests (`ScheduledJobsIntegrationTests`, `CorrectiveActionRepositoryTests`), which write the new
 `domain_action` value.
 The JPA entities and the Envers mappings are checked by Hibernate against this schema at startup
-(`ddl-auto=validate`). `incident_draft` is mapped by the `IncidentDraft` entity since M3 week 11;
+(`ddl-auto=validate`). `incident_draft` is mapped by the `IncidentDraft` entity;
 `ai_request_usage` has no entity on purpose (one atomic upsert through `JdbcClient`, see below).
 
 Related pages: [domain model](./domain-model.md) (entities, roles, state machines),
@@ -628,7 +628,7 @@ still fails. For daily logs, only the transitions out of `SIGNED_OFF` are restri
 
 V3, V6 and V7 wrote "not blank" as `btrim(x) <> ''`. `btrim` with one argument removes only the
 space character, so a value of tabs or line breaks (`E'\t\n'`) passed the check, while the
-application (`@NotBlank`, `String.isBlank`) treats it as blank. Found by a test in M3 week 11;
+application (`@NotBlank`, `String.isBlank`) treats it as blank. Found by a test;
 fixed by a new migration (V3, V6 and V7 stay as committed).
 
 The rule is now a regular expression: `x ~ '\S'` is true when the text contains at least one

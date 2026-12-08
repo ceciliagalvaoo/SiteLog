@@ -3,7 +3,7 @@ title: Wireframes
 sidebar_position: 1
 ---
 
-# Low-fidelity wireframes (M1)
+# Low-fidelity wireframes
 
 ## Purpose
 
@@ -15,7 +15,7 @@ stays on information architecture and workflow rather than colours.
 
 They were produced **first**, before the high-fidelity screens, the component set and any
 Thymeleaf template, as required by the assignment (prototype before implementation).
-The high-fidelity phase (M2) builds on these frames in the same Figma file, on separate pages
+The high-fidelity prototype builds on these frames in the same Figma file, on separate pages
 (`Wireframes` / `Components` / `Screens`).
 
 - **Figma file:** [SiteLog on Figma](https://www.figma.com/design/OdFchbgQXPWVLw115Wc3iz/SiteLog?node-id=0-1)
@@ -59,7 +59,7 @@ wireframe screens (01–09); the hi-fi sidebar becomes the app navigation (open 
 
 ## Review against the brief
 
-All nine planned screens exist, are greyscale (no colour, no images) and use real labels. The
+All nine screens exist, are greyscale (no colour, no images) and use real labels. The
 labels were checked field by field against the [domain model](../architecture/domain-model.md). Rev. 1 and rev. 2 had ten
 mismatches (D1–D10); rev. 3 follows the model on all of them.
 
@@ -89,7 +89,7 @@ divergences above.
 
 | # | Open point | Rev. 2 | Rev. 3 | Evidence (rev. 3) |
 |---|---|---|---|---|
-| 1 | Frame width 1440 px (plus 390 px list and form in hi-fi) | Resolved (desktop) | **Resolved** (desktop) | All pages 1440 px; 390 px versions are an M2 task. |
+| 1 | Frame width 1440 px (plus 390 px list and form in hi-fi) | Resolved (desktop) | **Resolved** (desktop) | All pages 1440 px; the 390 px versions are drawn in the high-fidelity prototype. |
 | 2 | Reopen-reason modal (required reason, validation error) and pending-request state (AR1) | Open | **Open** | Still only named in the variant bar of p. 5 (Request modal, Modal error, Reopen request pending). |
 | 3 | Draft and Reopened states of the daily log detail | Open | **Open** | Named in the variant bar of p. 5, not drawn. |
 | 4 | High / Critical incident fields (AR2) | Open | **Open** | Variant "High severity" named on p. 7, not drawn; the base form is now correct (D9). |
@@ -107,7 +107,7 @@ came as an extra page or frame.
 
 - **Model alignment (D1–D5, D7–D10):** every field and status listed in the table above now
   follows the domain model. The daily log form gained the nested crew assignments, which is the
-  layout change that matters most for the M2 form (LO4).
+  layout change that matters most for the daily log form (LO4).
 - 02 Sites list: Code / Name / Address columns; 03 Site detail: KPI cards reworked (no compliance
   score, no workers on site).
 - 05 Daily log detail: header shows signed by / at and revision; work entries render crew rows;
@@ -118,14 +118,17 @@ came as an extra page or frame.
   07 High severity, 08 After analysis) are still tabs inside one frame; only the default state
   is in the export.
 
-### Assessment for M1
+### Assessment of rev. 3
 
 The low-fi set now covers the structure, navigation and data of all nine screens without model
 mismatches, which is what the wireframe stage has to fix. The missing states are named in each
-frame's variant bar, so the structure is known; drawing them is carried over to the hi-fi screens
-in M2, where each state is drawn as a separate top-level frame.
+frame's variant bar, so the structure is known; drawing them is carried over to the hi-fi screens,
+where each state is drawn as a separate top-level frame.
 
-### Carried over to the high-fidelity phase (M2)
+### Carried over to the high-fidelity phase
+
+Every item below is handled in the high-fidelity prototype; see
+[Design rationale — What changed from the wireframes](../design-rationale.md#what-changed-from-the-wireframes).
 
 1. Daily log detail in Draft, Reopened and Reopen request pending, plus the reopen modal and its
    validation error (open points 2–3, AR1).

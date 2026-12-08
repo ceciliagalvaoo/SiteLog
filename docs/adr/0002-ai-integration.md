@@ -10,7 +10,6 @@ description: How a free-text shift note becomes an incident draft — a port wit
 
 - **Status:** Accepted
 - **Decision date:** 2026-11-29
-- **Milestone:** M3 (port, adapters, review flow, REST endpoint)
 
 ## Context
 

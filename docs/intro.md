@@ -43,12 +43,12 @@ feature) · JUnit 6, Mockito, Testcontainers · Docker Compose · GitHub Actions
 Hosting: **Render** (application) + **Supabase** (managed PostgreSQL). This documentation
 site is published separately on GitHub Pages.
 
-## Live instance and progress
+## Live instance
 
 The application runs at [sitelog-aq2e.onrender.com](https://sitelog-aq2e.onrender.com)
 (Render + Supabase, free plans: the first request after a pause can take 1–3 minutes, see
 [Deployment — Cold start and pausing](./operations/deployment.md#cold-start-and-pausing)).
-Demo accounts per role, how to run it locally and the progress per milestone are in the
+Demo accounts per role, how to run it locally and the milestone status table are in the
 [`README.md`](https://github.com/ceciliagalvaoo/SiteLog#readme).
 
 ## Where to go next

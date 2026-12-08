@@ -139,7 +139,7 @@ configuration*); only the maximum pool size is adjustable here, with `DB_POOL_SI
 | `AI_MODEL`, `AI_MAX_TOKENS`, `AI_TIMEOUT`, `AI_MAX_RETRIES`, `AI_EFFORT`, `AI_NATIVE_STRUCTURED_OUTPUT` | see [AI provider](#ai-provider-anthropic) | Optional; only read with the `ai` profile. |
 | `SITELOG_JOBS_ENABLED`, `JOB_OVERDUE_ACTIONS_CRON`, `JOB_UNSIGNED_LOGS_CRON`, `JOB_UNSIGNED_LOGS_LOOKBACK_DAYS` | see [Scheduled jobs](#scheduled-jobs) | Optional; the defaults are the production values. |
 
-## First deployment
+## Setting up from scratch
 
 ### 1. Supabase: the database
 

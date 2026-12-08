@@ -131,8 +131,8 @@ and recorded as a new run.
 | Run | Date | Model (`AI_MODEL`) | `AI_EFFORT` | Native structured output | Prompt version (commit) | Environment | Run by |
 |---|---|---|---|---|---|---|---|
 | 1 | 2026-12-01 | `claude-haiku-5-5` | `low` | `true` | v1 (`incident-draft.st` at commit `46f5533`) | local `dev,ai` (screen `/assisted-reporting`) | Cecília Galvão |
-| 2 | 2026-12-03 | `claude-haiku-5-5` | `low` | `true` | v2 ([Prompt v2](#prompt-v2-run-2), committed in week 12) | local `dev,ai` (screen `/assisted-reporting`) | Cecília Galvão |
-| 3 | 2026-12-03 | `claude-haiku-5-5` | `low` | `true` | v3 ([Prompt v3](#prompt-v3-run-3), committed in week 12) | local `dev,ai` (screen `/assisted-reporting`) | Cecília Galvão |
+| 2 | 2026-12-03 | `claude-haiku-5-5` | `low` | `true` | v2 ([Prompt v2](#prompt-v2-run-2), committed 2026-12-03) | local `dev,ai` (screen `/assisted-reporting`) | Cecília Galvão |
+| 3 | 2026-12-03 | `claude-haiku-5-5` | `low` | `true` | v3 ([Prompt v3](#prompt-v3-run-3), committed 2026-12-03) | local `dev,ai` (screen `/assisted-reporting`) | Cecília Galvão |
 
 ## Summary
 

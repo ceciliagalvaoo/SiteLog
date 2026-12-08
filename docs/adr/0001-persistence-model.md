@@ -10,7 +10,6 @@ description: PostgreSQL with Flyway, aggregate boundaries, CrewAssignment as an 
 
 - **Status:** Accepted
 - **Date:** 2026-10-31
-- **Milestone:** M1
 
 ## Context
 
@@ -76,15 +75,15 @@ The entities and relations are described in the [domain model](../architecture/d
 
 | Alternative | Why rejected |
 |---|---|
-| **H2 (in-memory) for development or tests** | Different SQL dialect and behaviour (triggers, `timestamptz`, constraint errors). The log-locking guarantee will rely on a PostgreSQL trigger, which H2 cannot run. The assignment also deducts points for H2 in the graded version. Testcontainers gives a real PostgreSQL in tests at the cost of a few seconds. |
+| **H2 (in-memory) for development or tests** | Different SQL dialect and behaviour (triggers, `timestamptz`, constraint errors). The log-locking guarantee relies on PostgreSQL triggers, which H2 cannot run. The assignment also deducts points for H2 in the graded version. Testcontainers gives a real PostgreSQL in tests at the cost of a few seconds. |
 | **`ddl-auto=update` / `create`** | Schema changes become implicit and unreviewable, there is no history, and it cannot create triggers or partial indexes. Deducted by the assignment. |
 | **Liquibase** | Same capability for this project, but changelogs in XML/YAML add an abstraction over SQL. Plain SQL migrations are easier to review and to explain, and PostgreSQL-specific features (triggers, `EXPLAIN`-driven indexes) are written directly. The migrations are the exact SQL that runs, so each one can be read line by line in a review or at the defence, and the immutability triggers (PL/pgSQL) need raw SQL anyway — in Liquibase they would end up in `<sql>` blocks, losing the benefit of the abstraction. Database portability, Liquibase's main advantage, is not a goal: the project targets PostgreSQL only. |
-| **MySQL** | Allowed, but Supabase (chosen host) is PostgreSQL, and PostgreSQL triggers and `EXPLAIN ANALYZE` output are what the locking and performance work will use. |
+| **MySQL** | Allowed, but Supabase (chosen host) is PostgreSQL, and PostgreSQL triggers and `EXPLAIN ANALYZE` output are what the locking and performance work use. |
 | **`@ManyToMany` between `WorkEntry` and `Crew`** | A join table managed by `@ManyToMany` cannot hold `hoursWorked`, `workerCount`, `task`. |
 | **Composite key (`@EmbeddedId` / `@IdClass`) for `CrewAssignment`** | Works, but needs an embeddable key class with `equals`/`hashCode`, `@MapsId`, and makes REST URLs and form binding clumsier. A surrogate `id` plus `UNIQUE (work_entry_id, crew_id)` gives the same integrity: the database still rejects the same crew twice on one work entry. The surrogate key keeps `equals`/`hashCode` simple, gives each assignment a stable identifier for REST (`/crew-assignments/{id}`) and for the nested form rows, and lets a row change its crew without changing its identity. |
 | **`EAGER` fetching (or the JPA default for `@ManyToOne`)** | Loads associations on every query even when unused and causes N+1 queries in lists (each log loads its site, each assignment its crew). Explicit fetch joins make the cost visible per use case. |
 | **Pessimistic locking (`SELECT … FOR UPDATE`)** | Holds database locks while a user edits a form, and does not fit a web form workflow spread across requests. Conflicts are rare (one manager per site), so detecting them with `@Version` is enough. |
-| **Neon or Render PostgreSQL in production** | Render's free PostgreSQL expires after 30 days, which does not survive from M3 to a defence in January/February. Neon would also work; Supabase was preferred for its built-in SQL editor and table viewer (useful to show the audit tables and trigger effects during the demo), its connection pooler (Supavisor, session mode — reachable over IPv4 from Render), and a free tier without an expiry date. The accepted cost is that an idle free project pauses (see Consequences). |
+| **Neon or Render PostgreSQL in production** | Render's free PostgreSQL expires after 30 days, which does not survive from the first deployment to a defence in January/February. Neon would also work; Supabase was preferred for its built-in SQL editor and table viewer (useful to show the audit tables and trigger effects during the demo), its connection pooler (Supavisor, session mode — reachable over IPv4 from Render), and a free tier without an expiry date. The accepted cost is that an idle free project pauses (see Consequences). |
 
 ## Consequences accepted
 
@@ -93,7 +92,7 @@ The entities and relations are described in the [domain model](../architecture/d
 - **More repository code.** Each screen that needs children has a dedicated query with a
   fetch join or entity graph. Forgetting one shows up as a `LazyInitializationException`
   (open-in-view is off) or as extra queries; the N+1 on the daily log list is documented in
-  `docs/performance.md` (milestone M4).
+  [`docs/performance.md`](../performance.md).
 - **Conflicts reach the user.** With optimistic locking, the second of two concurrent saves
   fails with 409 and the user must reload. This is intended: a silent overwrite of a log
   that is about to become a legal record is worse.
@@ -108,10 +107,10 @@ The entities and relations are described in the [domain model](../architecture/d
   `UPDATE daily_log SET version = version + 1 WHERE id = ? AND version = ?` (or the same on
   `incident`) at flush, even when the root's own fields did not change. This is the cost of
   detecting concurrent child edits on the root; a service method that forgets the lock mode
-  loses that protection, so the concurrency test (M4) covers a child edit.
+  loses that protection, so the concurrency tests (`ConcurrentDecisionTests`) cover a child edit.
 - **Immutability after sign-off needs more than this ADR.** `@Version` prevents lost updates
   but not edits to a signed-off log; that is enforced by the service and by database triggers
-  (advanced requirement 1, milestone M2). The triggers cover `daily_log` **and** its children:
+  (advanced requirement 1). The triggers cover `daily_log` **and** its children:
   `INSERT`, `UPDATE` and `DELETE` on `work_entry` and `crew_assignment` are rejected when the
   parent `daily_log.status` is `SIGNED_OFF` (the trigger looks up the parent log through
   `daily_log_id`, or through `work_entry_id` → `daily_log_id` for assignments), and allowed
