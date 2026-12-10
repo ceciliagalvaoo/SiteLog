@@ -21,7 +21,7 @@ of Java Applications Using Programming Frameworks*, Algebra Bernays University, 
   review in [`docs/design/wireframes.md`](docs/design/wireframes.md)
 - **Live application:** https://sitelog-aq2e.onrender.com (Render + Supabase; read the
   [cold start](#cold-start) note first) · [demo accounts per role](#demo-accounts-and-permissions)
-- **Demo recording:** link added before the submission
+- **Demo recording (10 min):** https://youtu.be/rJnI1UZtidE
 
 ## What it does
 
@@ -60,7 +60,7 @@ Domain model, roles and state machines: [`docs/architecture/domain-model.md`](do
 | M2 | week 8 (2026-11-22) | Architecture and database design, migrations + seed, parent-child CRUD on screens, hi-fi prototype and component set | Done (professor's feedback: "All items in place") |
 | M3 | week 11 (2026-12-13) | Security with all roles, REST API + OpenAPI, audited reopen and severity workflow, AI feature behind a port with stub + evaluation cases, first deployment | Done: implemented and verified; official checkpoint 2026-12-13 |
 | M4 | week 14 (2027-01-03) | Compliance report, test coverage, i18n (en/hr), scheduled jobs, performance measurement, final deployment | Done: implemented and verified; official checkpoint 2027-01-03 |
-| Final | week 15 (2027-01-10) | Everything, including the 10-minute video | Documentation finalised; the 10-minute recording is added before submission |
+| Final | week 15 (2027-01-10) | Everything, including the 10-minute video | Done: documentation finalised, 10-minute recording at https://youtu.be/rJnI1UZtidE |
 
 What exists today:
 
