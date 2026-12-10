@@ -1261,6 +1261,16 @@ fieldset.ai-suggestion > legend + * { clear: both; }
 .cell--alert { color: var(--color-error) !important; font-weight: var(--weight-bold); }
 .table--report-sites td:not(.cell--title), .table--report-sites thead th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 .row--total th, .row--total td { background: var(--color-surface-muted); border-top: 1px solid var(--color-border); }
+/* Per-site daily log table (8 columns): above the stacked mobile layout, long headers such as
+   "Corrected after sign-off" wrap instead of pushing the last column out of the card, the site
+   name keeps a readable width, and the card scrolls sideways as a last resort instead of
+   clipping a column. */
+@media (min-width: 641px) {
+	.table-wrap:has(> .table--report-sites) { overflow-x: auto; }
+	.table--report-sites th { white-space: normal; vertical-align: bottom; padding-inline: var(--space-3); }
+	.table--report-sites td { padding-inline: var(--space-3); }
+	.table--report-sites .cell--title { min-width: 12rem; }
+}
 .report-incident { color: var(--color-accent-text); font-weight: var(--weight-semibold); text-decoration: none; }
 .report-incident:hover { text-decoration: underline; }
 .table--report-actions td:nth-child(3), .table--report-actions td:nth-child(4) { white-space: nowrap; }
