@@ -80,7 +80,7 @@ flowchart LR
 | Container | Technology | Details |
 |---|---|---|
 | SiteLog application | Spring Boot 4.1 jar in a Docker image on Render | Multi-stage `Dockerfile` and `render.yaml`; runs locally with `docker compose up`. Deployed at https://sitelog-aq2e.onrender.com. |
-| Database | PostgreSQL 17 — `postgres:17-alpine` locally and in tests, Supabase 17.11 in production | Schema from Flyway migrations `V1`–`V13` ([Database schema](./database.md)). Production: connection settings in `application-prod.yml` (session pooler). |
+| Database | PostgreSQL 17 — `postgres:17-alpine` locally and in tests, Supabase 17.11 in production | Schema from Flyway migrations `V1`–`V15` ([Database schema](./database.md)). Production: connection settings in `application-prod.yml` (session pooler). |
 | AI provider | Anthropic Claude through Spring AI 2.0.3 | Profile `ai` only (`AnthropicIncidentDraftExtractor`); production runs `prod,ai` ([section 15](#15-ai-incident-drafts)). |
 | CI | GitHub Actions `ci.yml` (`./mvnw verify`), `docs.yml` (this site) | Every push; tests use Testcontainers and the stub. |
 
@@ -105,7 +105,7 @@ flowchart TB
     end
 
     subgraph features["other features (same layers)"]
-        site["site<br/>CRUD, Active/Finished filter,<br/>SiteAccess (own-site rule)"]
+        site["site<br/>CRUD, Active/Finished filter,<br/>SiteAccess (own-site rule), tab counts"]
         crew["crew<br/>CRUD, deactivate"]
         notification["notification<br/>bell, list, mark as read,<br/>NotificationPublisher"]
         incident["incident<br/>IncidentService, CorrectiveActionService,<br/>IncidentAccess, IncidentRules, screens"]
@@ -117,7 +117,7 @@ flowchart TB
 
     subgraph aifeature["ai (shift note → incident draft)"]
         direction TB
-        ai_service["service<br/>IncidentDraftService, IncidentDraftReviewService,<br/>validator, AiRequestCap"]
+        ai_service["service<br/>IncidentDraftService, IncidentDraftReviewService,<br/>IncidentDraftAccess, validator, AiRequestCap"]
         ai_port["port IncidentDraftExtractor"]
         ai_adapters["adapter<br/>Anthropic (profile ai) | stub (!ai)"]
         ai_service --> ai_port
@@ -167,14 +167,14 @@ flowchart TB
 | `common.time` | `TimeConfig`: one `Clock` bean in `sitelog.time-zone` (Europe/Zagreb). | — |
 | `common.web` | `WebExceptionHandler`, `LayoutModelAdvice` (the two `@ControllerAdvice`s, section 7), `Flash` (flash message keys), `SafeRedirects` (back to the referer only if it is a local path), `Pages` (caps page size and whitelists sort fields). `LayoutModelAdvice` skips REST handlers. | [Section 7](#7-cross-cutting-concerns). |
 | `user` | `domain`: `AppUser`, `Role`, `RoleName`. `security`: `AppUserDetailsService` (login lookup), `AppUserPrincipal` (the user kept in the session), `PreferredLanguageLoginSuccessHandler`, `UserSessionExpirer` (ends a user's sessions after deactivation or a role change). `service`: `UserService` (administration, profile, password change), `PasswordPolicy`, `CurrentUserProvider` with `SecurityContextCurrentUserProvider`. `web`: `LoginController`, `ProfileController`, `UserAdminController` (`/admin/users`), forms with `@PasswordLength`. | [Section 8](#8-security). |
-| `site` | CRUD screens, `Active` / `Finished` filter computed in the query, delete rule; `service.SiteAccess`, the `@siteAccess` bean of the own-site rule. | [Section 8](#8-security). |
+| `site` | CRUD screens, `Active` / `Finished` filter computed in the query, delete rule, site period rule (a period change must still contain every log and incident); `service.SiteAccess`, the `@siteAccess` bean of the own-site rule; `SiteTabCounts` (total daily logs and incidents of the shared tab bar `fragments/site-tabs.html`). | [Section 8](#8-security). |
 | `crew` | CRUD screens, delete only if unused, otherwise deactivate. | — |
 | `dailylog` | Aggregate `DailyLog → WorkEntry → CrewAssignment`: nested form, separate work entry and crew row pages, detail with lock notice, sign-off, delete. Reopen: `LogReopenService` (request, approve, reject, supervisor queue), `LogReopenController` (modals on the log detail, `/reopen-requests` queue, `/daily-logs/{id}/history`), `DailyLogHistoryService` (Envers `AuditReader`, before/after per field). | [Section 11](#11-ar1-audited-reopen). |
 | `incident` | `Incident`, `CorrectiveAction`, enums, repositories; `IncidentStatsService` (open incident counter in the sidebar); `IncidentService` (report, edit, start review, sign-off, close, delete), `CorrectiveActionService`, `IncidentAccess` (`@incidentAccess` bean of the record-level rules), `IncidentRules` (AR2 field check, version check); `IncidentController`, `CorrectiveActionController` and their forms. | [Section 12](#12-ar2-incident-severity-workflow). |
 | `notification` | `Notification` entity, bell data, list page, *mark as read*, *mark all as read*, *open*; `NotificationPublisher` (creates notifications as message key + arguments); `MessageArgsConverter` (`body_args` column). | [Section 14](#14-notifications). |
 | `audit` | `aspect`: `@AuditedAction`, `DomainActionAspect`. `domain`: `DomainAction`, `DomainActionType`, `ActionOutcome`, `AuditedEntityType`. `service`: `DomainActionRecorder` (writes the row), `DomainActionService` (timeline of one record). | [Section 13](#13-domain-action-aspect). |
 | `api` | One package for the REST API, split by resource: `api.site`, `api.dailylog`, `api.incident`, `api.reopen`, `api.ai`, `api.report` (controllers, request and response records; `api.ai` holds `IncidentDraftApiController`, `api.report` holds `ComplianceReportApiController`); `api.common` (`ApiPaging`, `PageResponse`); `api.error` (`ApiExceptionHandler`, `ApiRouteExceptionHandler` for unknown `/api/**` paths and wrong methods, `FieldViolation`); `api.security` (`CsrfTokenController`, `ApiSecurityHandlers`: 401/403 and expired session as ProblemDetail); `api.docs` (`OpenApiConfig`, example bodies). | [Section 10](#10-rest-api). |
-| `ai` | `domain`: `IncidentDraft` (entity of `incident_draft`), `IncidentDraftStatus`, `ManualInputReason`, `CrewNamesConverter`. `service`: port `IncidentDraftExtractor` with `IncidentDraftProposal` / `ProposedCategory`, `IncidentDraftProposalValidator`, `IncidentDraftService` (create from shift note, read, list, usage), `IncidentDraftReviewService` (update, reject, accept), `AiRequestCap`. `adapter`: `AnthropicIncidentDraftExtractor` (`ai`), `StubIncidentDraftExtractor` (`!ai`). `repository`: `IncidentDraftRepository` (`FOR UPDATE` for the review), `AiRequestUsageRepository` (`JdbcClient` upsert). `config`: `AiConfig`, `AiProperties`. `web`: `AssistedReportingController` (`/assisted-reporting`), `ShiftNoteForm`, `DraftReviewForm`. | [Section 15](#15-ai-incident-drafts), [ADR-0002](../adr/0002-ai-integration.md). |
+| `ai` | `domain`: `IncidentDraft` (entity of `incident_draft`), `IncidentDraftStatus`, `ManualInputReason`, `CrewNamesConverter`. `service`: port `IncidentDraftExtractor` with `IncidentDraftProposal` / `ProposedCategory`, `IncidentDraftProposalValidator`, `IncidentDraftService` (create from shift note, read, list, usage), `IncidentDraftReviewService` (site manager: update, submit, discard; supervisor: update, reject, accept), `IncidentDraftAccess` (`@incidentDraftAccess`: `isOnOwnSite`, `wasSent`), `AiRequestCap`. `adapter`: `AnthropicIncidentDraftExtractor` (`ai`), `StubIncidentDraftExtractor` (`!ai`). `repository`: `IncidentDraftRepository` (`FOR UPDATE` for the review), `AiRequestUsageRepository` (`JdbcClient` upsert). `config`: `AiConfig`, `AiProperties`. `web`: `AssistedReportingController` (`/assisted-reporting`), `ShiftNoteForm`, `DraftReviewForm`. | [Section 15](#15-ai-incident-drafts), [ADR-0002](../adr/0002-ai-integration.md). |
 | `report` | Compliance report per site and period (AR3). `repository`: `ComplianceReportRepository` (aggregate JPQL queries with constructor expressions) and its records `SiteLogCounts`, `IncidentCount`, `CorrectiveActionCounts`, `ComplianceActionRow`, `ReportSiteOption`. `service`: `ComplianceReportService`, `CompliancePeriod` (defaults, limits, working days), `InvalidReportPeriodException`, `ActionFilter` and the view records (`ComplianceReport`, `LogCompliance`, `SiteLogCompliance`, `IncidentSummary`, `ActionSummary`, `CategoryCount`, `ComplianceActionItem`, `ReportSite`). `web`: `ComplianceReportController`, `ComplianceFilterForm`. | [Section 16](#16-ar3-compliance-report). |
 | `job` | `OverdueCorrectiveActionsJob`, `UnsignedDailyLogsJob` (`@Scheduled` + `@SchedulerLock`, only decide when and under which lock), `JobRunLog` (one `job_run` line per run). `job.config`: `SchedulingConfig` (`@EnableScheduling` behind `sitelog.jobs.enabled`), `SchedulerLockConfig` (`@EnableSchedulerLock`, `JdbcTemplateLockProvider` with database time). The work is in two system services: `incident.service.CorrectiveActionOverdueService` and `dailylog.service.UnsignedDailyLogReminderService`. | [Section 17](#17-scheduled-jobs), [ADR-0004](../adr/0004-scheduling-lock.md). |
 
@@ -341,7 +341,10 @@ and lock cases are tested against PostgreSQL in `DailyLogAggregateFlowTests`
 `ConcurrentDecisionTests` signs off and decides reopen requests from two threads at the same
 time, and edits work entries and crew rows of the same log concurrently.
 
-### 6.3 Shift note → AI draft → supervisor review
+### 6.3 Shift note → AI draft → site manager review → supervisor sign-off
+
+Since V14 (14 Dec 2026, [ADR-0002 amendment](../adr/0002-ai-integration.md#amendment-2026-12-14-site-manager-reviews-the-draft-first))
+two people review a draft, one after the other.
 
 ```mermaid
 sequenceDiagram
@@ -351,6 +354,7 @@ sequenceDiagram
     participant S as IncidentDraftService
     participant P as IncidentDraftExtractor (port)
     participant X as Adapter (Anthropic or stub)
+    participant R as IncidentDraftReviewService
     participant DB as PostgreSQL
 
     M->>S: POST shift note (site, note), @PreAuthorize own site
@@ -358,15 +362,21 @@ sequenceDiagram
     S->>P: extract(note, active crews, UI locale), no transaction, no connection held
     P->>X: Claude via Spring AI (profile ai) or keyword stub
     X-->>S: IncidentDraftProposal (or extraction exception)
-    S->>S: validate: PENDING_REVIEW or NEEDS_MANUAL_INPUT + reason
-    S->>DB: tx 2: INSERT incident_draft, notification AI_DRAFT_CREATED to supervisors
-    V->>S: accept with incident fields (IncidentDraftReviewService)
-    S->>DB: SELECT incident_draft FOR UPDATE, still open?
-    S->>DB: INSERT incident (SIGNED_OFF, AR2 rules), UPDATE draft ACCEPTED + incident_id, one transaction
+    S->>S: validate: complete, or reason (manual_input_reason)
+    S->>DB: tx 2: INSERT incident_draft MANAGER_REVIEW, ai_* columns = proposal (nobody notified)
+    M->>R: Save draft / Send to supervisor (incident fields, AR2 fields for HIGH / CRITICAL)
+    R->>DB: SELECT incident_draft FOR UPDATE, still MANAGER_REVIEW? (else 409)
+    R->>R: sign-off checks: required fields, AR2 fields, not in the future, within the site period (else 422)
+    R->>DB: UPDATE draft PENDING_REVIEW, submitted_by / submitted_at; notification AI_DRAFT_SUBMITTED to supervisors
+    V->>R: Sign and create incident (pre-filled form), @PreAuthorize supervisor and sent (else 403)
+    R->>DB: SELECT incident_draft FOR UPDATE, still with the supervisor? (else 409)
+    R->>DB: INSERT incident (SIGNED_OFF, AR2 rules), UPDATE draft ACCEPTED + incident_id, one transaction
 ```
 
-The AI never writes an `Incident`: only the supervisor's accept creates one. Details in
-[section 15](#15-ai-incident-drafts) and [ADR-0002](../adr/0002-ai-integration.md).
+The AI never writes an `Incident`: only the supervisor's signature creates one. The manager may
+instead *Discard* his unsent draft (`DISCARDED`), and the supervisor may *Reject* a sent one
+(`REJECTED`). Details in [section 15](#15-ai-incident-drafts) and
+[ADR-0002](../adr/0002-ai-integration.md).
 
 ## 7. Cross-cutting concerns
 
@@ -449,11 +459,14 @@ flowchart LR
 | Incident: start review, sign-off, close | `hasRole('SAFETY_SUPERVISOR') or (hasRole('SITE_MANAGER') and @incidentAccess.isLowSeverityOnOwnSite(#id))`; the service repeats the severity check on the loaded record |
 | Incident: delete | `hasRole('SITE_MANAGER') and @incidentAccess.isOnOwnSite(#id)` |
 | Corrective action: create, edit, delete, form | `hasRole('SAFETY_SUPERVISOR')` |
-| Corrective action: mark as done | `hasRole('SAFETY_SUPERVISOR') or @incidentAccess.isAssignee(#actionId)` |
+| Corrective action: mark as done (and the access check of its modal, `checkMayComplete`) | `hasRole('SAFETY_SUPERVISOR') or @incidentAccess.isAssignee(#actionId)` |
 | Reopen: request | `hasRole('SITE_MANAGER') and @siteAccess.canManageLog(#dailyLogId)` |
 | Reopen: approve, reject, pending queue | `hasRole('SAFETY_SUPERVISOR')` |
 | AI draft: create from a shift note | `hasRole('SITE_MANAGER') and @siteAccess.canManageSite(#siteId)` |
-| AI draft: review form, update, reject, accept; `IncidentService.createSignedOffFromDraft` | `hasRole('SAFETY_SUPERVISOR')` |
+| AI draft, site manager step (V14): manager form, submit, discard | `hasRole('SITE_MANAGER') and @incidentDraftAccess.isOnOwnSite(#id)` |
+| AI draft, supervisor step: review form, reject, accept | `hasRole('SAFETY_SUPERVISOR') and @incidentDraftAccess.wasSent(#id)` |
+| AI draft: update (*Save draft*, either step) | `(hasRole('SAFETY_SUPERVISOR') and @incidentDraftAccess.wasSent(#id)) or (hasRole('SITE_MANAGER') and @incidentDraftAccess.isOnOwnSite(#id))`; the service then checks the status is in the caller's hands (409 otherwise) |
+| `IncidentService.createSignedOffFromDraft` | `hasRole('SAFETY_SUPERVISOR')` |
 | AI draft: read, list, own daily usage | `isAuthenticated()` |
 | Profile, preferred language, password change | `isAuthenticated()` |
 
@@ -463,6 +476,10 @@ flowchart LR
 - **`IncidentAccess`** (`incident.service`, bean name `incidentAccess`) does the same for incidents:
   `isOnOwnSite`, `isLowSeverityOnOwnSite` (own site **and** `LOW` / `MEDIUM`), `isAssignee` (the
   signed-in user is the assignee of the corrective action).
+- **`IncidentDraftAccess`** (`ai.service`, bean name `incidentDraftAccess`, V14) for AI drafts:
+  `isOnOwnSite` (the draft is on a site the user manages) and `wasSent` (the site manager has
+  sent it; a supervisor has no right on an unsent draft, 403). 409 is left to the service when
+  the draft was the caller's business but its status moved on.
 - **`SiteAccess`** (`site.service`, bean name `siteAccess`) answers only "is the signed-in user
   the manager of this site / of this log's site?" (`existsByIdAndManager_Id`,
   `existsByIdAndSite_Manager_Id`). The role is checked in the expression itself. An id that does
@@ -567,10 +584,10 @@ Base path `/api/v1`. The full list with request and response schemas is the Open
 | Reopen requests | `GET` / `POST /daily-logs/{id}/reopen-requests`, `GET .../reopen-requests/{requestId}`, `POST .../{requestId}/approve`, `POST .../{requestId}/reject`; supervisor queue `GET /reopen-requests` |
 | Revisions | `GET /daily-logs/{id}/revisions` (Envers history with before/after) |
 | Compliance report (AR3) | `GET /reports/compliance` (filter `siteId`, `from`, `to`), `GET /reports/compliance/corrective-actions` (paged, `status` = `ALL` / `OPEN` / `DONE` / `OVERDUE`) — [section 16](#16-ar3-compliance-report) |
-| Incident drafts (AI) | `POST /incident-drafts` (shift note → draft, 201 + `Location` of the draft), `GET /incident-drafts` (paged; open drafts by default, filter `siteId`, `status`), `GET /incident-drafts/usage`, `GET /incident-drafts/{id}`; supervisor review `PUT /incident-drafts/{id}`, `POST .../{id}/reject`, `POST .../{id}/accept` (201 + `Location` of the **incident**) — [section 15](#15-ai-incident-drafts) |
+| Incident drafts (AI) | `POST /incident-drafts` (shift note → draft `MANAGER_REVIEW`, 201 + `Location` of the draft), `GET /incident-drafts` (paged; without `status` the caller's queue: a site manager's unsent drafts, everyone else's the sent drafts; filter `siteId`, `status`), `GET /incident-drafts/usage`, `GET /incident-drafts/{id}`; `PUT /incident-drafts/{id}` (*Save draft*, site manager before sending or supervisor after); site manager `POST .../{id}/submit`, `POST .../{id}/discard`; supervisor `POST .../{id}/reject`, `POST .../{id}/accept` (201 + `Location` of the **incident**) — [section 15](#15-ai-incident-drafts) |
 | CSRF token | `GET /csrf` (public) |
 
-Workflow steps (sign-off, start review, close, approve, reject, done) are `POST` on a
+Workflow steps (sign-off, start review, close, approve, reject, done, submit, discard, accept) are `POST` on a
 sub-resource, not a `PUT` of the `status` field: each step has its own rule and its own
 permission, and a client cannot jump to a state the workflow does not allow.
 
@@ -614,12 +631,12 @@ screens keep the HTML error pages. Tests: `RestApiErrorContractHttpTests`
 |---|---|
 | 400 | Bean Validation of the request body (`errors[]` per field), malformed JSON, wrong parameter type, missing `version`, unknown sort property. |
 | 401 | Not signed in (written by the filter chain, `ApiAuthenticationEntryPoint`). |
-| 403 | `@PreAuthorize` refused the call, or the CSRF token is missing or wrong (`ApiAccessDeniedHandler`). |
+| 403 | `@PreAuthorize` refused the call (including a supervisor on an AI draft the site manager has not sent), or the CSRF token is missing or wrong (`ApiAccessDeniedHandler`). |
 | 404 | Record not found, or no API endpoint at the path (`ApiRouteExceptionHandler`). |
 | 405 | The path exists, but not for this HTTP method; `Allow` lists the supported ones. |
 | 409 | Stale `version` or concurrent commit; signed-off (locked) log; workflow step not allowed in the current state; delete refused; database constraint or lock trigger. |
 | 415 | A request body with a `Content-Type` the endpoint does not accept (the API reads JSON). |
-| 422 | Well-formed request refused by a business rule on a field (duplicate code, future date, inactive crew, past due date, blank or too long shift note); for a `HIGH` / `CRITICAL` incident, `MissingSeverityFieldsException` with one entry in `errors[]` per missing AR2 field. |
+| 422 | Well-formed request refused by a business rule on a field (duplicate code, future date, date outside the site's period, a site period that would leave out existing logs or incidents, inactive crew, past due date, blank or too long shift note, missing completion note); for a `HIGH` / `CRITICAL` incident or AI draft sent / signed without the AR2 fields, `MissingSeverityFieldsException` with one entry in `errors[]` per missing field. |
 | 429 | The caller's daily AI request cap is used up (`POST /incident-drafts`); nothing is stored. |
 | 500 | Anything else, without internals in the body. |
 
@@ -732,6 +749,9 @@ Classes: `IncidentService`, `CorrectiveActionService`, `IncidentAccess`,
 | Check | Where |
 |---|---|
 | `HIGH` / `CRITICAL` need root cause, witnesses, medical treatment, authority notified | `IncidentRules.missingSeverityFields`, called by the service on report, on every edit and again on sign-off → `MissingSeverityFieldsException` (screen: field errors; API: 422 with `errors[]`). The form uses a validation group for the same fields (user experience only): `IncidentController` and `AssistedReportingController` only choose whether the `HighSeverity` group is validated, from the severity the user picked, so the screen can mark every missing field at once; the rule itself lives in the service, which is why the REST API, which has no such group, returns the same 422. `ck_incident_severity_fields` (V3) is the database safety net. |
+| Every reported incident notifies the supervisors | `HIGH_SEVERITY_INCIDENT` (`HIGH` / `CRITICAL`) or `INCIDENT_REPORTED` (`LOW` / `MEDIUM`, V15), never to the user who acted; who may sign / close is unchanged ([section 14](#14-notifications)). |
+| Incident day inside the site's period | `IncidentService.checkOccurredAt` (field error / 422) on report, edit and the incident created from a draft. |
+| Mark as done needs a completion note | `CorrectiveActionService.markDone` (field error / 422); the screen opens a modal with the note on the incident detail and re-renders it with the error; `ck_corrective_action_completion_note` (V15). |
 | `HIGH` / `CRITICAL` signed off only by a safety supervisor | `@PreAuthorize` with `@incidentAccess.isLowSeverityOnOwnSite(#id)` for the site manager, **and** `loadForTransition` repeats the check on the loaded record, so the rule does not depend on the expression alone. |
 | A site manager cannot downgrade a `HIGH` / `CRITICAL` incident to sign it himself | `IncidentService.update` (`validation.incident.severity.downgrade`). |
 | Close only when every corrective action is `DONE` | `IncidentService.close` → 409. |
@@ -739,7 +759,9 @@ Classes: `IncidentService`, `CorrectiveActionService`, `IncidentAccess`,
 
 Screens: the detail page renders only the next valid step for a role that may do it; *Sign off*
 stays visible but disabled while AR2 fields are missing, with the list of missing fields. The
-timeline card shows the recorded domain actions of the incident.
+timeline card shows the recorded domain actions of the incident. The report / edit form shows the
+severity guide (`fragments/severity-guide.html`: what `LOW` … `CRITICAL` mean and "when unsure,
+choose the higher one", the same definitions as the AI prompt and `ApiDocs.SEVERITY_GUIDE`).
 
 Test over real HTTP (`RestApiHttpTests.highSeverityIncidentWorkflow`): report `HIGH` without
 the fields → 422; with the fields → 201; supervisor starts review → 200; site manager signs off
@@ -750,7 +772,7 @@ action done → 200; close → 200.
 
 **What the aspect intercepts:** every Spring bean method annotated with `@AuditedAction`
 (pointcut `@annotation(hr.algebra.sitelog.audit.aspect.AuditedAction)`, an `@Around` advice in
-`DomainActionAspect`). These 18 service methods:
+`DomainActionAspect`). These 20 service methods:
 
 | Area | Methods (`DomainActionType`) |
 |---|---|
@@ -758,7 +780,7 @@ action done → 200; close → 200.
 | Reopen | `LogReopenService.request`, `approve`, `reject` (`LOG_REOPEN_REQUESTED`, `_APPROVED`, `_REJECTED`) |
 | Incident | `IncidentService.report`, `update`, `startReview`, `signOff`, `close`, `delete` (`INCIDENT_REPORTED`, `_UPDATED`, `_REVIEW_STARTED`, `_SIGNED_OFF`, `_CLOSED`, `_DELETED`) |
 | Corrective action | `CorrectiveActionService.create`, `update`, `markDone`, `delete` (`CORRECTIVE_ACTION_ADDED`, `_UPDATED`, `_DONE`, `_DELETED`) |
-| AI draft review | `IncidentDraftReviewService.update`, `reject`, `accept` (`INCIDENT_DRAFT_UPDATED`, `_REJECTED`, `_ACCEPTED`, entity type `INCIDENT_DRAFT`); `IncidentService.createSignedOffFromDraft` (`INCIDENT_CREATED_FROM_DRAFT`, on the new incident) — V10 |
+| AI draft review | `IncidentDraftReviewService.update`, `reject`, `accept` (`INCIDENT_DRAFT_UPDATED`, `_REJECTED`, `_ACCEPTED`, entity type `INCIDENT_DRAFT`; V10), `submit`, `discard` (`INCIDENT_DRAFT_SUBMITTED`, `_DISCARDED`; V14); `IncidentService.createSignedOffFromDraft` (`INCIDENT_CREATED_FROM_DRAFT`, on the new incident) |
 
 For each call it records the action, the record id (first `Long` argument, or the returned id
 for `report` and `createSignedOffFromDraft`), the signed-in user (id and e-mail, from the security context without a query),
@@ -812,9 +834,12 @@ nothing.
 | Event | Producer | Recipients |
 |---|---|---|
 | `REOPEN_REQUESTED` | `LogReopenService.request` | every **active** safety supervisor; link to the log |
-| `HIGH_SEVERITY_INCIDENT` | `IncidentService.report`, and `update` when the severity is raised to `HIGH` / `CRITICAL` | every **active** safety supervisor; link to the incident |
-| `HIGH_SEVERITY_INCIDENT` | `IncidentService.createSignedOffFromDraft` when the accepted draft is `HIGH` / `CRITICAL` | every **active** safety supervisor; link to the incident |
-| `AI_DRAFT_CREATED` (V10) | `IncidentDraftService.createFromShiftNote`, in the transaction that stores the draft | every **active** safety supervisor; link `/assisted-reporting/drafts/{id}` |
+| `HIGH_SEVERITY_INCIDENT` | `IncidentService.report` (`HIGH` / `CRITICAL`), and `update` when the severity is raised to `HIGH` / `CRITICAL` | every **active** safety supervisor except the user who caused it (`notifyRoleExcept`); link to the incident |
+| `INCIDENT_REPORTED` (V15) | `IncidentService.report` when the incident is `LOW` / `MEDIUM` | every **active** safety supervisor except the reporter; link to the incident |
+| `HIGH_SEVERITY_INCIDENT` | `IncidentService.createSignedOffFromDraft` when the signed draft is `HIGH` / `CRITICAL` | every **active** safety supervisor except the one who signed; link to the incident (a `LOW` / `MEDIUM` one notifies nobody: the team already got `AI_DRAFT_SUBMITTED`) |
+| `AI_DRAFT_SUBMITTED` (V14) | `IncidentDraftReviewService.submit` (*Send to supervisor*), in its transaction | every **active** safety supervisor; link `/assisted-reporting/drafts/{id}` |
+| `AI_DRAFT_CREATED` (V10, legacy) | No longer written since V14 (it was sent when a draft was created); kept so older rows still render | — |
+| `CORRECTIVE_ACTION_ASSIGNED` (V15) | `CorrectiveActionService.create`, and `update` when the assignee changes | the new assignee, unless they assigned it to themselves; link to the incident |
 | `CORRECTIVE_ACTION_OVERDUE` | `CorrectiveActionOverdueService.markOverdue` (nightly job) | every **active** safety supervisor and the action's assignee if active (once, also when the assignee is a supervisor); link to the incident |
 | `DAILY_LOG_UNSIGNED` | `UnsignedDailyLogReminderService.remind` (morning job) | the site's manager if active; link to the log; at most once per log and day |
 
@@ -839,7 +864,7 @@ flowchart LR
         cap["AiRequestCap<br/>(own tx: upsert ai_request_usage)"]
         port["IncidentDraftExtractor<br/>(port)"]
         val["IncidentDraftProposalValidator"]
-        save["own tx: save IncidentDraft<br/>+ AI_DRAFT_CREATED"]
+        save["own tx: save IncidentDraft<br/>MANAGER_REVIEW, ai_* columns"]
         cap --> port --> val --> save
     end
     port -.->|"profile ai"| anthropic["AnthropicIncidentDraftExtractor<br/>Spring AI ChatClient,<br/>prompts/incident-draft.st,<br/>native structured output"]
@@ -864,30 +889,38 @@ flowchart LR
 3. the extractor is called with **no transaction and no connection** held
    (`@Transactional(propagation = NOT_SUPPORTED)`; the pool has 5 connections and a call can take
    up to about 2 × `AI_TIMEOUT`);
-4. the answer is validated; any extraction failure or unexpected exception becomes a
-   `NEEDS_MANUAL_INPUT` result with a reason — never an error page or a 500;
-5. own short transaction: insert `incident_draft` and notify every active safety supervisor
-   (`AI_DRAFT_CREATED`).
+4. the answer is validated; any extraction failure or unexpected exception becomes a reason
+   (`manual_input_reason`) on the draft — never an error page or a 500;
+5. own short transaction: insert `incident_draft` as `MANAGER_REVIEW`, with the AI's proposal
+   both in the `ai_*` columns (never changed again) and as the first working values. **Nobody is
+   notified yet** (V14).
 
 The screen shows a loading state while waiting, the remaining requests of the day
-(`aiDraft.usage`), and for a `NEEDS_MANUAL_INPUT` draft the translated reason
-(`aiDraft.manualReason.<REASON>`) with a link to the manual incident form.
+(`aiDraft.usage`), and, when the AI could not complete the draft, the translated reason
+(`aiDraft.manualReason.<REASON>`); when the provider failed, also a link to the manual incident
+form.
 
-### Review by the safety supervisor
+### Review: site manager first, then the safety supervisor
 
-`IncidentDraftReviewService`, every method `hasRole('SAFETY_SUPERVISOR')` and `@AuditedAction`,
-every method on an open draft only (`PENDING_REVIEW` or `NEEDS_MANUAL_INPUT`; decided → 409),
-each one locking the draft row first (`IncidentDraftRepository.findForReviewById`,
-`SELECT ... FOR UPDATE`):
+`IncidentDraftReviewService`, every write method `@AuditedAction`, each one locking the draft row
+first (`IncidentDraftRepository.findForReviewById`, `SELECT ... FOR UPDATE`). **403** when the
+draft is not the caller's business (`@PreAuthorize` with `@incidentDraftAccess`), **409** when it
+was but the status moved on (already sent, closed, a second click).
 
-| Action | Screen / REST | Effect |
-|---|---|---|
-| Save draft | `POST /assisted-reporting/drafts/{id}` · `PUT /api/v1/incident-drafts/{id}` | Corrects severity, category, crews (active crews, or ones the draft already named), immediate action. Complete → `PENDING_REVIEW`, else `NEEDS_MANUAL_INPUT`. No incident. |
-| Reject | `POST .../drafts/{id}/reject` · `POST /api/v1/incident-drafts/{id}/reject` | `REJECTED` with reviewer and time. No incident. |
-| Sign and create incident | `POST .../drafts/{id}/accept` · `POST /api/v1/incident-drafts/{id}/accept` | One transaction: `IncidentService.createSignedOffFromDraft` creates the incident `SIGNED_OFF` by the supervisor, reported by the note's author, with the AR2 rules (`HIGH` / `CRITICAL` fields → 422, no future date, active crews, daily log of the same site); the draft becomes `ACCEPTED` with `incident_id`. Any refusal rolls both back. REST answers 201 with `Location` of the incident. |
+| Step | Action | Screen / REST | Effect |
+|---|---|---|---|
+| Site manager of the site, `MANAGER_REVIEW` | Save draft | `POST /assisted-reporting/drafts/{id}` · `PUT /api/v1/incident-drafts/{id}` | Stores any values (half done is fine): severity, category, crews, immediate action, title, description, time, daily log, the four AR2 fields. Stays `MANAGER_REVIEW`. |
+| | Send to supervisor | `POST .../drafts/{id}/submit` · `POST /api/v1/incident-drafts/{id}/submit` | The checks of signing: required fields, AR2 fields for `HIGH` / `CRITICAL` (422 listing them), not in the future, within the site's period, valid crews and daily log. Then `PENDING_REVIEW` with `submitted_by` / `submitted_at`, and `AI_DRAFT_SUBMITTED` to every active supervisor. |
+| | Discard | `POST .../drafts/{id}/discard` · `POST /api/v1/incident-drafts/{id}/discard` | `DISCARDED` with the manager and the time. Never reaches a supervisor. |
+| Safety supervisor, sent draft (`PENDING_REVIEW` / `NEEDS_MANUAL_INPUT`) | Save draft | same as above | Corrects anything (crews: active ones, or ones the draft already named). Severity, category and immediate action complete → `PENDING_REVIEW`, else `NEEDS_MANUAL_INPUT`. No incident. |
+| | Reject | `POST .../drafts/{id}/reject` · `POST /api/v1/incident-drafts/{id}/reject` | `REJECTED` with reviewer and time. No incident. |
+| | Sign and create incident | `POST .../drafts/{id}/accept` · `POST /api/v1/incident-drafts/{id}/accept` | One transaction: `IncidentService.createSignedOffFromDraft` creates the incident `SIGNED_OFF` by the supervisor, reported by the note's author, with the AR2 rules (`HIGH` / `CRITICAL` fields → 422, no future date, within the site period, active crews, daily log of the same site); the draft becomes `ACCEPTED` with `incident_id`. Any refusal rolls both back. REST answers 201 with `Location` of the incident. |
 
-Two supervisors deciding the same draft: the second waits for the row lock, then finds it decided
-(409). `uk_incident_draft_incident` prevents two incidents from one draft at the database level.
+Every screen of a draft shows the AI's original value next to the current one ("AI proposed X →
+changed to Y") and the severity guide next to the severity select. Two requests on the same
+draft (a double click on *Send*, two supervisors signing): the second waits for the row lock,
+then finds the new status (409), so a draft is sent and notified once.
+`uk_incident_draft_incident` prevents two incidents from one draft at the database level.
 
 ### Configuration
 
@@ -921,7 +954,7 @@ For one site or for every site active in the period:
 | Daily logs | Expected working days, logs recorded, signed off, awaiting sign-off (draft), reopened, corrected after sign-off (`revision > 0`), days without a log. Global report: one row per site plus the *All sites* total. |
 | Incidents | Count by severity, by category and by status for incidents that occurred in the period. |
 | Corrective actions | Actions of the period's incidents: total, open, done, done on time, done late, overdue, and *closed on time* in % (`doneOnTime ÷ done`, empty when nothing is done). |
-| Action table | One page of those actions (incident, site, assignee, due date, status, completion), filtered *All / Open / Done / Overdue* by the status as of today, sortable by `dueDate`, `status`, `description`, `id`. |
+| Action table | One page of those actions (incident, site, assignee, due date, status, completion with the completion note and who completed it), filtered *All / Open / Done / Overdue* by the status as of today, sortable by `dueDate`, `status`, `description`, `id`. |
 
 The counting rules are in [Domain model — Compliance report](./domain-model.md#compliance-report-ar3).
 

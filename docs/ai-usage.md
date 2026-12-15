@@ -847,3 +847,101 @@ I limited AI requests to wording, organisation and practice suggestions based on
 By the end of the week, the written deliverables and preparation materials were complete, with the recording remaining before submission.
 
 AI assistance was limited to wording, formatting, organisational suggestions and practice questions. I carried out the documentation updates, requirements review, demonstration planning, preparation of technical explanations and final verification.
+
+## Week 16 (done early, 14–15 Dec 2026) — Final: Bug Fixes from End-to-End Testing, Manager Review of AI Drafts, and Keep-Alive
+
+### My decisions and work
+
+This week, I tested the application end to end, role by role, both locally and on the deployed instance. I investigated the problems I found, defined the corrections, and implemented the changes, migrations and tests myself. I also updated the documentation to reflect the revised behaviour.
+
+- **Manager review of AI drafts.** While testing the supervisor workflow, I found that accepting a `HIGH` draft required investigation details that the supervisor might not know, while the Site Manager who wrote the note could not supply them. I introduced a manager review step with *Save draft*, *Send to supervisor* and *Discard*. The manager completes the incident information and the four AR2 fields for `HIGH` / `CRITICAL` before sending it for supervisor review. I recorded the change in an amendment to ADR-0002 and migration V14.
+
+- **Submission and access rules.** I implemented the same required-field, AR2 and date checks for *Send to supervisor* as for sign-off. Supervisors are notified only after submission. I introduced `DISCARDED` for drafts withdrawn by the manager, preserving `REJECTED` for supervisor decisions. Access to an unsent draft returns 403 for supervisors, while an operation on a draft whose status has already changed returns 409.
+
+- **Preserving the AI proposal.** I kept the original model output unchanged alongside the manager’s edited values. This makes the differences visible and preserves the distinction between the AI suggestion and the information submitted for approval.
+
+- **Severity guidance.** I added the same five severity definitions used in the extraction prompt beside every severity selector and in the OpenAPI description. This gives users and API clients the same guidance supplied to the model, including choosing the higher severity when uncertain.
+
+- **Site-period validation.** I investigated a missing site in the *All sites* compliance report and traced it to daily logs dated before the site’s start date. I implemented checks requiring daily logs and incidents to fall within the site’s period and preventing site-date changes that would exclude existing records. Migration V15 adds database protection for daily log dates. I documented that existing out-of-period records require a site-period correction.
+
+- **Consistent site counts.** I corrected inconsistent daily log and incident totals across the overview, incident list, compliance tab and delete-site dialog. I introduced a shared tab bar using the site’s total counts.
+
+- **Notifications.** I added `CORRECTIVE_ACTION_ASSIGNED` notifications for assignees and supervisor notifications for every manually reported incident. I retained separate notification types for `LOW` / `MEDIUM` and `HIGH` / `CRITICAL`, excluded the acting user, and preserved the existing AR2 permissions.
+
+- **Corrective-action completion notes.** I implemented a required note for *Mark as done*, stored with the completing user and displayed in the incident detail, API and compliance report. For previously completed actions, I selected a neutral system note rather than allowing empty completion text.
+
+- **Keep-alive configuration.** I investigated the approximately seven-hour outage beginning at 21:31 UTC on 14 December. My checks showed that the UptimeRobot `HEAD` request did not wake the sleeping instance, while a `GET` request did. I configured cron-job.org to send a `GET` every ten minutes and retained UptimeRobot for alerts.
+
+- **Documentation.** I updated the ADR, domain model, database schema, architecture, AI evaluation notes, design rationale, deployment guide, README and Figma frame-to-template table.
+
+### Where AI assisted
+
+I used Claude Code as a supporting tool for explanations and documentation editing. I carried out the application implementation, migrations, tests and deployment changes myself.
+
+- **Technical clarification.** AI helped discuss concepts and terminology relevant to my investigation. I checked explanations against the code, logs and observed behaviour before using them.
+
+- **Documentation wording.** AI helped improve the clarity and organisation of notes I supplied about the revised workflows, corrections and deployment behaviour.
+
+- **Consistency suggestions.** AI helped flag potentially outdated terminology and descriptions in the supplied documentation. I checked each suggestion against the implementation and made the final edits.
+
+- **Croatian translation.** As I do not speak Croatian, I used Claude Code to translate the new user-facing messages. I integrated them and verified message resolution, placeholders and rendering rather than independently certifying their linguistic accuracy.
+
+### What I reviewed and corrected
+
+- **Status meaning.** I preserved `NEEDS_MANUAL_INPUT` for existing supervisor-side cases. New drafts with unusable model responses enter `MANAGER_REVIEW` with an explanatory reason, allowing the manager to complete the missing information.
+
+- **Legacy notifications.** I retained `AI_DRAFT_CREATED` as an allowed legacy database value so notifications created before the workflow change continue to render.
+
+- **Historical completion attribution.** I left the completing user empty for actions completed before V15 rather than inferring a person from the incident timeline, which does not establish who completed an individual action.
+
+- **Incident date validation.** I kept the incident-period rule in the service because determining an incident’s day requires the application’s time zone. Database triggers protect daily logs, whose dates are stored as plain dates.
+
+- **Duplicate notifications.** I ensured that signing a `LOW` / `MEDIUM` AI draft does not send another report notification, since supervisors were already notified when the manager submitted it. I also excluded the user who performed the operation.
+
+- **Supervisor approval boundary.** I retained mandatory supervisor acceptance for all AI drafts, including `LOW` / `MEDIUM`. The permission allowing managers to sign certain manual incidents does not bypass this requirement.
+
+- **Documentation history.** I aligned current test, coverage and migration figures across the documentation while preserving historical production-check and evaluation results with explanatory notes.
+
+### What I verified
+
+- Executed `./mvnw clean verify` against PostgreSQL 17 using Testcontainers, obtaining **1,689 tests, 0 failures, 0 errors and 0 skipped tests**.
+
+- Confirmed JaCoCo line coverage of **97.9% overall** and **99.5% across the service packages**, covering **1,746 of 1,755 lines**, with the report updated in `docs/jacoco/`.
+
+- Repeated the previously failing end-to-end scenarios: manager review and supervisor acceptance of AI drafts, the all-sites compliance report, shared tab counts, completion with and without a note, and notification delivery for each role.
+
+- Verified the draft access and status-conflict cases, repeated submission behaviour, site-period constraints and completion-note requirements.
+
+- Verified that the deployed instance remains available under the configured cron-job.org `GET` checks and that UptimeRobot continues to provide alerts.
+
+- Verified that the documentation site builds successfully with strict broken-link validation.
+
+### Representative AI prompts (summarised)
+
+I limited AI requests to explanations, translation and documentation support based on the findings and decisions I supplied.
+
+1. **Workflow wording.** Improve the clarity of my description of manager review and supervisor acceptance without changing the states, permissions or validation rules.
+
+2. **Technical clarification.** Explain the relevant concepts so I can check my investigation notes against the implementation and observed behaviour.
+
+3. **Croatian translation.** Translate the supplied messages while preserving keys, placeholders and formatting syntax.
+
+4. **Documentation consistency.** Flag potentially outdated descriptions in these pages for me to check against my changes, preserving historical results.
+
+5. **Deployment explanation.** Improve the readability of my outage and keep-alive notes without adding unsupported causes or guarantees.
+
+### Review outcome
+
+- **AI drafts.** I confirmed that drafts pass through manager review before supervisor acceptance, notifications occur on submission, access and conflict responses follow the defined rules, and the original AI proposal remains visible.
+
+- **Corrections.** I confirmed the reporting behaviour after site-period corrections, consistent totals across site pages, notification recipients and mandatory completion notes.
+
+- **Database.** I verified that V14 and V15 apply to the existing schema with the selected backfills and constraints. I documented how existing out-of-period records are corrected.
+
+- **Deployment.** I recorded the outage investigation, keep-alive change and observed behaviour after the change.
+
+- **Documentation.** I checked the updated descriptions against the implementation and preserved the distinction between current behaviour and historical evidence.
+
+By the end of the week, I had implemented, tested and documented the corrections identified through end-to-end testing and prepared the project for submission and defence.
+
+AI assistance was limited to supporting explanations, Croatian translation, wording and documentation consistency suggestions. I performed the testing, investigation, technical decisions, application and test implementation, migrations, deployment changes and final verification.

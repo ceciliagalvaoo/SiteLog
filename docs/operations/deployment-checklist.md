@@ -75,13 +75,14 @@ credentials are not needed to show that it works:
   `ZG-02 Office Building Radnička`, `ST-01 Hotel Žnjan`; `GET /api/v1/incidents` returns the six
   seeded incidents with their corrective actions.
 - Later migrations are in use: the AI request counter (`V8`) answers
-  `GET /api/v1/incident-drafts/usage`, the draft review (`V10`) stores a `PENDING_REVIEW` draft.
+  `GET /api/v1/incident-drafts/usage`, the draft review (`V10`) stores a `PENDING_REVIEW` draft
+  (the status of a new draft until V14; since 15 Dec 2026 a new draft is `MANAGER_REVIEW`).
 - `spring.jpa.hibernate.ddl-auto=validate`: Hibernate refuses to start if a mapped table or
   column is missing, so a running instance of the current `main` means the schema matches it.
 
 The exact schema version is not exposed over HTTP on purpose (no `/actuator/flyway`). It is in
 the Render log of every boot (Render → service → **Logs**, search `Flyway`):
-`Current version of schema "public": 13` followed by
+`Current version of schema "public": 13` (on 7 Dec 2026; 15 after the deploy of the week 16 fixes) followed by
 `Schema "public" is up to date. No migration necessary.` (or `Successfully applied … migrations`
 on the boot that brought a new one). In Supabase the same is visible with
 `select version, description, success from flyway_schema_history order by installed_rank desc limit 3;`.
@@ -191,13 +192,15 @@ curl -s -b "$JAR" "$BASE/api/v1/incident-drafts/usage"
 # {"used":1,"limit":20,"remaining":19}
 ```
 
-The draft (id 5) came back as `PENDING_REVIEW`, severity `MEDIUM`, category `SLIP_TRIP`,
+The draft (id 5) came back as `PENDING_REVIEW` (before V14; the same answer is stored as
+`MANAGER_REVIEW` today), severity `MEDIUM`, category `SLIP_TRIP`,
 immediate action *"First aid given and the area taped off."*, rationale *"A worker slipped on
 wet formwork on level 2 and twisted an ankle; first aid was enough, so severity is MEDIUM. The
 note does not name any crew, and the worker's employer is not stated, so no crew id is
 assigned."* The stub's rationale always starts with `Keyword rules (stub)`; this one does not,
 so the answer came from Claude. The counter went up by exactly one. The draft is only a draft:
-it becomes an incident only after a safety supervisor reviews and signs it.
+it becomes an incident only after the site manager sends it (since V14) and a safety supervisor
+reviews and signs it.
 
 The cap was not exhausted in production (that would cost 20 calls). It is shown by:
 
@@ -244,7 +247,9 @@ job_run job=unsigned-daily-logs day=2026-12-08 outcome=SUCCESS unsigned=0 notifi
 ```
 
 Both triggers fired at the configured Zagreb times (00:15 and 08:00, logged in UTC) on the instance
-kept awake by the uptime monitor, and found nothing to change, as expected for the demo data.
+kept awake by the UptimeRobot monitor (the only keep-alive at that time; replaced by the
+cron-job.org `GET` on 15 Dec 2026, see item 7), and found nothing to change, as expected for the
+demo data.
 
 A line with `outcome=FAILED` would show the error class. In Supabase,
 `select * from shedlock;` shows `locked_at` of each job's last run (UTC).
@@ -335,4 +340,5 @@ API response, which is why the cap is the better demonstration.
 ## 9. README
 
 The README's *Deployment* section links to this checklist, and its *Cold start* subsection is the
-honest cold-start note (sleep, wake-up time, keep-alive monitor, Supabase pause).
+honest cold-start note (sleep, wake-up time, cron-job.org keep-alive, UptimeRobot alerting, the
+outage of 14 Dec 2026, Supabase pause).

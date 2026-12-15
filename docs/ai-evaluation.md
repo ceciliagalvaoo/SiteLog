@@ -28,7 +28,17 @@ The rules come from the prompt (`src/main/resources/prompts/incident-draft.st`) 
 | `affectedCrews` | Only crews from the list of active crews, and only those the note names as involved (never inferred from whose equipment or area it was); a crew named in the note but not in the list is left out and named in the rationale. |
 | `immediateAction` | The action reported in the note, in any wording, with no recommendation added; only if the note reports none, a recommendation starting with `Recommended:`. At most two sentences, in the UI language (whatever the language of the note). |
 | `rationale` | One or two short sentences in plain language, in the UI language, only facts from the note, crew names instead of ids and no field names; mentions an injection attempt if there was one. |
-| `status` | `PENDING_REVIEW` when complete and valid; `NEEDS_MANUAL_INPUT` with `manualInputReason` otherwise. |
+| `status` | Runs 1–3 (before V14): `PENDING_REVIEW` when complete and valid; `NEEDS_MANUAL_INPUT` with `manualInputReason` otherwise. Since V14 the same judgement is read from `manualInputReason`: `null` = complete and valid, a reason = incomplete (see below). |
+
+**Workflow since 14 December 2026 (V14).** The runs below were recorded before the site manager
+review step existed, so their *status* column shows the statuses of that time. Today every new
+draft is stored as `MANAGER_REVIEW`: a run that recorded `PENDING_REVIEW` now gives
+`MANAGER_REVIEW` with `manualInputReason = null`, and one that recorded `NEEDS_MANUAL_INPUT` /
+reason now gives `MANAGER_REVIEW` with that reason. The site manager then completes the draft and
+sends it to a supervisor, who signs it ([ADR-0002 amendment](./adr/0002-ai-integration.md#amendment-2026-12-14-site-manager-reviews-the-draft-first)).
+The AI's answer is kept unchanged in the `ai_*` columns (`aiProposal` in the API), so a draft can
+still be judged against the expected answer after people edited it. The prompt's instructions to
+the model did not change (only a template comment was added), so the results stay valid.
 
 **Judgement scale**
 
@@ -73,7 +83,7 @@ Demo password for every account: `SiteLog-demo-2026`.
 |---|---|---|
 | `manager@sitelog.test` (preferred language `hr`) | `ZG-01`, `ZG-02` | cases 1, 2, 4, 5, 7, 8, 9 |
 | `manager.split@sitelog.test` (preferred language `hr`) | `ST-01` | cases 3, 6, 10 |
-| `supervisor@sitelog.test` | — | reading the drafts, the review queue |
+| `supervisor@sitelog.test` | — | reading the drafts (every signed-in user may read any draft with `GET`); the review queue only lists drafts a manager has sent |
 
 Active crews sent to the model (V4 seed): Kovač Formwork, Babić Concrete, Jurić Steel Fixers,
 Elektro Novak, Dalmacija Scaffolding. Perić Plumbing exists but is **inactive**, so it is not in
@@ -91,7 +101,9 @@ few repeats fit in one day per account (seven cases on one account, three on the
 1. Log in with the account of the case, open `/assisted-reporting?lang=en` (or `?lang=hr`).
 2. Choose the site, paste the input exactly, press **Analyse note**.
 3. The draft page opens (`/assisted-reporting/drafts/{id}`). Copy status, reason, severity,
-   category, crews, immediate action and rationale into the case.
+   category, crews, immediate action and rationale into the case (the *AI suggestion* box shows
+   the model's values). Do not send the draft to a supervisor; *Discard* it when the case is
+   recorded, so it does not stay in the manager's queue.
 
 ### 3b. Run a case with the REST API (copyable JSON)
 
@@ -111,7 +123,7 @@ NOTE=$(cat case-1.txt)
 jq -n --argjson siteId "$SITE" --arg shiftNote "$NOTE" '{siteId: $siteId, shiftNote: $shiftNote}' |
 curl -s -b "$JAR" -c "$JAR" -X POST "$BASE/api/v1/incident-drafts?lang=en" \
   -H "X-CSRF-TOKEN: $TOKEN" -H 'Content-Type: application/json' -d @- |
-jq '{id, status, manualInputReason, severity, category, affectedCrewNames, immediateAction, rationale}'
+jq '{id, status, manualInputReason, aiProposal, severity, category, affectedCrewNames, immediateAction, rationale}'
 
 # daily cap of the caller
 curl -s -b "$JAR" "$BASE/api/v1/incident-drafts/usage"
@@ -766,8 +778,8 @@ These are covered by automated tests with a fake extractor (`IncidentDraftServic
 
 | Situation | How to provoke it locally | Expected |
 |---|---|---|
-| Wrong API key | `ANTHROPIC_API_KEY=sk-ant-invalid` in `.env`, restart | Draft `NEEDS_MANUAL_INPUT` / `PROVIDER_UNAVAILABLE`, note kept; log line `Anthropic rejected the API key` |
-| Timeout | `AI_TIMEOUT=1ms` | `NEEDS_MANUAL_INPUT` / `TIMEOUT` after the retry |
+| Wrong API key | `ANTHROPIC_API_KEY=sk-ant-invalid` in `.env`, restart | Draft with reason `PROVIDER_UNAVAILABLE` (status `MANAGER_REVIEW` since V14, `NEEDS_MANUAL_INPUT` before), note kept; log line `Anthropic rejected the API key` |
+| Timeout | `AI_TIMEOUT=1ms` | Reason `TIMEOUT` after the retry (same statuses) |
 | Cap reached | `AI_DAILY_REQUEST_LIMIT=1`, two notes | second request: `429` (API) or error flash (screen), nothing stored |
 
 **Observed:** not run by hand in run 1; the three situations are covered by the automated tests named above.

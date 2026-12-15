@@ -26,9 +26,9 @@ is audited.
 | Capability | Summary |
 |---|---|
 | Daily logs | Per site and day: work entries and the crews assigned to each entry (hours worked, worker count, task). Locks after sign-off; audited reopen with a reason. |
-| Incidents | Severity `LOW` · `MEDIUM` · `HIGH` · `CRITICAL`. Higher severities require extra fields (root cause, witnesses, medical treatment, authority notified) and a safety supervisor sign-off. Corrective actions with assignee and due date. |
-| Compliance report | Per site and period: incidents by severity and category, corrective actions open / completed / overdue, share completed on time. |
-| AI incident draft | A free-text shift note is turned into a structured incident draft (severity, category, affected crews, immediate action). A supervisor must review and sign it before it becomes an incident. |
+| Incidents | Severity `LOW` · `MEDIUM` · `HIGH` · `CRITICAL`, with a severity guide on the form. Higher severities require extra fields (root cause, witnesses, medical treatment, authority notified) and a safety supervisor sign-off. Every report notifies the safety supervisors. Corrective actions with assignee (notified) and due date; marking one done needs a completion note. Logs and incidents must lie within the site's period. |
+| Compliance report | Per site and period: daily log compliance, incidents by severity, category and status, corrective actions open / completed / overdue, share completed on time, with the completion notes. |
+| AI incident draft | A free-text shift note is turned into a structured incident draft (severity, category, affected crews, immediate action). The site manager reviews and completes it and sends it to the safety supervisors; a supervisor must review and sign it before it becomes an incident. |
 | Scheduled jobs | Daily: flag overdue corrective actions; remind managers about unsigned daily logs. |
 
 Roles: `ADMIN`, `SITE_MANAGER`, `SAFETY_SUPERVISOR`, `INSPECTOR` — see
@@ -57,7 +57,7 @@ Demo accounts per role, how to run it locally and the milestone status table are
 - [Architecture overview](./architecture/overview.md) — system context, containers, packages, layering rules, profiles, request flows.
 - [ADR-0001 Persistence model](./adr/0001-persistence-model.md) — database, migrations, mapping choices.
 - [Database schema](./architecture/database.md) — tables, constraints, triggers, audit tables, demo data.
-- [ADR-0002 AI integration](./adr/0002-ai-integration.md) — port and adapters, structured output, validation, request cap, supervisor review.
+- [ADR-0002 AI integration](./adr/0002-ai-integration.md) — port and adapters, structured output, validation, request cap, site manager and supervisor review.
 - [ADR-0003 Reopen audit trail](./adr/0003-reopen-audit-trail.md) — how changes to a reopened log are recorded (Hibernate Envers).
 - [ADR-0004 Scheduled jobs and locking](./adr/0004-scheduling-lock.md) — ShedLock vs. Quartz JDBC, lock settings, idempotent jobs.
 - [AI evaluation](./ai-evaluation.md) — test cases for the AI feature with the real model.

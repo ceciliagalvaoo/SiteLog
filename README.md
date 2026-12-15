@@ -41,14 +41,18 @@ CorrectiveAction`. Full CRUD on screens and through the REST API.
    their completion.
 
 **Roles.** `ADMIN` (sites, crews, users), `SITE_MANAGER` (daily logs of own sites, sign-off,
-reopen requests, shift notes), `SAFETY_SUPERVISOR` (incident review and sign-off, reopen approval,
-corrective actions) and `INSPECTOR` (read-only, compliance report).
+reopen requests, shift notes and the first review of their AI drafts), `SAFETY_SUPERVISOR`
+(incident review and sign-off, reopen approval, corrective actions, signing AI drafts) and
+`INSPECTOR` (read-only, compliance report).
 
 **AI feature.** A site manager enters a free-text shift note; the backend asks Anthropic Claude
 (through Spring AI 2.x) for a structured incident draft — severity, category, affected crews,
-immediate action. The draft is validated, shown for review, and becomes an incident only when
-a safety supervisor edits/accepts and signs it. AI output is never written to the domain without
-that review. A `stub` profile replaces the provider for tests, CI and offline use.
+immediate action. The draft is validated and goes first to **the site manager**, who corrects it,
+fills in the incident (and, for `HIGH` / `CRITICAL`, the four investigation fields) and sends it to
+the safety supervisors, or discards it. It becomes an incident only when **a safety supervisor**
+reviews and signs it. The AI's original proposal is kept next to the edited values ("AI proposed
+X → changed to Y"). AI output is never written to the domain without that review. A `stub`
+profile replaces the provider for tests, CI and offline use.
 
 Domain model, roles and state machines: [`docs/architecture/domain-model.md`](docs/architecture/domain-model.md).
 
@@ -64,18 +68,23 @@ Domain model, roles and state machines: [`docs/architecture/domain-model.md`](do
 
 What exists today:
 
-- Flyway migrations `V1`–`V13`: domain tables with constraints, lock triggers for signed-off
+- Flyway migrations `V1`–`V15`: domain tables with constraints, lock triggers for signed-off
   daily logs, append-only audit tables (Envers and `domain_action`), notifications, AI drafts and
-  the AI request counter, demo data, the indexes of the compliance report, the ShedLock table and
-  the partial index of the overdue job ([database schema](docs/architecture/database.md)). Hibernate runs with `ddl-auto=validate`.
+  the AI request counter, demo data, the indexes of the compliance report, the ShedLock table,
+  the partial index of the overdue job, the site manager's review of AI drafts (V14) and the
+  site-period triggers and corrective action completion notes (V15)
+  ([database schema](docs/architecture/database.md)). Hibernate runs with `ddl-auto=validate`.
 - JPA entities for the whole model; Hibernate Envers audits
   `DailyLog`, `WorkEntry` and `CrewAssignment` with the user in `revinfo`
   ([ADR-0003](docs/adr/0003-reopen-audit-trail.md)).
 - Screens (Thymeleaf, English and Croatian, language switcher stored in a cookie):
   - **Sites** `/sites`: list with search, *All / Active / Finished* filter and paging; site
-    overview with the daily logs tab; create, edit, delete (only without logs, incidents or AI drafts).
+    overview with the daily logs tab; one tab bar on every site page (overview, daily logs,
+    incidents, compliance) with the site's total daily logs and incidents; create, edit, delete
+    (only without logs, incidents or AI drafts). A site's period (start and end date) must
+    contain every daily log and incident of the site.
   - **Daily logs**: one form for the log with its work entries and crew rows (rows added and
-    removed without JavaScript), detail page, separate pages to change one work entry or crew
+    removed without JavaScript; the date must be inside the site's period), detail page, separate pages to change one work entry or crew
     row, sign-off (at least one work entry) with confirmation, lock after sign-off, delete of a
     draft. A stale form version or concurrent change answers 409 with a reload link.
   - **Reopen** (on the daily log detail): *Request reopen* with a mandatory reason (Site
@@ -84,12 +93,14 @@ What exists today:
     `/daily-logs/{id}/history`: every Envers revision with before / after per field, the reopen
     requests and the recorded actions.
   - **Incidents** `/incidents` and `/sites/{id}/incidents`: list with status and severity
-    filters, report and edit form (the four extra fields required for `HIGH` / `CRITICAL`),
+    filters, report and edit form (a severity guide next to the select; the four extra fields
+    required for `HIGH` / `CRITICAL`; the day inside the site's period),
     detail with the next workflow step for the signed-in role (start review → sign off → close),
     sign-off disabled while fields are missing, timeline of recorded actions; delete of a
     reported incident without actions.
   - **Corrective actions** (on the incident detail): add, edit, delete (Safety Supervisor), *mark
-    as done* (Safety Supervisor or the assignee).
+    as done* (Safety Supervisor or the assignee) in a modal with a required **completion note**
+    (what was done), shown under the action, in the API and in the compliance report.
   - **Compliance report** (AR3) `/reports/compliance` (every site, or one with the *Site*
     filter) and the site's *Compliance* tab `/sites/{id}/compliance`: daily log compliance
     (expected working days, recorded, signed off, days without a log), incidents by severity,
@@ -99,8 +110,11 @@ What exists today:
     ([Architecture — AR3](docs/architecture/overview.md#16-ar3-compliance-report)).
   - **Crews** `/crews`: list, create, edit, deactivate, delete only if never used.
   - **Notifications** `/notifications` and the bell in the top bar: unread counter, mark as read.
-    Created for every active Safety Supervisor when a reopen is requested and when a `HIGH` /
-    `CRITICAL` incident is reported; by the scheduled jobs for overdue corrective actions
+    Created for every active Safety Supervisor when a reopen is requested, when an incident is
+    reported (`HIGH_SEVERITY_INCIDENT` for `HIGH` / `CRITICAL`, `INCIDENT_REPORTED` for `LOW` /
+    `MEDIUM`; never to the user who acted) and when a site manager sends an AI draft
+    (`AI_DRAFT_SUBMITTED`); for the assignee when a corrective action is assigned
+    (`CORRECTIVE_ACTION_ASSIGNED`); by the scheduled jobs for overdue corrective actions
     (supervisors and assignee) and unsigned daily logs (site manager). Stored as message key +
     arguments and shown in the reader's language.
   - **Login** `/login` (e-mail + password) and **logout** (POST with CSRF token).
@@ -146,15 +160,19 @@ What exists today:
   PostgreSQL (create, edit, sign off, lock trigger `P0001`, reopen, correct, sign off again, with
   the Envers history; `DailyLogLifecycleIntegrationTests`); concurrent sign-off and reopen
   decisions and concurrent edits of work entries and crew rows (`ConcurrentDecisionTests`); the
-  API error contract over real HTTP (`RestApiErrorContractHttpTests`). 1,569 tests, 0 failures;
-  JaCoCo line coverage 97.9 % for the project, at least 98.8 % in every `service` package. Coverage
-  report: [`docs/jacoco/`](docs/jacoco/index.html).
+  API error contract over real HTTP (`RestApiErrorContractHttpTests`); the AI draft flow with the
+  site manager's review (`IncidentDraftFlowTests`, `IncidentDraftHttpFlowTests`) and the site
+  period and completion note rules against PostgreSQL (`SitePeriodAndCompletionNoteConstraintTests`,
+  `SitePeriodAndTabCountsIntegrationTests`). 1,689 tests, 0 failures (15 Dec 2026); JaCoCo line
+  coverage 97.9 % for the project and 99.5 % for the `service` packages together (1,746 of 1,755
+  lines, branches 92.7 %). Coverage report: [`docs/jacoco/`](docs/jacoco/index.html).
 
 Deployed at https://sitelog-aq2e.onrender.com (Render + Supabase).
 
 AI incident draft: a site manager's shift note becomes a draft through the
 `IncidentDraftExtractor` port (Anthropic Claude with the `ai` profile, a keyword stub otherwise);
-only a safety supervisor turns it into an incident, already signed off
+the site manager reviews, completes and sends it, and only a safety supervisor turns it into an
+incident, already signed off
 ([AI provider](#ai-provider-1), [ADR-0002](docs/adr/0002-ai-integration.md),
 [AI evaluation](docs/ai-evaluation.md)).
 
@@ -231,7 +249,7 @@ use the same credentials. Flyway creates the schema and the demo data on the fir
 | http://localhost:8080/sites | Sites list; a site opens its overview and daily logs |
 | http://localhost:8080/incidents | Incidents of all sites (filters: status, severity) |
 | http://localhost:8080/reopen-requests | Pending reopen requests (Safety Supervisor only) |
-| http://localhost:8080/assisted-reporting | Shift note → AI incident draft (site manager); review queue at `/assisted-reporting/drafts` (safety supervisor signs or rejects) |
+| http://localhost:8080/assisted-reporting | Shift note → AI incident draft (site manager); queue at `/assisted-reporting/drafts` (site manager: own unsent drafts to complete, send or discard; safety supervisor: sent drafts to sign or reject) |
 | http://localhost:8080/reports/compliance | Compliance report (AR3), every role; a site's report at `/sites/{id}/compliance` |
 | http://localhost:8080/crews | Crews |
 | http://localhost:8080/notifications | Notifications |
@@ -239,7 +257,7 @@ use the same credentials. Flyway creates the schema and the demo data on the fir
 | http://localhost:8080/admin/users | Users (Admin only) |
 | http://localhost:8080/swagger-ui.html | Swagger UI of the REST API (signed-in users only) |
 | http://localhost:8080/v3/api-docs | OpenAPI document (JSON, signed-in users only) |
-| http://localhost:8080/api/v1/incident-drafts | REST: `POST` shift note → draft (201, 429 over the cap), `GET` list / `{id}` / `usage`; supervisor `PUT {id}`, `POST {id}/reject`, `POST {id}/accept` (201, Location of the incident) |
+| http://localhost:8080/api/v1/incident-drafts | REST: `POST` shift note → draft (201, 429 over the cap), `GET` list / `{id}` / `usage`; `PUT {id}` (save, manager before sending or supervisor after); manager `POST {id}/submit`, `POST {id}/discard`; supervisor `POST {id}/reject`, `POST {id}/accept` (201, Location of the incident) |
 | http://localhost:8080/api/v1/reports/compliance | REST: compliance report (`siteId`, `from`, `to`); action table at `/api/v1/reports/compliance/corrective-actions` (`status`, paged) |
 | http://localhost:8080/actuator/health | Health check (public) |
 | `?lang=hr` / `?lang=en` on any page | Switch the language (kept in a cookie) |
@@ -311,7 +329,9 @@ revision history, AI incident drafts and the compliance report. It calls the sam
   delete; errors as RFC 9457 `ProblemDetail` (`application/problem+json`) with a stable `code`
   and, for field errors, `errors[]`: `400` invalid request, `401` not signed in, `403` role or
   CSRF, `404` not found, `409` stale version / locked log / step not allowed, `422` business rule
-  (for example the four required fields of a `HIGH` incident).
+  (for example the four required fields of a `HIGH` incident, a date outside the site's period,
+  a missing completion note). The OpenAPI description of the incident and draft operations
+  includes the severity guide (`ApiDocs.SEVERITY_GUIDE`).
 - **Optimistic lock:** send the `version` you last read in the body (`?version=` on `DELETE`);
   a stale one answers `409`.
 - **Paging:** `?page=0&size=20&sort=logDate,desc`; `size` at most 100, an unknown sort property
@@ -360,8 +380,11 @@ The AI incident draft turns a site manager's free-text shift note into a structu
 (severity, category, affected crews, immediate action). It uses **Anthropic Claude through
 Spring AI 2.0.3** (`claude-haiku-5-5` by default, structured output) when the `ai` profile is
 active, and a deterministic keyword **stub** otherwise (tests, CI, `dev`, `prod` without a key).
-A draft is never an incident: only a safety supervisor edits, rejects or signs it, and signing
-creates the incident already signed off, with the same high-severity rules (AR2).
+A draft is never an incident. The site manager of the site reviews it first (*Save draft*,
+*Send to supervisor* with the same checks as sign-off, or *Discard*); the safety supervisors are
+notified only when it is sent, and then only a supervisor edits, rejects or signs it. Signing
+creates the incident already signed off, with the same high-severity rules (AR2). A supervisor
+acting on an unsent draft gets 403; a step on a draft whose status moved on gets 409.
 
 - Profiles: `dev` or `prod` → stub; `dev,ai` or `prod,ai` → Claude. With `ai` and no
   `ANTHROPIC_API_KEY` the application does not start.
@@ -369,7 +392,7 @@ creates the incident already signed off, with the same high-severity rules (AR2)
   in the database before each call (429 when used up); `max-tokens` 600, low effort, timeout 20 s
   with one retry; spend limit in the Anthropic Console.
 - Failures (provider down, rate limit, timeout, invalid answer) never show an error page: the
-  draft is stored as `NEEDS_MANUAL_INPUT` with the reason.
+  draft is stored with the reason, and the site manager fills it in (or uses the manual form).
 - Decision: [ADR-0002](docs/adr/0002-ai-integration.md) · evaluation cases:
   [docs/ai-evaluation.md](docs/ai-evaluation.md) · setup on Render:
   [Deployment — AI provider](docs/operations/deployment.md#ai-provider-anthropic).
@@ -477,9 +500,9 @@ the account's preferred language.
 | Role | E-mail | Sites | What the account can do today |
 |---|---|---|---|
 | `ADMIN` | `admin@sitelog.test` | — | Create, edit and delete sites (and choose their manager); create, edit, deactivate and delete crews; create and edit users, activate / deactivate them, assign sites to a site manager. Reads everything. Does not write daily logs. |
-| `SITE_MANAGER` | `manager@sitelog.test` | `ZG-01`, `ZG-02` | **Only on ZG-01 and ZG-02:** create daily logs, edit draft or reopened logs with their work entries and crew rows, delete a draft log; sign off logs; request a reopen; report incidents, edit them while reported, move `LOW` / `MEDIUM` incidents through review, sign-off and close, delete a reported incident without actions. Marks as done the corrective actions assigned to them. Reads every site. |
+| `SITE_MANAGER` | `manager@sitelog.test` | `ZG-01`, `ZG-02` | **Only on ZG-01 and ZG-02:** create daily logs, edit draft or reopened logs with their work entries and crew rows, delete a draft log; sign off logs; request a reopen; report incidents, edit them while reported, move `LOW` / `MEDIUM` incidents through review, sign-off and close, delete a reported incident without actions; write shift notes and review, send or discard the resulting AI drafts. Marks as done (with a completion note) the corrective actions assigned to them. Reads every site. |
 | `SITE_MANAGER` | `manager.split@sitelog.test` | `ST-01` | The same on ST-01 only; a write on ZG-01 or ZG-02 answers 403 (shows the own-sites rule). |
-| `SAFETY_SUPERVISOR` | `supervisor@sitelog.test` | — (acts on every site) | Approves or rejects reopen requests (queue `/reopen-requests`); reviews, signs off and closes incidents of any severity (the only role for `HIGH` / `CRITICAL`) and edits them until sign-off; manages corrective actions. Receives the reopen and high-severity notifications. Reads everything. |
+| `SAFETY_SUPERVISOR` | `supervisor@sitelog.test` | — (acts on every site) | Approves or rejects reopen requests (queue `/reopen-requests`); reviews, signs off and closes incidents of any severity (the only role for `HIGH` / `CRITICAL`) and edits them until sign-off; manages corrective actions; edits, signs or rejects AI drafts the site manager has sent. Receives the reopen, reported-incident and sent-draft notifications. Reads everything. |
 | `INSPECTOR` | `inspector@sitelog.test` | — | Reads everything (including the revision history, the compliance report and the API); writes nothing. |
 
 Every account can read its notifications and change its own name, language and password
@@ -525,7 +548,7 @@ The site is live at https://ceciliagalvaoo.github.io/SiteLog/. It is deployed by
 │   ├── application-prod.yml            Render + Supabase, all values from environment variables
 │   ├── application-ai.yml, application-stub.yml   AI provider (Anthropic Claude) / explicit stub
 │   ├── prompts/                        system prompt of the AI incident draft (incident-draft.st)
-│   ├── db/migration/                   Flyway migrations V1–V13 (schema, triggers, audit, seed, notifications, domain actions, AI drafts, report indexes, shedlock, overdue job)
+│   ├── db/migration/                   Flyway migrations V1–V15 (schema, triggers, audit, seed, notifications, domain actions, AI drafts, report indexes, shedlock, overdue job, manager review of AI drafts, site period + completion notes)
 │   ├── templates/                      Thymeleaf screens, fragments/, error/
 │   ├── static/                         css/app.css, img/icons.svg, js/app.js
 │   └── messages.properties, messages_hr.properties   UI texts (en, hr)
@@ -556,7 +579,8 @@ the frame numbers printed on each page) and the Thymeleaf template that implemen
 [Component set](https://www.figma.com/design/OdFchbgQXPWVLw115Wc3iz/SiteLog?node-id=9-2).
 Templates are in `src/main/resources/templates/`; every page uses `layout.html` and the fragments
 in `fragments/` that mirror the Figma components (`button`, `input`, `chip`, `flash`, `table-row`,
-`modal`, `toggle`, `navbar`, `notifications`, `crew-row`). One stylesheet, `static/css/app.css`,
+`modal`, `toggle`, `navbar`, `notifications`, `crew-row`), plus `site-tabs`, `severity-guide` and
+`investigation`, added in week 16 without a frame. One stylesheet, `static/css/app.css`,
 holds the Figma tokens as CSS variables and the single 640 px breakpoint for the 390 px frames.
 
 **Changes that apply to every screen** (details in
@@ -589,19 +613,19 @@ is cosmetic: the services refuse the same calls with 403.
 | 13 Mobile 390 – Daily logs as cards | `site/detail.html` (`?tab=logs`) | The same table becomes cards (date block, date, weather · entries, status chip) through CSS. The status filter pills are not implemented: one log per day keeps the list short, it is paged and sorted by date, and each card carries its status chip. |
 | 14 Mobile 390 – New daily log form, sticky Save | `dailylog/form.html` | One column; the *Log summary* card turns into the sticky bar with the work entry count and *Save daily log*. Crew rows stack Crew / Hours + Workers / Task as drawn. |
 | 15 Incidents – Incidents list | `incident/list.html` (`/incidents`) | Same columns and chips; the row title links the whole row, the sub-line shows site code and reporter (there is no incident number such as INC-1042). Filters are *Status* and *Severity* (GET, kept by the pager) instead of search and site: the AR2 questions are "what is open" and "what is serious". The KPI strip is left to the compliance report (AR3, frame 27). *Report incident* is on the site's list only, because an incident belongs to the site it is reported from. Below 640 px the table becomes cards. |
-| 16–18 Report incident – Low, High, High with errors | `incident/form.html` | One template for new and edit. The *Investigation* section is always present: grey and optional for Low / Medium, amber "Investigation required" with `*` markers for High / Critical. The server renders the state from the submitted severity; `app.js` only switches it while the select changes. Errors as drawn (title, occurred at, description, root cause, witnesses, treatment, "Select Yes or No"). *Site* is read-only (from the URL), *Authority notified?* is a Yes / No segmented control instead of a select, affected crews are checkbox chips. *Cancel* added. |
-| 19 Incidents – Incident detail with corrective actions | `incident/detail.html` | Same summary strip, *What happened*, *Investigation*, *Corrective actions* and *Status timeline*. Only the next valid action is rendered (Start review → Sign off → Close) and only for a role that may do it; *Sign off* stays visible but disabled while AR2 fields are missing, and an amber notice lists them (each one is also marked "Missing" in the investigation card). *Close* is disabled while an action is open, with the reason. A *Timeline* card lists every recorded action (aspect, `@AuditedAction`). *Delete incident* (Site Manager, reported and without actions) asks for confirmation. *Mark as done* for the supervisor and the assignee; *Edit* / *Remove* for the supervisor. |
+| 16–18 Report incident – Low, High, High with errors | `incident/form.html` (+ `fragments/severity-guide`, `fragments/investigation`) | One template for new and edit. A **severity guide** (what each level means, "when unsure, choose the higher one") sits next to the severity select (week 16, not in the prototype; the same definitions as the AI prompt). The *Investigation* section is always present: grey and optional for Low / Medium, amber "Investigation required" with `*` markers for High / Critical. The server renders the state from the submitted severity; `app.js` only switches it while the select changes. Errors as drawn (title, occurred at, description, root cause, witnesses, treatment, "Select Yes or No"). *Site* is read-only (from the URL), *Authority notified?* is a Yes / No segmented control instead of a select, affected crews are checkbox chips. *Cancel* added. |
+| 19 Incidents – Incident detail with corrective actions | `incident/detail.html` | Same summary strip, *What happened*, *Investigation*, *Corrective actions* and *Status timeline*. Only the next valid action is rendered (Start review → Sign off → Close) and only for a role that may do it; *Sign off* stays visible but disabled while AR2 fields are missing, and an amber notice lists them (each one is also marked "Missing" in the investigation card). *Close* is disabled while an action is open, with the reason. A *Timeline* card lists every recorded action (aspect, `@AuditedAction`). *Delete incident* (Site Manager, reported and without actions) asks for confirmation. *Mark as done* for the supervisor and the assignee opens a modal with a required completion note (week 16, not in the prototype; built from the Modal component, re-opened by the server with the error); the note is shown under a done action. *Edit* / *Remove* for the supervisor. |
 | 20–21 Add corrective action modal (+ errors) | `correctiveaction/form.html` | Drawn as its own page with the modal's card (icon, eyebrow, title, subtitle, *Cancel* / *Add action*): the form needs the assignee list and must show its errors after the POST without JavaScript. Same page for *Edit corrective action*. Safety Supervisor only. |
-| 22–26 Assisted reporting (idle, loading, draft, manual input, unavailable) | `ai/shift-note.html` (+ `fragments/flash :: banner`, `static/js/app.js`) | Same two steps, *Human review required* banner (no ×: the rule stays visible) and amber *Needs supervisor signature* notice. The proposal sits in a lavender **AI suggestion** box with the model's rationale, so it never looks like a signed record. Step 1 adds the *Site* select and the daily AI usage instead of "processed securely" (the note is sent to the AI provider); when the cap is used up *Analyse note* is disabled with a notice. Loading: spinner and skeleton are shown by `app.js` (`aria-busy`), the button is disabled against double requests; without JS the form just submits. A draft has its own URL; the editable review panel is rendered only for the Safety Supervisor on an open draft (others see it read-only); *Edit* became *Save draft*; the panel adds *Incident to create* (pre-filled from the note) and the incident form's Investigation section, required for High / Critical (AR2). Frame 25: "could not extract this field" under each missing value, but *Sign* stays enabled and the server lists every missing field. Frame 26: reason + *Open the manual incident form →* for the manager of the draft's site; the supervisor gets the empty review form. Accepted / rejected drafts show a notice and the read-only values. |
-| — Incident drafts (no frame) | `ai/drafts.html` | Built from the incidents list (p. 15): note excerpt with site and author, written, proposed severity, category, status chip; whole row is the link; open drafts by default with a status filter; empty state; cards below 640 px. *Assisted reporting* in the menu opens this review queue for every role except the Site Manager, who gets the shift note form. |
+| 22–26 Assisted reporting (idle, loading, draft, manual input, unavailable) | `ai/shift-note.html` (+ `fragments/flash :: banner`, `static/js/app.js`) | Same two steps, *Human review required* banner (no ×: the rule stays visible) and amber *Needs supervisor signature* notice. The proposal sits in a lavender **AI suggestion** box with the model's rationale, so it never looks like a signed record. Step 1 adds the *Site* select and the daily AI usage instead of "processed securely" (the note is sent to the AI provider); when the cap is used up *Analyse note* is disabled with a notice. Loading: spinner and skeleton are shown by `app.js` (`aria-busy`), the button is disabled against double requests; without JS the form just submits. A draft has its own URL. **Week 16 (V14), not in the prototype:** a new draft is first an editable **draft review form for the Site Manager** of the site (*Discard · Save draft · Send to supervisor*, "Not sent yet"); once sent, the editable review panel is rendered only for the Safety Supervisor, pre-filled with what the manager sent (*Reject · Save draft · Sign and create incident*, "Sent by … on …"); others see it read-only. Under each AI value "Changed to: …" shows a person's change; the severity select has the severity guide. *Edit* became *Save draft*; the panel adds *Incident to create* (pre-filled from the note) and the incident form's Investigation section, required for High / Critical (AR2). Frame 25: "could not extract this field" under each missing value, but *Send* / *Sign* stay enabled and the server lists every missing field. Frame 26: reason + *Open the manual incident form →* for the manager of the draft's site while it is not sent. Accepted / rejected / discarded drafts show a notice and the read-only values. |
+| — Incident drafts (no frame) | `ai/drafts.html` | Built from the incidents list (p. 15): note excerpt with site and author, written, proposed severity, category, status chip; whole row is the link; without a filter the caller's queue (Site Manager: own unsent drafts; other roles: drafts sent for review), with a status filter; empty state; cards below 640 px. *Assisted reporting* in the menu opens this queue for every role except the Site Manager, who gets the shift note form. |
 | 27 Compliance report | `report/compliance.html` (`/reports/compliance`) | Same filter card, four KPI cards (severity bars, categories, corrective actions, *Closed on time* "5 of 6 actions" counting actions) and the corrective action table with *All / Open / Done / Overdue* segments. Added: the applied period under the filter (empty dates = last 30 days), an *Incidents by status* strip, a *Daily logs* card (expected working days, recorded, signed off, awaiting sign-off, corrected after sign-off, days without a log) with a per-site table and an *All sites* total, the site code under the incident, "Closed …, on time / late" under a *Done* chip, a pager. Incident shown as `INC-{id} · title`; severity bars show the share of the period's incidents. *Export report* downloads the JSON of `GET /api/v1/reports/compliance` with the same applied filter (no separate export endpoint). Invalid period: error on the date field and a summary, no figures. Every role reads it; no action buttons. Below 640 px one column and both tables as cards. |
 | 28 Sites – Sites list | `site/list.html` | Card statistics (daily logs, open incidents, city) replaced by *Site manager*, *Started*, *End date*: counts per card would cost queries per site and are shown on the site overview; there is no city field. *Project status* offers All / Active / Finished (derived from the end date, there is no status column); search matches code or name. |
-| 29 Sites – Site detail – overview | `site/detail.html` | KPI captions say what is counted ("Draft or reopened logs", "Open or overdue") instead of illustrative values; a *Site details* card shows code, manager, dates and description; *Delete site* added (see the modal row). |
+| 29 Sites – Site detail – overview | `site/detail.html` (+ `fragments/site-tabs`) | KPI captions say what is counted ("Draft or reopened logs", "Open or overdue") instead of illustrative values; a *Site details* card shows code, manager, dates and description; *Delete site* added (see the modal row). The tab bar is one shared fragment (week 16) with the site's **total** daily logs and incidents, the same on every site page. |
 | 30 Sites – Site settings | `site/form.html` | Same template as New site (`siteId` set); required fields are marked with `*`. |
 | 31 Site detail – daily logs list | `site/detail.html` (`?tab=logs`) | Columns Date, Weather, Work entries, Crews, Crew hours, Status come from one aggregate query (no N+1). "Workers" and "Created by" are not columns of that query; search and month filter replaced by paging. |
 | 31b Site detail – daily logs empty | `site/detail.html` + `fragments/table-row :: emptyState` | Same title and text, plus the *New daily log* button in the empty state. |
-| 32 Site detail – incidents | `incident/list.html` (`/sites/{id}/incidents`) | The *Incidents* tab links to the site's incident list, which repeats the site header and tab bar with *Incidents* current; the count is the number of incidents in the list. KPI strip and search as on p. 15. `?tab=incidents` still answers with a link to the list. |
-| 33 Site detail – compliance | `report/compliance.html` (`/sites/{id}/compliance`) | Same template with the site header, breadcrumbs and tab bar (*Compliance* current); no *Site* select; the export carries `siteId`; the *Daily logs* card shows the site's figures without the per-site table. Tab counts of the frame omitted (one more query per page). `?tab=compliance` redirects here. |
+| 32 Site detail – incidents | `incident/list.html` (`/sites/{id}/incidents`) | The *Incidents* tab links to the site's incident list, which repeats the site header and the shared tab bar with *Incidents* current; the counts are the site's totals, not the size of the filtered list (week 16: they used to differ between tabs). KPI strip and search as on p. 15. `?tab=incidents` still answers with a link to the list. |
+| 33 Site detail – compliance | `report/compliance.html` (`/sites/{id}/compliance`) | Same template with the site header, breadcrumbs and the shared tab bar (*Compliance* current) with the site's total logs and incidents (week 16; earlier omitted); no *Site* select; the export carries `siteId`; the *Daily logs* card shows the site's figures without the per-site table; a done action shows its completion note. `?tab=compliance` redirects here. |
 | 34 Sites – New site form | `site/form.html` | Error summary (Flash component) when the form has errors; the end date error is shown on *End date*. |
 | 35 Account – My profile (user menu open) | `user/profile.html` + `fragments/navbar :: userMenu` | Identity card shows e-mail and managed sites instead of *Last sign-in* (not stored). The e-mail is read-only: it is the login and only the Admin changes it. Language is the segmented control (English / Croatian) and applies at once. A *Change password* card is added below, with its own errors (current password wrong, too short, confirmation mismatch); passwords are never sent back to the browser. |
 | 36 Administration – Users list | `user/list.html` | *Role* and *Status* filter selects replaced by a text search (name or e-mail) and sortable *Name*, *E-mail* and *Status* columns. *Assigned sites* column omitted (one more query per row; the sites are on the user page); *Language* column added. Admin only. |
@@ -614,7 +638,7 @@ is cosmetic: the services refuse the same calls with 403.
 | — (no frame) Revision history | `dailylog/history.html` (`/daily-logs/{id}/history`) | Built from the daily log detail layout: Envers revisions newest first, each change with a *Before* / *After* table (old value struck through on red, new value on green, column headers so colour is not the only signal); side panel with the recorded actions and the reopen requests. Every signed-in user. |
 | — (no frame) Reopen requests queue | `dailylog/reopen-requests.html` (`/reopen-requests`) | Built from the Data table: pending requests oldest first with log date, site, reason, requester and *Review* (opens the log, where p. 8 applies). Linked in the sidebar and, as a fifth tab, in the mobile tab bar for the Safety Supervisor only. |
 | 45 Components – component set | `fragments/*.html`, `static/css/app.css`, `static/img/icons.svg` | One fragment per component; tokens as CSS variables. |
-| *no frame* – delete confirmation (site, daily log, crew) and sign-off confirmation | `fragments/modal :: confirm` in `site/detail.html`, `dailylog/detail.html`, `crew/list.html` | Built from the Modal component with a warning icon. A site with daily logs or incidents gets the explanation instead of the *Delete* button ("Set an end date to finish it"); a crew in use is refused and the message suggests deactivating it. |
+| *no frame* – delete confirmation (site, daily log, crew) and sign-off confirmation | `fragments/modal :: confirm` in `site/detail.html`, `dailylog/detail.html`, `crew/list.html` | Built from the Modal component with a warning icon. A site with daily logs or incidents (its totals, fixed in week 16) gets the explanation instead of the *Delete* button ("Set an end date to finish it"); a crew in use is refused and the message suggests deactivating it. |
 | *no frame* – work entry and crew row pages | `workentry/form.html`, `crewassignment/form.html` | Built from the "Work completed" block and the Crew row component, to change one entry or one row from the log detail. |
 | *no frame* – error pages 403, 404, 409, 500 and fallback | `error/403.html`, `error/404.html`, `error/409.html`, `error/500.html`, `error.html` + `fragments/error-page.html` | Built from the empty state and button components inside the layout; texts from `messages*.properties`, never a stack trace or exception message. 409 offers *Reload the page*. |
 | *no frame* – pager | `fragments/pagination.html` | Lists are paged on the server (`?page=`); the frames fit on one page. |
@@ -645,18 +669,29 @@ HikariCP defaults (10 connections, 30 s timeout).
 - **First Swagger UI load is slow.** The OpenAPI document is built on the first request after
   each start (about 26 s on Render, then cached); pre-loading it would only make every boot
   longer.
-- **Scheduled jobs depend on the monitor.** If the instance sleeps at 00:15 or 08:00, that run
-  does not happen and is not repeated when it wakes; the next run catches up
-  ([Scheduled jobs and locking](#scheduled-jobs-and-locking)).
+- **Scheduled jobs depend on the keep-alive.** If the instance sleeps at 00:15 or 08:00 (for
+  example when the cron-job.org request fails), that run does not happen and is not repeated when
+  it wakes; the next run catches up ([Scheduled jobs and locking](#scheduled-jobs-and-locking)).
 - **Croatian plurals.** Counts use two forms (`1` and more than 1); the separate Croatian form for
   2–4 (22–24, …) is not modelled, so those counts read in the general plural.
 - **AI cost and quality.** Every draft is a paid call to Anthropic, limited by the per-user daily
-  cap and the Console spend limit; the model can misjudge a note, which is why a supervisor must
-  review every draft ([AI evaluation](docs/ai-evaluation.md)).
+  cap and the Console spend limit; the model can misjudge a note, which is why the site manager
+  and a supervisor review every draft ([AI evaluation](docs/ai-evaluation.md)).
+- **Backfilled completion notes.** Corrective actions marked done before V15 carry the neutral
+  English text "Completed before completion notes were recorded." (also on the Croatian screens)
+  and no "completed by", which was never recorded per action.
+- **Old records outside a site's period.** V15 checks a daily log's date only when it is written
+  or changed, and a site's period only when it changes. Logs or incidents written before
+  15 Dec 2026 outside their site's period (in production, the case that hid a site from the *All
+  sites* compliance report) stay until someone fixes them: the admin widens the site period
+  (accepted by the rule) or the manager corrects the log date.
+- **AI drafts from before V14** were marked as sent by their author when created, and their
+  "AI proposed" values are the values at the time of the migration (earlier supervisor
+  corrections are only in the timeline).
 
 ## Next steps
 
-- Paid instance (or more memory) to remove the cold start and the dependence on the monitor.
+- Paid instance (or more memory) to remove the cold start and the dependence on the external keep-alive job.
 - Shared session store (Spring Session JDBC on the same PostgreSQL) for restarts and more than
   one instance.
 - Croatian plural forms with ICU `MessageFormat` (`plural` with `one` / `few` / `other`).

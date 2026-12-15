@@ -26,7 +26,7 @@ the Envers revision entity `AuditRevision` (`common.audit`). The AI request coun
 | `Site`, `Crew`, `AppUser` | — | `Role` (`AppUser`), `AppUser` (`Site.manager`) |
 | `Notification` | — | `AppUser` (recipient) |
 | `DomainAction` (append-only, written by the aspect) | — | `AppUser` (actor, optional); the target record by type + id, without foreign key |
-| `IncidentDraft` (AI proposal, never an incident by itself) | — | `Site`, `AppUser` (author, reviewer), `Incident` (only after acceptance); affected crews by **name** |
+| `IncidentDraft` (AI proposal, never an incident by itself) | — | `Site`, `AppUser` (author, sender, reviewer), `Incident` (only after acceptance), `DailyLog` (optional, plain id); affected crews by **name** |
 
 `LogReopenRequest` is deliberately **not** cascaded from `DailyLog`: requests are history and must
 not disappear with an edit of the log. A log that has a reopen request can therefore not be
@@ -136,6 +136,8 @@ erDiagram
         date due_date
         varchar status "OPEN, DONE, OVERDUE"
         timestamptz completed_at "nullable"
+        varchar completion_note "V15: required exactly when DONE"
+        bigint completed_by FK "V15: AppUser who marked it done, nullable"
     }
     APP_USER {
         bigint id PK
@@ -154,7 +156,8 @@ erDiagram
     APP_USER |o--o{ LOG_REOPEN_REQUEST : "decides"
     SITE ||--o{ INCIDENT_DRAFT : "for"
     APP_USER ||--o{ INCIDENT_DRAFT : "writes shift note"
-    APP_USER |o--o{ INCIDENT_DRAFT : "reviews"
+    APP_USER |o--o{ INCIDENT_DRAFT : "sends (V14)"
+    APP_USER |o--o{ INCIDENT_DRAFT : "closes (reviews or discards)"
     INCIDENT_DRAFT |o--o| INCIDENT : "becomes, after sign-off"
     APP_USER ||--o{ NOTIFICATION : "receives"
     APP_USER |o--o{ DOMAIN_ACTION : "performs"
@@ -188,15 +191,29 @@ erDiagram
         bigint id PK
         bigint site_id FK
         text shift_note "free text written by the site manager"
-        varchar severity "nullable, suggested by the AI"
-        varchar category "nullable, suggested by the AI"
-        text affected_crews "nullable, crew names one per line"
-        text immediate_action "nullable, suggested by the AI"
+        varchar ai_severity "V14: the AI's original proposal, never updated"
+        varchar ai_category "V14: AI original"
+        text ai_affected_crews "V14: AI original, crew names"
+        text ai_immediate_action "V14: AI original"
         text rationale "V8: the model's explanation"
-        varchar status "PENDING_REVIEW, NEEDS_MANUAL_INPUT, ACCEPTED, REJECTED"
-        varchar manual_input_reason "V8: why NEEDS_MANUAL_INPUT"
+        varchar severity "nullable, working value (starts as the AI's)"
+        varchar category "nullable, working value"
+        text affected_crews "nullable, crew names one per line"
+        text immediate_action "nullable, working value"
+        varchar title "V14: incident field, nullable while open"
+        text description "V14: nullable while open"
+        timestamptz occurred_at "V14: nullable while open"
+        bigint daily_log_id FK "V14: optional, ON DELETE SET NULL"
+        text root_cause "V14: AR2 field"
+        text witnesses "V14: AR2 field"
+        text medical_treatment "V14: AR2 field"
+        boolean authority_notified "V14: AR2 field"
+        varchar status "MANAGER_REVIEW, PENDING_REVIEW, NEEDS_MANUAL_INPUT, ACCEPTED, REJECTED, DISCARDED"
+        varchar manual_input_reason "V8: why the AI answer was not usable; required for NEEDS_MANUAL_INPUT"
         bigint created_by FK "AppUser"
-        bigint reviewed_by FK "AppUser, nullable"
+        bigint submitted_by FK "V14: site manager who sent it, null until sent"
+        timestamptz submitted_at "V14: null until sent"
+        bigint reviewed_by FK "AppUser who closed it (supervisor or, for DISCARDED, manager)"
         bigint incident_id FK "nullable, unique: set on acceptance"
         timestamptz created_at "default now()"
         timestamptz reviewed_at "nullable"
@@ -204,7 +221,7 @@ erDiagram
     NOTIFICATION {
         bigint id PK
         bigint recipient_id FK "AppUser"
-        varchar type "CORRECTIVE_ACTION_OVERDUE, DAILY_LOG_UNSIGNED, REOPEN_REQUESTED, HIGH_SEVERITY_INCIDENT, AI_DRAFT_CREATED"
+        varchar type "8 values, see Notifications (V6, V10, V14, V15)"
         varchar title "not blank"
         varchar body "nullable, free text of rows before V7"
         varchar body_key "V7: message key of the body"
@@ -285,8 +302,15 @@ no relation line to `DAILY_LOG` or `INCIDENT` because `entity_id` has no foreign
   `affected_crews` by `CrewNamesConverter` (one name per line), not a relation: the draft keeps
   what was proposed even if a crew is renamed or deactivated; the review form resolves the names
   to active crews (`crew.name` is unique). `IncidentDraft.incident` is a `@OneToOne(LAZY)` over the
-  unique `incident_id`. State changes go through `propose`, `needsManualInput`, `markAccepted`,
-  `markRejected`, which refuse to change a decided draft.
+  unique `incident_id`. Since V14 the draft keeps **two sets of values**: the AI's original
+  proposal (`ai_severity`, `ai_category`, `ai_affected_crews`, `ai_immediate_action`, plus
+  `rationale`), written once by `recordAiProposal` and never changed, and the working values
+  (the same four fields plus the incident fields and the four AR2 fields) that the site manager
+  and then the supervisor edit (`edit`). Screens show "AI proposed X → changed to Y" from the
+  two sets. State changes go through `recordAiProposal`, `edit`, `submit`, `discard`,
+  `refreshSupervisorStatus`, `markAccepted`, `markRejected`, which refuse a change in the wrong
+  status (`requireWithManager`, `requireWithSupervisor`). `daily_log_id` is a plain id, not a
+  relation: the draft only proposes the link.
 
 ## Business rules (confirmed 2026-11-08)
 
@@ -297,6 +321,7 @@ workflow rule with a flash message.
 |---|---|
 | A site is **Finished** when `end_date` is set and `end_date <= today`; otherwise it is **Active** (a future end date is only planned). There is no status column. | `SiteService.isFinished`, and the same condition in the `Active` / `Finished` filter query of the sites list (`SiteRepository.searchByStatusWithManager`). |
 | A daily log's date cannot be in the future. | `DailyLogService` (field error on *Date*). |
+| **Site period** (decided 14 Dec 2026): a daily log's date and an incident's day (in the sites' time zone) must lie within the site's period, on or after `start_date` and, when set, on or before `end_date`. A site's period cannot be changed so that an existing log or incident falls outside it. | `DailyLogService.checkDate`, `IncidentService.checkOccurredAt` (also for an incident created from an AI draft, and on *Send to supervisor*), `SiteService.requirePeriodCoversRecords` (field errors, 422 on the API); triggers `trg_daily_log_site_period` and `trg_site_period` (V15) for daily logs. |
 | One daily log per site and day. | `DailyLogService`, backed by `uk_daily_log_site_date`. |
 | Sign-off needs **at least one work entry**. | `DailyLogService.signOff` (flash error). |
 | A signed-off log and its children are read-only. | `DailyLogRules.requireEditable`, backed by the V3 triggers. |
@@ -329,8 +354,11 @@ list page has *mark as read* / *mark all as read* / *open*; only the recipient s
 | Type | Created when | Recipients | Producer |
 |---|---|---|---|
 | `REOPEN_REQUESTED` | A site manager requests a reopen | Every active `SAFETY_SUPERVISOR` | `LogReopenService.request` |
-| `HIGH_SEVERITY_INCIDENT` | An incident is reported as `HIGH` / `CRITICAL`, raised to it by an edit, or created from an accepted `HIGH` / `CRITICAL` AI draft | Every active `SAFETY_SUPERVISOR` | `IncidentService.report`, `update`, `createSignedOffFromDraft` |
-| `AI_DRAFT_CREATED` | A site manager's shift note became an AI draft | Every active `SAFETY_SUPERVISOR` | `IncidentDraftService.createFromShiftNote` (type added in V10) |
+| `HIGH_SEVERITY_INCIDENT` | An incident is reported as `HIGH` / `CRITICAL`, raised to it by an edit, or created from an accepted `HIGH` / `CRITICAL` AI draft | Every active `SAFETY_SUPERVISOR` except the user who caused it | `IncidentService.report`, `update`, `createSignedOffFromDraft` |
+| `INCIDENT_REPORTED` | A `LOW` / `MEDIUM` incident is reported (form or API) | Every active `SAFETY_SUPERVISOR` except the user who reported it | `IncidentService.report` (type added in V15) |
+| `AI_DRAFT_SUBMITTED` | A site manager sends a reviewed AI draft to the supervisors (*Send to supervisor*) | Every active `SAFETY_SUPERVISOR` | `IncidentDraftReviewService.submit` (type added in V14) |
+| `AI_DRAFT_CREATED` | **No longer sent** (legacy): before V14 the analysis of a shift note notified the supervisors at once. Kept so old notifications still render. | — | (type added in V10) |
+| `CORRECTIVE_ACTION_ASSIGNED` | A corrective action is created with an assignee, or its assignee changes | The new assignee, unless they assigned it to themselves | `CorrectiveActionService.create`, `update` (type added in V15) |
 | `CORRECTIVE_ACTION_OVERDUE` | The nightly job marks an `OPEN` action past its due date as `OVERDUE` | Every active `SAFETY_SUPERVISOR` and the action's assignee if active (once, also when the assignee is a supervisor) | `CorrectiveActionOverdueService.markOverdue` (job) |
 | `DAILY_LOG_UNSIGNED` | The morning job finds a log of an earlier day still `DRAFT` or `REOPENED` | The site's manager, if active; at most once per log and day | `UnsignedDailyLogReminderService.remind` (job) |
 
@@ -399,8 +427,8 @@ Confirmed on 2026-11-24. Capabilities of each role.
 | Role | Can | Cannot |
 |---|---|---|
 | `ADMIN` | Manage sites, crews and users (users are only deactivated, never deleted). Read everything. | Write daily logs, reopen requests, incidents or corrective actions. |
-| `SITE_MANAGER` | On the sites they manage: create, edit and delete daily logs, work entries and crew rows; sign off a log; request a reopen (with reason); report incidents; edit an own-site incident while `REPORTED`; start review, sign off and close `LOW` / `MEDIUM` incidents of the own site; delete a `REPORTED` incident without corrective actions; write shift notes for the AI draft. Mark as done a corrective action assigned to them. Read every site. | Edit a signed-off log; approve or reject a reopen; move a `HIGH` / `CRITICAL` incident through the workflow or lower its severity; manage corrective actions; accept AI drafts. |
-| `SAFETY_SUPERVISOR` | On every site: approve or reject reopen requests (own queue); start review, sign off and close incidents of any severity (only role for `HIGH` / `CRITICAL`); edit incidents while `REPORTED` or `UNDER_REVIEW`, including lowering a `HIGH` / `CRITICAL` severity; create, edit, assign, mark as done and delete corrective actions; review and accept AI drafts. Read everything. | Manage users, sites and crews; write daily logs; report incidents. |
+| `SITE_MANAGER` | On the sites they manage: create, edit and delete daily logs, work entries and crew rows; sign off a log; request a reopen (with reason); report incidents; edit an own-site incident while `REPORTED`; start review, sign off and close `LOW` / `MEDIUM` incidents of the own site; delete a `REPORTED` incident without corrective actions; write shift notes for the AI draft, then review, complete, send or discard the unsent draft. Mark as done (with a completion note) a corrective action assigned to them. Read every site. | Edit a signed-off log; approve or reject a reopen; move a `HIGH` / `CRITICAL` incident through the workflow or lower its severity; manage corrective actions; change an AI draft once it is sent; sign or reject AI drafts. |
+| `SAFETY_SUPERVISOR` | On every site: approve or reject reopen requests (own queue); start review, sign off and close incidents of any severity (only role for `HIGH` / `CRITICAL`); edit incidents while `REPORTED` or `UNDER_REVIEW`, including lowering a `HIGH` / `CRITICAL` severity; create, edit, assign, mark as done and delete corrective actions; review, edit, sign or reject AI drafts **sent** by a site manager. Read everything. | Manage users, sites and crews; write daily logs; report incidents; act on an AI draft the site manager has not sent yet (403). |
 | `INSPECTOR` | Read logs, incidents, revision history; view the compliance report. | Any write operation. |
 
 Authorization is enforced on service methods (`@PreAuthorize`), and the Thymeleaf security
@@ -431,19 +459,23 @@ signed-in user.
 | Start review, sign off, close an incident | no | own sites, `LOW` / `MEDIUM` only | yes, any severity | no |
 | Delete an incident (`REPORTED`, no corrective actions) | no | own sites only | no | no |
 | Create, edit, delete a corrective action | no | no | yes | no |
-| Mark a corrective action as done | no | if they are its assignee | yes | no |
+| Mark a corrective action as done (completion note required) | no | if they are its assignee | yes | no |
 | List, create and edit users; activate / deactivate; assign sites | yes | no | no | no |
 | Write a shift note → AI draft (`/assisted-reporting`, `POST /api/v1/incident-drafts`), within the daily cap | no | own sites only | no | no |
 | Read AI drafts and the review queue; own AI usage of the day | yes | yes | yes | yes |
-| Edit, reject or sign an AI draft (signing creates the incident, already signed off) | no | no | yes | no |
+| Edit (*Save draft*), send to supervisor or discard an AI draft in `MANAGER_REVIEW` | no | own sites only | no (403) | no |
+| Edit (*Save draft*), reject or sign an AI draft that was sent (`PENDING_REVIEW` / `NEEDS_MANUAL_INPUT`; signing creates the incident, already signed off) | no | no (409 once sent) | yes | no |
 | Read the compliance report of every site or one site (`/reports/compliance`, `/sites/{id}/compliance`, `GET /api/v1/reports/compliance`), including *Export report* | yes | yes, every site | yes | yes |
 | Own profile: name, preferred language, password | yes | yes | yes | yes |
 | Own notifications: read, mark as read | yes | yes | yes | yes |
 
 A refused call throws `AccessDeniedException` before the method body runs; the screen answers
 with the 403 page, the API with a 403 `ProblemDetail`. An id that does not exist answers 404,
-not 403 (`SiteAccess` and `IncidentAccess` let the call through and the service throws its
-not-found exception). `RoleAccessMatrixTests` calls representative endpoints of these rows
+not 403 (`SiteAccess`, `IncidentAccess` and `IncidentDraftAccess` let the call through and the
+service throws its not-found exception). On AI drafts, 403 means "not your business" (another
+site's manager, a supervisor on an unsent draft, a manager trying to sign) and 409 means "it was
+yours, but the status moved on" (the manager's draft is already sent, the draft is closed, a
+second click). `RoleAccessMatrixTests` calls representative endpoints of these rows
 (pages, and POSTs with a valid CSRF token and body) as each of the five demo users and
 anonymously, and expects success for the allowed users and 403 for everyone else; the API
 controller tests check the 403 of the API per role.
@@ -473,13 +505,14 @@ Confirmed on 2026-11-24 (AR2). Implemented in `IncidentService` and `CorrectiveA
 | `HIGH` / `CRITICAL` need root cause, witnesses, medical treatment and authority notified: on report, on every edit and again at sign-off. Blank text counts as missing. | `IncidentRules.missingSeverityFields` → `MissingSeverityFieldsException` (422 with every missing field); `ck_incident_severity_fields` (V3) as the database safety net for `SIGNED_OFF` / `CLOSED`. |
 | `HIGH` / `CRITICAL` are moved through the workflow (start review, sign-off, close) only by a safety supervisor. | `@PreAuthorize` with `@incidentAccess.isLowSeverityOnOwnSite`, repeated on the loaded record in the service. |
 | Only a safety supervisor may lower a `HIGH` / `CRITICAL` severity (otherwise a manager could downgrade and sign it himself). | `IncidentService.update` (field error on *Severity*). |
-| Raising an incident to `HIGH` / `CRITICAL`, or reporting it as such, notifies every active safety supervisor. | `NotificationPublisher` (`HIGH_SEVERITY_INCIDENT`). |
+| Every reported incident notifies every active safety supervisor except the one who acted: `HIGH_SEVERITY_INCIDENT` for `HIGH` / `CRITICAL` (also when an edit raises it to that level), `INCIDENT_REPORTED` for `LOW` / `MEDIUM` (decided 15 Dec 2026). Who may sign / close does not change. | `IncidentService.notifyReported`, `NotificationPublisher.notifyRoleExcept`. |
 | Edit: site manager only while `REPORTED`; supervisor while `REPORTED` or `UNDER_REVIEW`; no edit after sign-off. | `IncidentService.update` (409). |
 | Delete: only a `REPORTED` incident without corrective actions. | `IncidentService.delete` (409). |
 | Close: only `SIGNED_OFF`, and only when every corrective action is `DONE`. | `IncidentService.close` (409). |
-| The incident date cannot be in the future; the optional daily log must belong to the same site; a newly added affected crew must be active. | `IncidentService` (field errors / 422). |
+| The incident date cannot be in the future and its day must lie within the site's period; the optional daily log must belong to the same site; a newly added affected crew must be active. | `IncidentService` (field errors / 422). |
 | Corrective actions: not on a `CLOSED` incident; due date not in the past (an unchanged past date of an overdue action may stay); the assignee is optional and must be an active `SITE_MANAGER` or `SAFETY_SUPERVISOR`; a `DONE` action is final (no edit, no delete). | `CorrectiveActionService` (field errors / 422, 409). |
-| *Mark as done* by a supervisor or by the action's assignee; `completed_at` is set. | `@PreAuthorize` with `@incidentAccess.isAssignee`; `ck_corrective_action_completed`. |
+| *Mark as done* by a supervisor or by the action's assignee, with a required **completion note** (what was done, at most 2000 characters); `completed_at` and `completed_by` are set. The note is shown on the incident detail, in the API responses and in the compliance report. | `@PreAuthorize` with `@incidentAccess.isAssignee`; `CorrectiveActionService.markDone` (field error / 422); `ck_corrective_action_completed`, `ck_corrective_action_completion_note` (V15). |
+| Giving an action to an assignee (on create, or a new assignee on edit) notifies that user, unless they assigned it to themselves. | `CorrectiveActionService.notifyAssigned` (`CORRECTIVE_ACTION_ASSIGNED`). |
 | `OPEN` → `OVERDUE` is set by the nightly job, not on read ([scheduled jobs](#scheduled-jobs)). Moving the due date of an `OVERDUE` action to today or later makes it `OPEN` again. | `CorrectiveActionOverdueService`; `CorrectiveActionService.update`. |
 | Every change sends the version the user saw; a corrective action change bumps the incident's version. | `IncidentRules.requireVersion`, `OPTIMISTIC_FORCE_INCREMENT` on the incident (409). |
 
@@ -492,11 +525,14 @@ Classes: `IncidentDraftService`, `IncidentDraftReviewService`
 |---|---|
 | Only the site manager of the site writes a shift note; at most 4000 characters, not blank. | `@PreAuthorize` with `@siteAccess.canManageSite(#siteId)`; `IncidentDraftService` (422). |
 | At most `AI_DAILY_REQUEST_LIMIT` (default 20) AI requests per user per day, counted before the call, also when the provider then fails. | `AiRequestCap` (429), `ai_request_usage` upsert. |
-| The AI output is validated like user input; an invalid, incomplete or missing answer still gives a draft, `NEEDS_MANUAL_INPUT` with the reason. | `IncidentDraftProposalValidator`, `ck_incident_draft_manual_input`. |
-| A draft is never an incident. Only a safety supervisor edits, rejects or signs it, and only while it is open. | `@PreAuthorize("hasRole('SAFETY_SUPERVISOR')")`, status check after `SELECT ... FOR UPDATE` (409 when decided). |
-| Signing creates the incident already `SIGNED_OFF` by the supervisor, reported by the note's author, with every AR2 rule of report + sign-off; draft `ACCEPTED` in the same transaction. | `IncidentService.createSignedOffFromDraft` (422 for missing `HIGH` / `CRITICAL` fields), `ck_incident_draft_incident`, `uk_incident_draft_incident`. |
-| Every active safety supervisor is told about a new draft. | `NotificationPublisher` (`AI_DRAFT_CREATED`). |
-| The review actions are recorded. | `@AuditedAction` (`INCIDENT_DRAFT_UPDATED`, `_REJECTED`, `_ACCEPTED`, `INCIDENT_CREATED_FROM_DRAFT`). |
+| The AI output is validated like user input; an invalid, incomplete or missing answer still gives a draft, with the reason (`manual_input_reason`) shown to the site manager. Every new draft starts as `MANAGER_REVIEW`; the AI's proposal is also stored unchanged in the `ai_*` columns. | `IncidentDraftProposalValidator`, `IncidentDraft.recordAiProposal`. |
+| A draft is never an incident. **Two people review it, one after the other** (decided 14 Dec 2026, V14): first the site manager of the draft's site, then a safety supervisor. | `@PreAuthorize` with `@incidentDraftAccess.isOnOwnSite` (manager) or `@incidentDraftAccess.wasSent` (supervisor); status check after `SELECT ... FOR UPDATE`. |
+| `MANAGER_REVIEW`: only the site manager of the site may *Save draft* (anything, half done is fine), *Send to supervisor* or *Discard* (`DISCARDED`). Supervisors do not see it in their queue and get 403 if they act on it. | `IncidentDraftReviewService.update` / `submit` / `discard` (403, 409 once sent or closed). |
+| *Send to supervisor* applies the checks of sign-off: title, time, severity, category, description and immediate action required; for `HIGH` / `CRITICAL` the four AR2 fields; time not in the future and within the site's period; crews and daily log valid. Then `PENDING_REVIEW` with `submitted_by` / `submitted_at`. | `IncidentDraftReviewService.requireReadyForSupervisor`, `IncidentRules.missingSeverityFields` (422 listing the missing fields); `ck_incident_draft_submitted`. |
+| Sent drafts (`PENDING_REVIEW`, `NEEDS_MANUAL_INPUT`): only a safety supervisor edits, rejects or signs them; the manager gets 409. A supervisor's *Save draft* sets `NEEDS_MANUAL_INPUT` when severity, category or immediate action is cleared, `PENDING_REVIEW` otherwise. | `IncidentDraftReviewService` (409 when not in the caller's hands). |
+| Signing creates the incident already `SIGNED_OFF` by the supervisor, reported by the note's author, with every AR2 rule of report + sign-off (including the site period); draft `ACCEPTED` in the same transaction. | `IncidentService.createSignedOffFromDraft` (422 for missing `HIGH` / `CRITICAL` fields), `ck_incident_draft_incident`, `uk_incident_draft_incident`. |
+| The supervisors are told when a draft is **sent**, not when it is created. | `NotificationPublisher` (`AI_DRAFT_SUBMITTED`; `AI_DRAFT_CREATED` is legacy). |
+| Every review action is recorded. | `@AuditedAction` (`INCIDENT_DRAFT_UPDATED`, `_SUBMITTED`, `_DISCARDED`, `_REJECTED`, `_ACCEPTED`, `INCIDENT_CREATED_FROM_DRAFT`). |
 
 ### Compliance report (AR3)
 
@@ -616,7 +652,7 @@ Values of `CorrectiveActionStatus`.
 ```mermaid
 stateDiagram-v2
     [*] --> OPEN : SAFETY_SUPERVISOR adds (due date today or later)
-    OPEN --> DONE : mark as done (supervisor or assignee), completed_at set
+    OPEN --> DONE : mark as done (supervisor or assignee), completion note required, completed_at and completed_by set
     OPEN --> OVERDUE : nightly job 00:15, due date before today (System)
     OVERDUE --> OPEN : supervisor moves the due date to today or later
     OVERDUE --> DONE : mark as done
@@ -631,21 +667,30 @@ No change on a `CLOSED` incident.
 
 ### Incident draft (AI output)
 
-Values of `IncidentDraftStatus`; `ManualInputReason` says why a draft is `NEEDS_MANUAL_INPUT`.
+Values of `IncidentDraftStatus` (since V14, decided 14 Dec 2026). `ManualInputReason` says why
+the AI could not give a complete, usable proposal; it is recorded when the draft is created and
+kept for the life of the draft.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PENDING_REVIEW : site manager's note, valid and complete AI output
-    [*] --> NEEDS_MANUAL_INPUT : no incident found, incomplete or invalid output, unknown crew, provider down / 429 / timeout
+    [*] --> MANAGER_REVIEW : site manager's shift note analysed (complete or not, provider up or down)
+    MANAGER_REVIEW --> MANAGER_REVIEW : site manager saves draft (any values)
+    MANAGER_REVIEW --> PENDING_REVIEW : site manager sends to supervisor (sign-off checks pass), supervisors notified
+    MANAGER_REVIEW --> DISCARDED : site manager discards
+    PENDING_REVIEW --> NEEDS_MANUAL_INPUT : supervisor saves with severity, category or immediate action cleared
     NEEDS_MANUAL_INPUT --> PENDING_REVIEW : supervisor saves a complete draft
-    PENDING_REVIEW --> NEEDS_MANUAL_INPUT : supervisor saves an incomplete draft
     PENDING_REVIEW --> ACCEPTED : supervisor signs, Incident created SIGNED_OFF (one transaction)
     NEEDS_MANUAL_INPUT --> ACCEPTED : supervisor completes and signs
     PENDING_REVIEW --> REJECTED : supervisor rejects
     NEEDS_MANUAL_INPUT --> REJECTED : supervisor rejects
     ACCEPTED --> [*]
     REJECTED --> [*]
+    DISCARDED --> [*]
 ```
+
+`NEEDS_MANUAL_INPUT` is a supervisor-side status only: drafts created before V14 started there,
+and a supervisor's *Save draft* moves a draft there when she clears a required field. A new draft
+whose AI answer was unusable is `MANAGER_REVIEW` with a reason.
 
 | Reason (`manual_input_reason`) | Set when |
 |---|---|
@@ -657,6 +702,6 @@ stateDiagram-v2
 | `UNKNOWN_CREW` | a crew id not in the list given to the model (dropped) |
 | `NO_INCIDENT_DETECTED` | the model answered category `NONE` |
 
-`ACCEPTED` and `REJECTED` are final: every review action on them answers 409, and the entity
-refuses the change as well. Only `SAFETY_SUPERVISOR` moves a draft; the site manager only
-creates it.
+`ACCEPTED`, `REJECTED` and `DISCARDED` are final: every action on them answers 409, and the
+entity refuses the change as well. `DISCARDED` is not `REJECTED`: a rejected draft is "a safety
+supervisor decided this is not an incident", a discarded one never reached a supervisor.

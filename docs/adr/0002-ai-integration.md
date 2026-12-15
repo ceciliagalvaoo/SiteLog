@@ -3,12 +3,13 @@ title: "ADR-0002: AI integration for incident drafts"
 sidebar_label: "0002 AI integration"
 sidebar_position: 2
 slug: /adr/0002-ai-integration
-description: How a free-text shift note becomes an incident draft — a port with an Anthropic Claude adapter (Spring AI 2.x, structured output) and a deterministic stub, output validation, request cap, and mandatory supervisor review.
+description: How a free-text shift note becomes an incident draft — a port with an Anthropic Claude adapter (Spring AI 2.x, structured output) and a deterministic stub, output validation, request cap, and mandatory human review (site manager first since the 2026-12-14 amendment, then the safety supervisor who signs).
 ---
 
 # ADR-0002: AI integration for incident drafts
 
-- **Status:** Accepted
+- **Status:** Accepted; amended 2026-12-14 (decision 10: the site manager reviews the draft
+  before the supervisor, see [Amendment](#amendment-2026-12-14-site-manager-reviews-the-draft-first))
 - **Decision date:** 2026-11-29
 
 ## Context
@@ -181,6 +182,85 @@ Forces:
 - **Latency of seconds on the screen.** The form shows a loading state; the request thread waits
   for the provider (no async job), which is acceptable for one note at a time.
 
+## Amendment 2026-12-14: site manager reviews the draft first
+
+Decisions 1–9 are unchanged. Decision 10 (who reviews the draft) is replaced as follows; the text
+above is kept as it was decided on 2026-11-29. Migration `V14__ai_draft_manager_review.sql`.
+
+### Context
+
+End-to-end testing in week 16 showed two problems with the flow of decision 10:
+
+1. **The supervisor had to invent facts.** Signing a `HIGH` / `CRITICAL` draft needs root cause,
+   witnesses, medical treatment and authority notified (AR2). The supervisor was not on site; the
+   site manager who wrote the note was, but had no way to add them to the draft.
+2. **The AI flow differed from the manual one.** A manually reported incident is written by the
+   site manager with every field and then reviewed by the supervisor. An AI draft went straight
+   from the model to every supervisor's queue (and notification), so an obviously wrong proposal
+   (wrong severity, "no incident") disturbed the supervisors before anyone had looked at it.
+
+### Decision
+
+1. **Two reviews, one after the other.** A new draft is `MANAGER_REVIEW` and belongs to the site
+   manager of the draft's site (`@incidentDraftAccess.isOnOwnSite`). He can *Save draft* (any
+   values, half done is fine), *Send to supervisor* (→ `PENDING_REVIEW`, `submitted_by` /
+   `submitted_at` set) or *Discard* (→ `DISCARDED`, a new final status, distinct from `REJECTED`,
+   which means "a supervisor decided this is not an incident").
+2. **The draft carries the incident fields.** Title, description, time, optional daily log and
+   the four AR2 fields are columns of `incident_draft`, so the supervisor receives a pre-filled
+   form and normally only checks and signs.
+3. **"Send" applies the sign-off checks.** Required fields, the AR2 fields for `HIGH` /
+   `CRITICAL` (`IncidentRules.missingSeverityFields`, the rule of the incident form), no future
+   time, time within the site's period, valid crews and daily log. The manager fixes the problem
+   before sending, instead of the supervisor finding it when she signs (422 listing the fields).
+4. **The AI's original proposal is kept.** `ai_severity`, `ai_category`, `ai_affected_crews`,
+   `ai_immediate_action` (and `rationale`) are written once and never changed; the screens show
+   "AI proposed X → changed to Y". This keeps the evidence of what the model said next to what
+   people decided, and it is what the evaluation needs to judge the model later.
+5. **Supervisors are notified on send, not on creation** (`AI_DRAFT_SUBMITTED`; `AI_DRAFT_CREATED`
+   stays in the `CHECK` for old rows and is no longer written). An unsent draft is not in the
+   supervisor's queue.
+6. **403 vs 409.** A supervisor acting on an unsent draft, another site's manager, or a manager
+   trying to sign gets **403** (`@PreAuthorize`, the draft is not their business). When the draft
+   was the caller's business but its status moved on (already sent, closed, a second click), the
+   answer is **409**. Every step locks the row first (`SELECT ... FOR UPDATE`), so a double click
+   on *Send* sends and notifies once.
+7. **Supervisor step unchanged in substance:** edit (*Save draft*; clearing severity, category or
+   immediate action gives `NEEDS_MANUAL_INPUT`), reject, or sign (incident created `SIGNED_OFF` in
+   one transaction, as in decision 10).
+8. **Severity guide.** The same definitions of `LOW` / `MEDIUM` / `HIGH` / `CRITICAL` and the rule
+   "when unsure, choose the higher one" that the prompt gives the model are shown next to every
+   severity select (incident form and draft form) and in the OpenAPI description
+   (`ApiDocs.SEVERITY_GUIDE`). The prompt's instructions to the model are unchanged (only a
+   template comment was added), so the evaluation results stay valid.
+
+### Alternatives rejected
+
+| Alternative | Why rejected |
+|---|---|
+| Keep the supervisor as the only reviewer and let her type the AR2 fields | She was not on site; the fields would be guesses or a phone call away, which defeats the point of a structured record. |
+| Let the site manager sign `LOW` / `MEDIUM` drafts himself | AR2 lets a manager sign `LOW` / `MEDIUM` incidents, but an AI proposal could then become a signed incident without a supervisor ever seeing it. The rule "AI output only creates a draft; a supervisor signs" stays absolute. |
+| Overwrite the AI's values when people edit (one set of columns) | The record of what the model proposed would be lost; "AI proposed X → changed to Y" and a later evaluation of the model on real drafts would be impossible. |
+| Reuse `REJECTED` for the manager's discard | The audit trail could not tell "a supervisor judged it" from "the author withdrew it before anyone saw it". |
+| Create a `REPORTED` incident from the draft when the manager sends it | Same objection as in decision 10's alternatives: an AI-originated record would exist as an incident before a supervisor checked it. |
+
+### Consequences accepted
+
+- **One more step for the site manager.** After *Analyse note* he must check, complete and send
+  the draft; nothing reaches the supervisors until he does. A draft he forgets stays in his queue
+  (`/assisted-reporting/drafts`), not in theirs.
+- **Wider table.** `incident_draft` gets 14 more columns in V14 (the AI originals, the incident fields and the sender). The
+  alternative (an incident row in a "draft" status) would have mixed AI proposals into incident
+  lists, the compliance report and notifications.
+- **Old rows backfilled.** Drafts written before V14 are marked as sent by their author at
+  creation time, and their `ai_*` columns get the current values (earlier supervisor corrections
+  are in `domain_action`, not in the AI columns).
+- **`NEEDS_MANUAL_INPUT` is now supervisor-side only**: a new draft with an unusable AI answer is
+  `MANAGER_REVIEW` with the reason (decision 6's table now sets the reason, not the status).
+- **More tests:** the manager and supervisor paths, 403 / 409 per role and status, the double
+  click, and the notification only on send (`IncidentDraftReviewServiceTests`,
+  `IncidentDraftFlowTests`, `IncidentDraftHttpFlowTests`, `RoleAccessMatrixTests`).
+
 ### Cost
 
 Estimate per call with the defaults: system prompt with schema and crew list
@@ -225,15 +305,20 @@ or logs.
 - **Prompt:** `src/main/resources/prompts/incident-draft.st`.
 - **Services:** `IncidentDraftService` (create, read, list, usage), `IncidentDraftProposalValidator`,
   `AiRequestCap` + `AiRequestUsageRepository` (`JdbcClient` upsert), `IncidentDraftReviewService`
-  (update, reject, accept), `IncidentService.createSignedOffFromDraft`.
+  (update; since V14 also submit and discard for the site manager; reject, accept),
+  `IncidentDraftAccess` (V14: `isOnOwnSite`, `wasSent`), `IncidentService.createSignedOffFromDraft`.
 - **Schema:** V8 (`incident_draft.rationale`, `manual_input_reason` with its checks,
   `ix_incident_draft_status`, table `ai_request_usage`), V10 (domain actions of the review,
-  notification type `AI_DRAFT_CREATED`). Details in [Database schema](../architecture/database.md).
+  notification type `AI_DRAFT_CREATED`), V14 (manager review: `ai_*` and incident columns,
+  `submitted_by` / `submitted_at`, `MANAGER_REVIEW` / `DISCARDED`, `AI_DRAFT_SUBMITTED`). Details in
+  [Database schema](../architecture/database.md).
 - **Screens:** `/assisted-reporting` (shift note form and daily usage), `/assisted-reporting/drafts`
-  (review queue), `/assisted-reporting/drafts/{id}` (note and proposal side by side, review
-  panel for the supervisor) — `ai.web.AssistedReportingController`, templates `ai/shift-note.html`,
+  (the caller's queue: the site manager's unsent drafts, or the drafts sent to the supervisors),
+  `/assisted-reporting/drafts/{id}` (note and AI proposal side by side; the manager's form while
+  `MANAGER_REVIEW` with *Save draft* / *Send to supervisor* / *Discard*, the supervisor's review
+  form once sent) — `ai.web.AssistedReportingController`, templates `ai/shift-note.html`,
   `ai/drafts.html`.
-- **REST:** `/api/v1/incident-drafts` — `api.ai.IncidentDraftApiController`
+- **REST:** `/api/v1/incident-drafts` (since V14 also `POST {id}/submit` and `POST {id}/discard`) — `api.ai.IncidentDraftApiController`
   ([Architecture — AI feature](../architecture/overview.md#15-ai-incident-drafts)).
 - **Tests (all with the stub or a fake extractor, never the real provider):**
   `IncidentDraftProposalValidatorTests`, `IncidentDraftServiceTests`, `AiRequestCapTests`,

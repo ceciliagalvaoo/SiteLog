@@ -130,6 +130,10 @@ filters by a **period** (the last 30 days by default, at most a year) and, optio
 | 3 | `correctiveActionCounts` | `corrective_action` join `incident` | the incident's period, one site or all |
 | 4 | `correctiveActions` (page + count) | `corrective_action` join `incident`, `site`, `app_user` | same, plus the status filter, `order by due_date, id` |
 
+Since V15 (week 16) query 4 also selects the completion note and left-joins `app_user` a second
+time for `completed_by`; it is still one statement per page, so the counts below did not change
+(`ComplianceReportQueryCountTests` still passes). The plans below were measured before V15.
+
 Indexes that existed before V11 (V2/V3): `incident (site_id)`, `daily_log (site_id, log_date)`
 (unique), `corrective_action (incident_id)`. None of them has the **period** column where the
 period is the only filter, and `incident (site_id)` returns every incident the site ever had.

@@ -182,7 +182,7 @@ Recommended: **Blueprint** (the service definition is versioned in `render.yaml`
 2. Render reads `render.yaml` and asks for the values marked `sync: false`: paste `DB_URL`,
    `DB_USERNAME`, `DB_PASSWORD` from step 1. Confirm (**Apply**).
 3. The first build takes a few minutes (Maven downloads the dependencies). Follow it in **Logs**:
-   Flyway lists the migrations `V1`…`V10`, then `Started SiteLogApplication`.
+   Flyway lists the migrations `V1`…`V15`, then `Started SiteLogApplication`.
 4. Open `https://<service-name>.onrender.com/actuator/health` → `{"status":"UP"}`.
 
 Equivalent manual setup (if a Blueprint is not used): **New → Web Service** → repository → 
@@ -235,7 +235,8 @@ Optional variables (read only with `ai`; defaults in `application-ai.yml`, the c
 | `AI_DAILY_REQUEST_LIMIT` | `20` | Requests per user per day (all profiles); `0` = feature off. |
 
 If the key is wrong or revoked the application still starts (the key is only checked on a call):
-every draft becomes `NEEDS_MANUAL_INPUT` / `PROVIDER_UNAVAILABLE` and the log shows
+every draft is stored with the reason `PROVIDER_UNAVAILABLE` (status `MANAGER_REVIEW`, the site
+manager fills it in or uses the manual form) and the log shows
 `Anthropic rejected the API key (check ANTHROPIC_API_KEY)`.
 
 Locally: put `ANTHROPIC_API_KEY=...` in `.env` and run
@@ -295,6 +296,27 @@ month, so this works for one always-on free service per workspace. The monitor w
 e-mail alerts; its first checks found the instance waking up (`502 Bad Gateway` with
 `X-Render-Routing: no-deploy` for about a minute) and it has been up since. The same short `502`
 can appear while Render swaps the container during a deploy; it clears on the next check.
+
+## Migrations V14 and V15 on an existing database
+
+The week 16 fixes (14–15 Dec 2026) add two migrations that Flyway applies on the next boot, like
+every other one; nothing is done by hand.
+
+- **V14** (AI drafts reviewed by the site manager first) backfills the existing drafts: they are
+  marked as sent by their author at their creation time, so the open ones stay in the
+  supervisor's queue.
+- **V15** backfills corrective actions already `DONE` with the note "Completed before completion
+  notes were recorded." and adds the site-period triggers. The triggers do **not** re-check old
+  rows. If production holds a daily log or an incident dated outside its site's period (the
+  case that hid a site from the *All sites* compliance report), fix it in the application:
+  the admin widens the site period (*Site settings*, the rule accepts a wider period) or the site
+  manager corrects the log date. A query to find such logs in the Supabase SQL editor:
+
+  ```sql
+  select s.code, s.start_date, s.end_date, d.id, d.log_date
+  from daily_log d join site s on s.id = d.site_id
+  where d.log_date < s.start_date or (s.end_date is not null and d.log_date > s.end_date);
+  ```
 
 ## Redeploy (rehearsal for the defence)
 
