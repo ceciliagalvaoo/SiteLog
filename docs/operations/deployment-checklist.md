@@ -251,10 +251,14 @@ A line with `outcome=FAILED` would show the error class. In Supabase,
 
 ## 7. Cold start
 
-- The UptimeRobot monitor requests `/actuator/health` every 5 minutes, so the free instance
+- The cron-job.org job sends `GET /actuator/health` every 10 minutes, so the free instance
   does not reach Render's 15-minute idle limit and stays awake; the same request opens a
   database connection, so the Supabase project never counts as inactive.
-- If the instance does sleep (monitor paused, free hours used up), the first request waits for
+- The UptimeRobot monitor (`HEAD` every 5 minutes) only alerts: a `HEAD` does not wake a
+  sleeping instance (14 Dec 2026: down from 21:31 UTC for about 7 hours with `502` and
+  `X-Render-Routing: no-deploy`, no Render event, back after one `GET`). The cron-job.org job was
+  added on 15 Dec 2026 for that reason.
+- If the instance does sleep (keep-alive job paused, free hours used up), the first request waits for
   the container and the JVM: about **1–3 minutes**. Local measurement with the free plan's limits
   (512 MB, 0.1 CPU): 168 s to `Started SiteLogApplication`. After the restart observed on
   7 December (below) the instance answered `200` on `/actuator/health` about 2 minutes after

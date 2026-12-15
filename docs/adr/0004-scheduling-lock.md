@@ -106,9 +106,9 @@ retry policy, no job parameters, no history beyond a log line).
   instance is awake at that time. The overdue job catches up on the next run that happens
   (`due_date < today` covers every earlier day); the reminder job covers the last 7 days
   (`JOB_UNSIGNED_LOGS_LOOKBACK_DAYS`). Quartz misfire handling would not change this: it also
-  needs a running instance. In production the instance is kept awake by an external uptime
-  monitor (UptimeRobot) that requests `/actuator/health` every 5 minutes, below Render's 15-minute
-  idle limit, so the triggers fire; the catch-up behaviour above remains the safety net if the
+  needs a running instance. In production the instance is kept awake by an external scheduler
+  (cron-job.org) that sends `GET /actuator/health` every 10 minutes, below Render's 15-minute
+  idle limit, so the triggers fire (an UptimeRobot monitor alerts when it is down); the catch-up behaviour above remains the safety net if the
   monitor stops. A paid instance that does not sleep would remove the dependency on the monitor.
 - **A skipped run leaves no line in `sitelog.jobs`.** A run that did not get the lock never
   reaches the job method; ShedLock logs it at debug level only. The `shedlock` row

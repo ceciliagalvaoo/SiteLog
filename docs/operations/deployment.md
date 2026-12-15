@@ -272,13 +272,25 @@ instance wakes. The overdue job catches up on the next run that does happen (eve
 before today); the reminder covers the last 7 days. On the free plan the jobs therefore only run
 on days when the instance is awake at that time.
 
-**Keep-alive monitor:** an UptimeRobot HTTP(s) monitor requests
-`https://sitelog-aq2e.onrender.com/actuator/health` every 5 minutes. Render puts a free instance to
-sleep after 15 minutes without traffic, so the instance stays awake and the 00:15 and 08:00
-triggers fire. The health check also opens a database connection, so the Supabase project sees
-activity and does not pause for inactivity. Setup: UptimeRobot → *Add New Monitor* → type
-*HTTP(s)*, URL as above, interval 5 minutes. The monitor's uptime page also shows when the
-service was down. A free instance kept awake uses about 744 of the 750 free instance hours a
+**Keep-alive and alerting (two external services, two jobs):**
+
+| Service | Request | Role |
+|---|---|---|
+| cron-job.org | `GET https://sitelog-aq2e.onrender.com/actuator/health` every 10 minutes, timeout 30 s | **Keep-alive:** Render puts a free instance to sleep after 15 minutes without traffic, and a `GET` wakes a sleeping one, so the instance stays awake and the 00:15 and 08:00 triggers fire. |
+| UptimeRobot | `HEAD` on the same URL every 5 minutes (the only method of the free plan) | **Alerting:** e-mail when the service is down and back up; its uptime page keeps the incident history. |
+
+The health check also opens a database connection, so the Supabase project sees activity and
+does not pause for inactivity. Setup: cron-job.org → *Create cronjob* → URL as above, every
+10 minutes, *Advanced*: method `GET`, timeout 30 s, failure notifications off (UptimeRobot alerts),
+"disabled because of too many failures" notification on. UptimeRobot → *Add New Monitor* → type
+*HTTP(s)*, interval 5 minutes.
+
+Why two: until 15 Dec 2026 UptimeRobot alone kept the instance awake. On 14 Dec 2026 at 21:31 UTC
+the instance stopped (no event in Render's Events, no incident on Render's status page), and every
+`HEAD` from then on got `502` with `X-Render-Routing: no-deploy`: a `HEAD` does not wake a
+sleeping free instance. The service stayed down for about 7 hours, until one `GET` woke it in about
+50 s. The cron-job.org job was added the next morning so a stopped instance is woken within
+10 minutes. A free instance kept awake uses about 744 of the 750 free instance hours a
 month, so this works for one always-on free service per workspace. The monitor was set up on 7 Dec 2026 with
 e-mail alerts; its first checks found the instance waking up (`502 Bad Gateway` with
 `X-Render-Routing: no-deploy` for about a minute) and it has been up since. The same short `502`

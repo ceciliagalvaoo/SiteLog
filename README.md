@@ -393,8 +393,8 @@ creates the incident already signed off, with the same high-severity rules (AR2)
 - **Configuration:** `SITELOG_JOBS_ENABLED` (default `true`), `JOB_OVERDUE_ACTIONS_CRON`,
   `JOB_UNSIGNED_LOGS_CRON`, `JOB_UNSIGNED_LOGS_LOOKBACK_DAYS`; off in the tests, which call the
   jobs directly. One `job_run` log line per run (logger `sitelog.jobs`).
-- **Free plan:** a sleeping Render instance runs no trigger, so an UptimeRobot monitor requests
-  `/actuator/health` every 5 minutes to keep it awake; see
+- **Free plan:** a sleeping Render instance runs no trigger, so a cron-job.org job sends `GET
+  /actuator/health` every 10 minutes to keep it awake (an UptimeRobot monitor only alerts); see
   [Deployment — Scheduled jobs](docs/operations/deployment.md#scheduled-jobs).
 
 Details: [Architecture — Scheduled jobs](docs/architecture/overview.md#17-scheduled-jobs).
@@ -451,9 +451,13 @@ up (see Cold start below).
 ### Cold start
 
 The Render free web service sleeps after 15 minutes without traffic, and a free Supabase project
-pauses after a week without activity. An UptimeRobot monitor requests `/actuator/health` every
-5 minutes (the check also uses the database), so normally the instance is awake and the database
-active. If it does sleep, the first request takes about 1–3 minutes (168 s measured locally with
+pauses after a week without activity. A cron-job.org job sends `GET /actuator/health` every
+10 minutes (the check also uses the database), so normally the instance is awake and the database
+active; an UptimeRobot monitor (`HEAD` every 5 minutes, the free plan's method) e-mails an alert
+when the service is down. Two services because a `HEAD` request does not wake a sleeping free
+instance: on 14 Dec 2026 the instance stopped at 21:31 UTC and stayed down for about 7 hours while
+the monitor kept receiving `502`, until a `GET` woke it
+([Deployment — Keep-alive](docs/operations/deployment.md#scheduled-jobs)). If it does sleep, the first request takes about 1–3 minutes (168 s measured locally with
 the free plan's 512 MB / 0.1 CPU) and Render answers `502` meanwhile; after any restart or
 redeploy users sign in again (sessions are in memory), and the first Swagger UI load after a
 start takes about 26 s. On 7 Dec 2026 that first Swagger load restarted the instance (out of
@@ -635,7 +639,7 @@ HikariCP defaults (10 connections, 30 s timeout).
 - **Free hosting.** Render's free instance has 512 MB and 0.1 CPU: a cold start takes 1–3
   minutes and the memory margin is small (heap capped at 40 %, peak about 470 MB measured
   locally). Supabase's free project pauses after a week without activity. Both stay awake only
-  because of the UptimeRobot monitor ([Cold start](#cold-start)).
+  because of the cron-job.org keep-alive request ([Cold start](#cold-start)).
 - **Sessions in memory.** Sessions live in Tomcat's memory on one instance: every restart or
   redeploy signs everyone out, and a second instance would need a shared session store.
 - **First Swagger UI load is slow.** The OpenAPI document is built on the first request after
