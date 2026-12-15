@@ -531,7 +531,7 @@ select.control {
 .table tbody tr:last-child td { border-bottom: 0; }
 .table tbody tr:hover td { background: #FFF7F2; }
 .table tbody tr:hover td:first-child { box-shadow: inset 3px 0 0 var(--color-accent); }
-.cell--strong { color: var(--color-text-body) !important; font-weight: var(--weight-semibold); }
+.cell--strong { color: var(--color-text-body) !important; font-weight: var(--weight-semibold); overflow-wrap: anywhere; }
 .cell--accent, .cell--accent a { color: var(--color-accent-text) !important; font-weight: var(--weight-bold); text-decoration: none; }
 .cell--actions { text-align: right; white-space: nowrap; }
 
@@ -859,11 +859,12 @@ a.btn-icon:hover { border-color: var(--color-border-strong); color: var(--color-
 .side-note { padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--color-surface-muted); font-size: var(--text-xs); color: var(--color-text-muted); }
 
 /* incident list rows: title + code line, chevron (p. 15); the whole row is the link */
-.cell-title { display: flex; flex-direction: column; gap: 2px; }
+.cell-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .cell-title a { color: var(--color-accent-text); font-weight: var(--weight-bold); text-decoration: none; }
 .cell-title a:hover { text-decoration: underline; }
 .cell-title__sub { font-size: var(--text-xs); color: var(--color-text-muted); }
 .cell--chevron { width: 40px; text-align: right; color: var(--color-text-muted); }
+.cell--title { overflow-wrap: anywhere; }
 .table--incidents tr, .table--queue tr { position: relative; }
 .table--incidents .cell-title a::after { content: ""; position: absolute; inset: 0; }
 .filter-bar__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
