@@ -18,6 +18,7 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
  * A separate class (not {@code SecurityConfig}) so the {@code @WebMvcTest} slices, which import
  * {@code SecurityConfig} and mock the services, stay free of method-security proxies.
  */
+// Turns on @PreAuthorize: a refused call throws AccessDeniedException (403) before the method runs.
 @Configuration(proxyBeanMethods = false)
 @EnableMethodSecurity
 public class MethodSecurityConfig {

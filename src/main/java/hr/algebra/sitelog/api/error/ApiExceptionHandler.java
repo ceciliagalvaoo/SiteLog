@@ -223,6 +223,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
 	// ---------------------------------------------------------------- domain exceptions
 
+	// API errors are ProblemDetail JSON: 404 here, 400/422/409/429 below.
 	@ExceptionHandler(NotFoundException.class)
 	public ResponseEntity<Object> notFound(NotFoundException ex) {
 		return domainProblem(HttpStatus.NOT_FOUND, ex);
@@ -242,6 +243,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	}
 
 	/** A business rule on one field: 422 with the field in {@code errors} (same key as the form shows). */
+	// A field rule refused by the service: 422.
 	@ExceptionHandler(InvalidFieldException.class)
 	public ResponseEntity<Object> invalidField(InvalidFieldException ex) {
 		String text = text(ex.getMessageKey(), ex.getArgs());
@@ -296,6 +298,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	 * text names the aggregate that changed: an incident (its corrective actions bump the
 	 * incident's version) or, for everything else, the daily log.
 	 */
+	// Stale version on a write: 409.
 	@ExceptionHandler(ObjectOptimisticLockingFailureException.class)
 	public ResponseEntity<Object> optimisticLock(ObjectOptimisticLockingFailureException ex) {
 		LOG.info("Optimistic lock conflict on {} {}", ex.getPersistentClassName(), ex.getIdentifier());

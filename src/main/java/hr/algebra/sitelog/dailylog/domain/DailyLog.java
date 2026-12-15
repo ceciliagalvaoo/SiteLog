@@ -37,11 +37,13 @@ import jakarta.persistence.Version;
  * <p>Audited by Envers (ADR-0003). Associations to reference data are {@code NOT_AUDITED}: the
  * audit row keeps the foreign key, the site/user itself is not audited.
  */
+// Parent of the aggregate (Site -> DailyLog -> WorkEntry -> CrewAssignment).
 @Entity
 @Table(name = "daily_log")
 @Audited
 public class DailyLog extends BaseEntity {
 
+	// LAZY: the site is loaded only when used; the detail query join-fetches it.
 	@Audited(targetAuditMode = RelationTargetAuditMode.NOT_AUDITED)
 	@ManyToOne(fetch = FetchType.LAZY, optional = false)
 	@JoinColumn(name = "site_id", nullable = false)
@@ -75,6 +77,7 @@ public class DailyLog extends BaseEntity {
 	private Instant signedOffAt;
 
 	/** Not audited by Envers (default {@code do_not_audit_optimistic_locking_field=true}). */
+	// Optimistic locking: UPDATE ... WHERE version = ?; a stale version fails with 409.
 	@Version
 	@Column(name = "version", nullable = false)
 	private Long version;
@@ -84,6 +87,7 @@ public class DailyLog extends BaseEntity {
 	 * assignments together; with a List (a "bag") each work entry would appear once per
 	 * assignment row of the SQL result. {@code @OrderBy} makes Hibernate use an ordered set.
 	 */
+	// One-to-many: the log owns its entries (cascade + orphanRemoval).
 	@OneToMany(mappedBy = "dailyLog", cascade = CascadeType.ALL, orphanRemoval = true)
 	@OrderBy("startTime ASC, id ASC")
 	private Set<WorkEntry> workEntries = new LinkedHashSet<>();

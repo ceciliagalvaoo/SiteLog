@@ -36,6 +36,7 @@ public class IncidentDraftProposalValidator {
 
 	static final int MAX_TEXT_LENGTH = 1000;
 
+	// Never trust the model: unknown crews, missing fields or no incident become a reason for manual input.
 	public ValidatedProposal validate(IncidentDraftProposal proposal, List<CrewSummary> crewsOnSite) {
 		if (proposal == null) {
 			return ValidatedProposal.failed(ManualInputReason.INVALID_OUTPUT);

@@ -189,6 +189,7 @@ public class IncidentService {
 	// ------------------------------------------------------------------ writes
 
 	/** Reports an incident on the manager's own site; returns its id. */
+	// Reporting an incident: site manager of that site only; audited.
 	@PreAuthorize("hasRole('SITE_MANAGER') and @siteAccess.canManageSite(#siteId)")
 	@AuditedAction(value = DomainActionType.INCIDENT_REPORTED, id = IdSource.RETURN_VALUE)
 	@Transactional
@@ -263,6 +264,7 @@ public class IncidentService {
 	}
 
 	/** REPORTED -> UNDER_REVIEW. */
+	// AR2 workflow: REPORTED -> UNDER_REVIEW.
 	@PreAuthorize("hasRole('SAFETY_SUPERVISOR') or (hasRole('SITE_MANAGER') and @incidentAccess.isLowSeverityOnOwnSite(#id))")
 	@AuditedAction(DomainActionType.INCIDENT_REVIEW_STARTED)
 	@Transactional
@@ -279,6 +281,7 @@ public class IncidentService {
 	 * ({@code @PreAuthorize}, checked again here against the loaded severity) and only with every
 	 * extra field filled (422 otherwise).
 	 */
+	// AR2: sign-off rule; HIGH/CRITICAL need a safety supervisor and every extra field.
 	@PreAuthorize("hasRole('SAFETY_SUPERVISOR') or (hasRole('SITE_MANAGER') and @incidentAccess.isLowSeverityOnOwnSite(#id))")
 	@AuditedAction(DomainActionType.INCIDENT_SIGNED_OFF)
 	@Transactional
@@ -295,6 +298,7 @@ public class IncidentService {
 	}
 
 	/** SIGNED_OFF -> CLOSED, only when every corrective action is DONE. */
+	// AR2: close only after sign-off and with every corrective action done.
 	@PreAuthorize("hasRole('SAFETY_SUPERVISOR') or (hasRole('SITE_MANAGER') and @incidentAccess.isLowSeverityOnOwnSite(#id))")
 	@AuditedAction(DomainActionType.INCIDENT_CLOSED)
 	@Transactional

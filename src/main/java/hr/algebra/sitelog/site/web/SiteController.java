@@ -31,6 +31,7 @@ import hr.algebra.sitelog.site.service.SiteStatusFilter;
  * redirects to {@code /sites/{id}/compliance}), New site /
  * Site settings form and delete. Thin: form -> service -> redirect with flash (PRG).
  */
+// Web layer only: binds forms, calls SiteService, picks the view or redirects (PRG).
 @Controller
 @RequestMapping("/sites")
 public class SiteController {
@@ -44,6 +45,7 @@ public class SiteController {
 	/** Tabs of the site detail (prototype pp. 29-33). */
 	static final Set<String> TABS = Set.of("overview", "logs", "incidents", "compliance");
 
+	// Sort whitelist for ?sort= on the list; add a property here to make it sortable.
 	private static final Set<String> SITE_SORT = Set.of("code", "name", "startDate");
 
 	private static final Set<String> LOG_SORT = Set.of("logDate", "status");
@@ -52,11 +54,13 @@ public class SiteController {
 
 	private final DailyLogService dailyLogService;
 
+	// Constructor injection: Spring passes the services in; the fields stay final.
 	public SiteController(SiteService siteService, DailyLogService dailyLogService) {
 		this.siteService = siteService;
 		this.dailyLogService = dailyLogService;
 	}
 
+	// GET /sites: page size comes from @PageableDefault, the sort is restricted by Pages.restrict.
 	@GetMapping
 	public String list(@RequestParam(name = "q", required = false) String filter,
 			@RequestParam(name = "status", required = false) String status,
@@ -93,6 +97,7 @@ public class SiteController {
 		return form(model, null);
 	}
 
+	// POST /sites: BindingResult must follow the validated form, or a validation error becomes a 400.
 	@PostMapping
 	public String create(@Validated @ModelAttribute("siteForm") SiteForm form, BindingResult result, Model model,
 			RedirectAttributes redirect) {
@@ -103,9 +108,11 @@ public class SiteController {
 				return "redirect:/sites/" + id;
 			}
 			catch (InvalidFieldException e) {
+				// A rule the service checked (e.g. duplicate code) shown on the matching form field.
 				result.rejectValue(e.getField(), e.getMessageKey());
 			}
 		}
+		// Errors: re-render the same view (no redirect) so the user keeps what was typed.
 		return form(model, null);
 	}
 
@@ -132,6 +139,7 @@ public class SiteController {
 	}
 
 	/** Delete (confirmed in a modal). A site with records stays; the user is told to set an end date. */
+	// Deletion is POST only (never a link); a site with records is refused by the service.
 	@PostMapping("/{id}/delete")
 	public String delete(@PathVariable Long id, RedirectAttributes redirect) {
 		try {

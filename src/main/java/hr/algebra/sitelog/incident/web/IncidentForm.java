@@ -27,6 +27,7 @@ import jakarta.validation.constraints.Size;
  * {@link #requiresExtendedFields()} (HIGH / CRITICAL), in the same {@code BindingResult}, so the
  * user sees every missing field at once.
  */
+// Default constraints always apply; groups = HighSeverity.class fields only for HIGH/CRITICAL (AR2).
 public class IncidentForm {
 
 	@NotNull(message = "{validation.incident.occurredAt.required}")

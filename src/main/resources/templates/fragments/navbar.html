@@ -61,6 +61,7 @@
 				</a>
 			</li>
 			<li>
+				<!--/* sec:authorize on a menu item only hides it; the service @PreAuthorize is the real rule. */-->
 				<a class="nav-link" th:href="@{/reports/compliance}" href="/reports/compliance" th:aria-current="${active == 'compliance'} ? 'page'">
 					<svg th:replace="~{fragments/icon :: icon('compliance')}"></svg>
 					<span th:text="#{nav.compliance}">Compliance</span>

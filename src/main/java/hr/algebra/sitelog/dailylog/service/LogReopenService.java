@@ -126,6 +126,7 @@ public class LogReopenService {
 	 * The site manager asks to reopen a signed-off log; returns the request id.
 	 * {@code expectedVersion} is the version shown on the page (the log must not have changed since).
 	 */
+	// AR1 step 1: the site manager asks to reopen, with a reason; audited by @AuditedAction.
 	@PreAuthorize("hasRole('SITE_MANAGER') and @siteAccess.canManageLog(#dailyLogId)")
 	@AuditedAction(DomainActionType.LOG_REOPEN_REQUESTED)
 	@Transactional
@@ -152,6 +153,7 @@ public class LogReopenService {
 	 * The supervisor approves: SIGNED_OFF -> REOPENED, revision + 1; {@code note} is optional.
 	 * A concurrent change of the log ends in a version conflict (409) and nothing is decided.
 	 */
+	// AR1 step 2: only the safety supervisor; SIGNED_OFF -> REOPENED and revision + 1.
 	@PreAuthorize("hasRole('SAFETY_SUPERVISOR')")
 	@AuditedAction(DomainActionType.LOG_REOPEN_APPROVED)
 	@Transactional

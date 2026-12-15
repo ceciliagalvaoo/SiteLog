@@ -62,12 +62,14 @@ public class SecurityConfig {
 				.requestMatchers(LOGIN_PAGE, "/error").permitAll()
 				// REST clients need a CSRF token before they can POST /login
 				.requestMatchers(HttpMethod.GET, ApiRequests.CSRF_TOKEN_PATH).permitAll()
+				// URL rules are a first filter; the real rules are @PreAuthorize on the services.
 				.requestMatchers("/admin/**").hasRole("ADMIN")
 				// crew forms and crew writes: refused before binding/validation, so a non-admin never
 				// sees the form (not even re-rendered with errors); the service checks the writes again
 				.requestMatchers(HttpMethod.GET, "/crews/new", "/crews/*/edit").hasRole("ADMIN")
 				.requestMatchers(HttpMethod.POST, "/crews", "/crews/**").hasRole("ADMIN")
 				.anyRequest().authenticated())
+			// Form login with our own page; CSRF stays on (Spring Security default).
 			.formLogin(form -> form
 				.loginPage(LOGIN_PAGE)
 				.usernameParameter("email")
@@ -122,6 +124,7 @@ public class SecurityConfig {
 	 */
 	@Bean
 	PasswordEncoder passwordEncoder() {
+		// Passwords are stored as BCrypt hashes, never in plain text.
 		return new BCryptPasswordEncoder();
 	}
 

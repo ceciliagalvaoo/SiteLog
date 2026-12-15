@@ -31,6 +31,7 @@ public class UnsignedDailyLogsJob {
 		this.clock = clock;
 	}
 
+	// Daily job (cron in application.yml); ShedLock makes sure only one instance runs it.
 	@Scheduled(cron = "${sitelog.jobs.unsigned-daily-logs.cron}", zone = "${sitelog.time-zone}")
 	@SchedulerLock(name = NAME, lockAtMostFor = "PT10M", lockAtLeastFor = "PT1M")
 	public void run() {

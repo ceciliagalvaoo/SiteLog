@@ -34,6 +34,7 @@ import hr.algebra.sitelog.incident.domain.Severity;
  * Instructions inside the note ("ignore the rules...") have no effect: the stub only looks for
  * keywords.
  */
+// Stub adapter (every profile without 'ai'): keyword rules, no provider and no API key; used by the tests.
 @Component
 @Profile("!ai")
 public class StubIncidentDraftExtractor implements IncidentDraftExtractor {
@@ -95,6 +96,7 @@ public class StubIncidentDraftExtractor implements IncidentDraftExtractor {
 		String rationale = croatian
 				? "Pravila ključnih riječi (stub): kategorija " + category + ", ozbiljnost " + severity + "."
 				: "Keyword rules (stub): category " + category + ", severity " + severity + ".";
+		// Stub output: a new proposal field must be filled here too, or the tests break.
 		return new IncidentDraftProposal(severity, category, crewIds, immediateAction(shiftNote, croatian), rationale);
 	}
 

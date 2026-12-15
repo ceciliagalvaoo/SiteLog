@@ -26,11 +26,13 @@ import jakarta.persistence.Table;
  * ({@code uk_crew_assignment_entry_crew}), and two {@code List}s ("bags") could not be
  * join-fetched in one query (Hibernate's {@code MultipleBagFetchException}).
  */
+// Child entity: a new field needs a migration, a @Column here, getter/setter, then command, view and form.
 @Entity
 @Table(name = "work_entry")
 @Audited
 public class WorkEntry extends BaseEntity {
 
+	// Many-to-one back to the parent, LAZY.
 	@ManyToOne(fetch = FetchType.LAZY, optional = false)
 	@JoinColumn(name = "daily_log_id", nullable = false)
 	private DailyLog dailyLog;
@@ -48,6 +50,7 @@ public class WorkEntry extends BaseEntity {
 	@Column(name = "end_time")
 	private LocalTime endTime;
 
+	// One-to-many to the association entity with the crews.
 	@OneToMany(mappedBy = "workEntry", cascade = CascadeType.ALL, orphanRemoval = true)
 	@OrderBy("id ASC")
 	private Set<CrewAssignment> assignments = new LinkedHashSet<>();

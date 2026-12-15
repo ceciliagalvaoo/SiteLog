@@ -47,6 +47,7 @@ public class LogReopenController {
 		this.historyService = historyService;
 	}
 
+	// AR1: reopen request with a mandatory reason; on errors the detail page is re-rendered with the modal open.
 	@PostMapping("/daily-logs/{id}/reopen-requests")
 	public String request(@PathVariable Long id,
 			@Validated @ModelAttribute(DailyLogController.REOPEN_FORM) ReopenRequestForm form, BindingResult result,

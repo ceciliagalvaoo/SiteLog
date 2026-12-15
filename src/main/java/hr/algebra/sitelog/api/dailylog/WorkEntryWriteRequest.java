@@ -18,6 +18,7 @@ import jakarta.validation.constraints.Size;
  * rows are synchronised like the form: rows with an id are changed, rows without one added,
  * rows left out removed.
  */
+// REST request DTO of a work entry: a new child field is added here with its constraints.
 @Chronological(before = "startTime", after = "endTime", strict = true,
 		message = "{validation.workEntry.endTime.afterStart}")
 @Schema(description = "Work entry to create or replace")

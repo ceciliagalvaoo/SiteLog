@@ -13,6 +13,7 @@ import java.util.Locale;
  * no network, no cost; tests and CI always run with it.</li>
  * </ul>
  */
+// Port of the AI feature: the service depends on this interface; the adapter is chosen by profile.
 public interface IncidentDraftExtractor {
 
 	/**

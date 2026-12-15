@@ -44,6 +44,7 @@ public class AiRequestCap {
 	 * Takes one request of today's quota.
 	 * @throws AiRequestLimitExceededException when the user has none left (nothing is counted)
 	 */
+	// Daily request cap per user, stored in the database (survives restarts).
 	public void reserve(Long userId) {
 		int limit = properties.dailyRequestLimit();
 		transactions.executeWithoutResult(status -> {

@@ -42,6 +42,7 @@ public class OverdueCorrectiveActionsJob {
 		this.clock = clock;
 	}
 
+	// Domain job: marks overdue corrective actions; ShedLock prevents a double run on two instances.
 	@Scheduled(cron = "${sitelog.jobs.overdue-corrective-actions.cron}", zone = "${sitelog.time-zone}")
 	@SchedulerLock(name = NAME, lockAtMostFor = "PT10M", lockAtLeastFor = "PT1M")
 	public void run() {

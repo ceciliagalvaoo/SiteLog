@@ -15,6 +15,7 @@ import jakarta.validation.constraints.Size;
  * Backing object of {@code site/form} (New site / Site settings). The end date rule is the same
  * as {@code ck_site_dates}; its error is shown on the {@code endDate} field.
  */
+// Class-level rule because it compares two fields; the error is shown on endDate.
 @Chronological(before = "startDate", after = "endDate", message = "{validation.site.endDate.beforeStart}")
 public class SiteForm {
 
@@ -22,6 +23,7 @@ public class SiteForm {
 	@Size(max = 20, message = "{validation.size.max}")
 	private String code;
 
+	// New form field: add the constraint here, getter/setter below, then from() and toCommand().
 	@NotBlank(message = "{validation.site.name.required}")
 	@Size(max = 150, message = "{validation.size.max}")
 	private String name;
@@ -43,6 +45,7 @@ public class SiteForm {
 	@NotNull(message = "{validation.site.manager.required}")
 	private Long managerId;
 
+	// Edit screen: fills the form from the service DTO.
 	public static SiteForm from(SiteDetails site) {
 		SiteForm form = new SiteForm();
 		form.code = site.code();
@@ -55,6 +58,7 @@ public class SiteForm {
 		return form;
 	}
 
+	// Save: hands a normalised command to the service (also built by the REST SiteRequest).
 	public SiteCommand toCommand() {
 		return new SiteCommand(code, name, address, description, startDate, endDate, managerId);
 	}

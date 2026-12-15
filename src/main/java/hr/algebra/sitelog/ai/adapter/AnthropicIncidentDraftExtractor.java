@@ -59,6 +59,7 @@ import tools.jackson.databind.json.JsonMapper;
  * NEEDS_MANUAL_INPUT draft. Timeout and the single retry are done by the Anthropic SDK client
  * ({@code spring.ai.anthropic.timeout}, {@code spring.ai.anthropic.max-retries}).
  */
+// Real adapter (profile 'ai'): Claude through Spring AI with a system prompt and structured output.
 @Component
 @Profile("ai")
 public class AnthropicIncidentDraftExtractor implements IncidentDraftExtractor {
@@ -102,6 +103,7 @@ public class AnthropicIncidentDraftExtractor implements IncidentDraftExtractor {
 			if (properties.nativeStructuredOutput()) {
 				request = request.advisors(AdvisorParams.ENABLE_NATIVE_STRUCTURED_OUTPUT);
 			}
+			// The model's JSON is mapped onto IncidentDraftProposal; a failure is classified (timeout, 429, invalid output) and the draft asks for manual input.
 			proposal = request.call().entity(outputConverter);
 		}
 		catch (RuntimeException ex) {

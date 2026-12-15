@@ -21,6 +21,7 @@ public class WebConfig implements WebMvcConfigurer {
 
 	public static final String LANG_PARAM = "lang";
 
+	// The chosen language is kept in the 'lang' cookie for a year (persists across requests).
 	@Bean
 	LocaleResolver localeResolver() {
 		CookieLocaleResolver resolver = new CookieLocaleResolver(LANG_PARAM);
@@ -29,6 +30,7 @@ public class WebConfig implements WebMvcConfigurer {
 		return resolver;
 	}
 
+	// ?lang=hr switches the language on any page; invalid values are ignored.
 	@Override
 	public void addInterceptors(InterceptorRegistry registry) {
 		LocaleChangeInterceptor interceptor = new LocaleChangeInterceptor();

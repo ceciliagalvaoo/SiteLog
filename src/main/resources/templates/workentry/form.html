@@ -45,6 +45,7 @@
 				<p class="card__subtitle" th:text="#{workEntry.form.card.subtitle}">The activity and the crews that worked on it.</p>
 			</div>
 			<div class="entry__fields">
+				<!--/* Work entry fields; a new child field gets one more line here and in dailylog/form.html. */-->
 				<div class="entry__wide" th:insert="~{fragments/input :: textField('description', #{workEntry.field.description}, 'text', #{workEntry.field.description.placeholder}, true)}"></div>
 				<div th:insert="~{fragments/input :: textField('location', #{workEntry.field.location}, 'text', #{workEntry.field.location.placeholder}, false)}"></div>
 				<div th:insert="~{fragments/input :: textField('startTime', #{workEntry.field.startTime}, 'time', null, false)}"></div>

@@ -26,6 +26,7 @@ import jakarta.validation.constraints.Size;
  */
 public class DailyLogForm {
 
+	// Version the form was loaded with (hidden field); a stale value ends in 409.
 	private Long version;
 
 	@NotNull(message = "{validation.dailyLog.date.required}")
@@ -37,6 +38,7 @@ public class DailyLogForm {
 	@Size(max = 4000, message = "{validation.size.max}")
 	private String notes;
 
+	// @Valid on the element type cascades validation into every work entry and its crew rows.
 	@NotEmpty(message = "{validation.dailyLog.workEntries.required}")
 	private List<@Valid WorkEntryForm> workEntries = new ArrayList<>();
 
@@ -72,6 +74,7 @@ public class DailyLogForm {
 	 * Row buttons: {@code addEntry}, {@code removeEntry-<i>}, {@code addCrew-<i>},
 	 * {@code removeCrew-<i>-<j>}. Returns false for an unknown action.
 	 */
+	// Row buttons (add/remove entry or crew row) change the lists without saving and without JavaScript.
 	boolean applyRowAction(String action) {
 		if ("addEntry".equals(action)) {
 			workEntries.add(WorkEntryForm.blank());

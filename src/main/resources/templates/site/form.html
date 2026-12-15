@@ -28,6 +28,7 @@
 		</div>
 	</div>
 
+	<!--/* th:object binds this form to SiteForm; th:action adds the CSRF token. */-->
 	<form class="form" th:object="${siteForm}" novalidate method="post"
 	      th:action="${isNew} ? @{/sites} : @{/sites/{id}(id=${siteId})}">
 		<th:block th:if="${#fields.hasErrors('*')}">
@@ -41,6 +42,7 @@
 			</div>
 			<p class="field__error" th:each="err : ${#fields.globalErrors()}" th:text="${err}">Global error</p>
 			<div class="form-grid form-grid--2">
+				<!--/* One line per field (fragments/input.html); the label key must exist in both messages files. */-->
 				<div th:replace="~{fragments/input :: textField('name', #{site.field.name}, 'text', null, true)}"></div>
 				<div th:replace="~{fragments/input :: textField('code', #{site.field.code}, 'text', 'ZG-03', true)}"></div>
 				<div th:replace="~{fragments/input :: textField('address', #{site.field.address}, 'text', null, true)}"></div>

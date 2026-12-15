@@ -36,6 +36,7 @@ public class SiteAccess {
 	}
 
 	/** True when the signed-in user is the manager of the site (or the site does not exist). */
+	// Used in @PreAuthorize as @siteAccess.canManageSite(#siteId): only the site's own manager.
 	public boolean canManageSite(Long siteId) {
 		if (siteId == null) {
 			return false;
@@ -45,6 +46,7 @@ public class SiteAccess {
 	}
 
 	/** True when the signed-in user manages the site of the daily log (or the log does not exist). */
+	// Used in @PreAuthorize as @siteAccess.canManageLog(#id): only the manager of the log's site.
 	public boolean canManageLog(Long dailyLogId) {
 		if (dailyLogId == null) {
 			return false;

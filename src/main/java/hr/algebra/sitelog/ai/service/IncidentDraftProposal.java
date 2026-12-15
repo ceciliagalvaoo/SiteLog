@@ -18,6 +18,7 @@ import hr.algebra.sitelog.incident.domain.Severity;
  * {@code prompts/incident-draft.st}, fill it in {@code StubIncidentDraftExtractor}, check it in
  * the validator and store it on {@code IncidentDraft} (new migration for the column).
  */
+// Structured output of the model; a new field also needs the prompt, the stub, the validator and IncidentDraft.
 public record IncidentDraftProposal(
 		@JsonPropertyDescription("LOW, MEDIUM, HIGH or CRITICAL") Severity severity,
 		@JsonPropertyDescription("Incident category, or NONE when the note describes no incident") ProposedCategory category,

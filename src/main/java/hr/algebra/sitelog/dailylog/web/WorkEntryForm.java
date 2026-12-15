@@ -19,6 +19,7 @@ import jakarta.validation.constraints.Size;
  * alone on the work entry page. End time after start time, as {@code ck_work_entry_times};
  * the error is shown on {@code endTime}.
  */
+// Child form of the aggregate: a new work-entry field starts here (constraint, getter/setter, from, toCommand).
 @Chronological(before = "startTime", after = "endTime", strict = true,
 		message = "{validation.workEntry.endTime.afterStart}")
 public class WorkEntryForm {

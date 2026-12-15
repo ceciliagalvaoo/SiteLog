@@ -7,6 +7,7 @@ import java.util.List;
 import hr.algebra.sitelog.dailylog.domain.WorkEntry;
 
 /** A work entry with its crew rows (detail page and forms). */
+// Read model of a work entry for screens and REST; a new child field is added here and in of().
 public record WorkEntryView(Long id, String description, String location, LocalTime startTime, LocalTime endTime,
 		List<CrewAssignmentView> crewAssignments) {
 

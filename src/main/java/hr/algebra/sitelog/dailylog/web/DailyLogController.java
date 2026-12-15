@@ -101,6 +101,7 @@ public class DailyLogController {
 		return form(model, siteService.getSummaryForNewLog(siteId), null);
 	}
 
+	// Same skeleton as SiteController.create, plus the row actions of the nested form.
 	@PostMapping("/sites/{siteId}/daily-logs")
 	public String create(@PathVariable Long siteId, @Validated @ModelAttribute(FORM) DailyLogForm form,
 			BindingResult result, @RequestParam(name = "action", required = false) String action, Model model,
@@ -108,6 +109,7 @@ public class DailyLogController {
 		form.compact();
 		// protected read: a row action re-renders the form, so it needs the same check as the save
 		SiteListItem site = siteService.getSummaryForNewLog(siteId);
+		// Not 'save': apply the row action and re-render; nothing is stored.
 		if (!RowActions.isSave(action)) {
 			return rowAction(form, action, model, site, null);
 		}
@@ -158,6 +160,7 @@ public class DailyLogController {
 	}
 
 	/** Sign-off (AR1): from now on the log is locked; {@code version} is the one shown on the page. */
+	// Sign-off (AR1): sends the version the page showed; the service locks the log.
 	@PostMapping("/daily-logs/{id}/sign-off")
 	public String signOff(@PathVariable Long id, @RequestParam Long version, RedirectAttributes redirect) {
 		dailyLogService.signOff(id, version);
@@ -179,6 +182,7 @@ public class DailyLogController {
 		}
 	}
 
+	// Drops the validation errors: the user has not pressed save yet.
 	private String rowAction(DailyLogForm form, String action, Model model, SiteListItem site, Long logId) {
 		form.applyRowAction(action);
 		// nothing was saved: drop the errors of this half-filled form (indexes may have shifted, too)

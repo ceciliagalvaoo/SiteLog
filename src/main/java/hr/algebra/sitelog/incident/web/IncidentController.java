@@ -117,6 +117,7 @@ public class IncidentController {
 		return form(model, siteService.getSummary(siteId), logs, null);
 	}
 
+	// No @Validated here: validate() picks the validation groups from the chosen severity.
 	@PostMapping("/sites/{siteId}/incidents")
 	public String create(@PathVariable Long siteId, @ModelAttribute(FORM) IncidentForm form, BindingResult result,
 			Model model, RedirectAttributes redirect) {
@@ -226,6 +227,7 @@ public class IncidentController {
 	// ------------------------------------------------------------------ helpers
 
 	/** Default constraints always, the {@link HighSeverity} group only for HIGH / CRITICAL. */
+	// AR2 on the form: default constraints, plus the HighSeverity group for HIGH/CRITICAL.
 	private void validate(IncidentForm form, BindingResult result) {
 		validator.validate(form, result);
 		if (form.requiresExtendedFields()) {

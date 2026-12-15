@@ -77,6 +77,7 @@ public class SiteApiController {
 		return SiteResponse.of(siteService.get(id));
 	}
 
+	// REST create: 201 with a Location header; the body is a DTO, never the entity.
 	@PostMapping
 	@Operation(summary = "Create a site", description = "ADMIN only.")
 	@ApiResponse(responseCode = "201", description = "Created; Location points to the new site",
@@ -114,6 +115,7 @@ public class SiteApiController {
 		return SiteResponse.of(siteService.get(id));
 	}
 
+	// REST delete: 204 No Content.
 	@DeleteMapping("/{id}")
 	@Operation(summary = "Delete a site", description = """
 			ADMIN only, and only while the site has no daily logs, incidents or AI drafts; otherwise \

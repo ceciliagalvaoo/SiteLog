@@ -32,6 +32,7 @@ import hr.algebra.sitelog.site.domain.Site;
  *
  * <p>Same rules for the screen and {@code GET /api/v1/reports/compliance}: both call this service.
  */
+// AR3: who may read the compliance report is decided by this @PreAuthorize.
 @Service
 @Transactional(readOnly = true)
 @PreAuthorize("hasAnyRole('ADMIN', 'SITE_MANAGER', 'SAFETY_SUPERVISOR', 'INSPECTOR')")

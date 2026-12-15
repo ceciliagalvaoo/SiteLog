@@ -48,6 +48,7 @@ import hr.algebra.sitelog.user.service.CurrentUserProvider;
  * and signing off are for the SITE_MANAGER of the log's own site ({@code @siteAccess}).</li>
  * </ul>
  */
+// Daily log rules: who may change a log, the date rules, optimistic locking and the sign-off lock (AR1).
 @Service
 @Transactional(readOnly = true)
 @PreAuthorize("isAuthenticated()")
@@ -134,6 +135,7 @@ public class DailyLogService {
 		return DailyLogHeader.of(log);
 	}
 
+	// Authorization rule for creating a log: change the @PreAuthorize to change who may do it.
 	@PreAuthorize("hasRole('SITE_MANAGER') and @siteAccess.canManageSite(#siteId)")
 	@Transactional
 	public Long create(Long siteId, DailyLogCommand command) {
@@ -192,6 +194,7 @@ public class DailyLogService {
 	 * first commit makes it N + 1, the second UPDATE ... WHERE version = N matches no row and
 	 * fails with 409. Only the manager of the log's site may sign it off.
 	 */
+	// AR1: DRAFT/REOPENED -> SIGNED_OFF; audited by the aspect; after this the V3 trigger blocks every change.
 	@PreAuthorize("hasRole('SITE_MANAGER') and @siteAccess.canManageLog(#id)")
 	@AuditedAction(DomainActionType.LOG_SIGNED_OFF)
 	@Transactional

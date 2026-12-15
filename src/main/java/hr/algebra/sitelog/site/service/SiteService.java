@@ -43,6 +43,7 @@ import hr.algebra.sitelog.user.service.UserOption;
  * setting an end date instead. The foreign keys ({@code ON DELETE RESTRICT}) refuse the delete
  * anyway; checking first gives the user a clear message instead of a constraint error.
  */
+// Defaults for every method: read-only transaction, signed-in user; write methods override both.
 @Service
 @Transactional(readOnly = true)
 @PreAuthorize("isAuthenticated()")
@@ -160,10 +161,12 @@ public class SiteService {
 			.toList();
 	}
 
+	// Only ADMIN may create; the transaction starts here and commits when the method returns.
 	@PreAuthorize("hasRole('ADMIN')")
 	@Transactional
 	public Long create(SiteCommand command) {
 		if (sites.existsByCodeIgnoreCase(command.code())) {
+			// Second validation layer: a rule that needs the database (uk_site_code is the third).
 			throw new InvalidFieldException("code", CODE_DUPLICATE);
 		}
 		Site site = new Site(command.code(), command.name(), command.address(), command.startDate(),

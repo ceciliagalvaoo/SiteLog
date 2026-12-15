@@ -41,6 +41,7 @@ import jakarta.servlet.http.HttpServletRequest;
  * </ul>
  * Error pages never show stack traces ({@code server.error.include-stacktrace=never}).
  */
+// Central error handling for every @Controller: each @ExceptionHandler maps one exception to what the user sees.
 @ControllerAdvice(annotations = Controller.class)
 public class WebExceptionHandler {
 
@@ -64,6 +65,7 @@ public class WebExceptionHandler {
 
 	private static final Logger LOG = LoggerFactory.getLogger(WebExceptionHandler.class);
 
+	// Two users saved the same record: 409 page with a reload link.
 	@ExceptionHandler(ObjectOptimisticLockingFailureException.class)
 	public ModelAndView optimisticLock(ObjectOptimisticLockingFailureException ex, HttpServletRequest request) {
 		LOG.info("Optimistic lock conflict on {} {}", ex.getPersistentClassName(), ex.getIdentifier());
@@ -82,6 +84,7 @@ public class WebExceptionHandler {
 		return "redirect:/daily-logs/" + ex.getDailyLogId();
 	}
 
+	// Business rule refused by a service: red flash message and back to the previous page.
 	@ExceptionHandler({ InvalidTransitionException.class, DeletionNotAllowedException.class,
 			MissingSeverityFieldsException.class, AiRequestLimitExceededException.class })
 	public String businessRule(DomainException ex, HttpServletRequest request,
@@ -90,6 +93,7 @@ public class WebExceptionHandler {
 		return SafeRedirects.back(request, "/sites");
 	}
 
+	// Unknown id: own 404 page with a translated message.
 	@ExceptionHandler(NotFoundException.class)
 	public ModelAndView notFound(NotFoundException ex) {
 		ModelAndView page = new ModelAndView(NOT_FOUND_VIEW);
@@ -103,6 +107,7 @@ public class WebExceptionHandler {
 	 * check constraint, or the lock trigger on a signed-off log). Anything else is re-thrown and
 	 * ends on the generic error page.
 	 */
+	// Last line of defence: a constraint or the lock trigger rejected the write in the database.
 	@ExceptionHandler(DataAccessException.class)
 	public ModelAndView dataAccess(DataAccessException ex, HttpServletRequest request) throws DataAccessException {
 		Throwable root = NestedExceptionUtils.getMostSpecificCause(ex);

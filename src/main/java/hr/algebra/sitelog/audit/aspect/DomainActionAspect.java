@@ -72,6 +72,7 @@ public class DomainActionAspect {
 	 * ({@code @annotation(audited)}): argument binding needs Spring's ExposeInvocationInterceptor
 	 * to run first, and this advice is deliberately the very first one in the chain.
 	 */
+	// Intercepts every service method annotated with @AuditedAction and records who, what, when and the outcome.
 	@Around("@annotation(hr.algebra.sitelog.audit.aspect.AuditedAction)")
 	public Object record(ProceedingJoinPoint joinPoint) throws Throwable {
 		AuditedAction audited = annotationOf(joinPoint);

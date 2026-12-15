@@ -29,6 +29,7 @@ public interface DailyLogRepository extends JpaRepository<DailyLog, Long> {
 	 * would issue one query per log (the N+1 documented in {@code docs/performance.md}); use
 	 * {@link #findSummariesBySiteId} for counts and totals.
 	 */
+	// Entity graph: the list loads site and signer in the same query (no N+1 per row).
 	@EntityGraph(attributePaths = { "site", "signedOffBy" })
 	Page<DailyLog> findBySite_Id(Long siteId, Pageable pageable);
 
@@ -54,6 +55,7 @@ public interface DailyLogRepository extends JpaRepository<DailyLog, Long> {
 	 * crew of each assignment, all in one SQL statement. Both collections are Sets, so the
 	 * repeated rows of the join (one per assignment) do not duplicate work entries.
 	 */
+	// N+1 fix: one query with join fetch for the whole aggregate of the detail page.
 	@Query("""
 			select distinct d from DailyLog d
 			join fetch d.site
@@ -74,6 +76,7 @@ public interface DailyLogRepository extends JpaRepository<DailyLog, Long> {
 	 * and {@code Site} has no {@code @Version}, so fetching it here fails with "has no version and
 	 * may not be locked at level OPTIMISTIC_FORCE_INCREMENT". The site stays a lazy proxy.
 	 */
+	// Child edits bump the log version too, so concurrent edits of one log conflict (409).
 	@Lock(LockModeType.OPTIMISTIC_FORCE_INCREMENT)
 	@Query("select d from DailyLog d where d.id = :id")
 	Optional<DailyLog> findForChildUpdateById(@Param("id") Long id);

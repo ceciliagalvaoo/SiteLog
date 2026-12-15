@@ -242,6 +242,7 @@ public class DailyLogHistoryService {
 		return values;
 	}
 
+	// Fields compared in the revision history of a work entry (Envers before/after).
 	private static Map<String, Snapshot> entrySnapshot(WorkEntry entry) {
 		Map<String, Snapshot> values = new LinkedHashMap<>();
 		values.put("history.field.description", Snapshot.of(entry.getDescription()));

@@ -24,6 +24,7 @@ import jakarta.persistence.UniqueConstraint;
  * a composite key: the database still rejects the same crew twice on one work entry, while
  * equals/hashCode, REST URLs and nested form rows stay simple.
  */
+// Many-to-many WorkEntry <-> Crew as an association entity, because the link carries data (hours, workers, task).
 @Entity
 @Table(name = "crew_assignment", uniqueConstraints = @UniqueConstraint(
 		name = "uk_crew_assignment_entry_crew", columnNames = { "work_entry_id", "crew_id" }))
@@ -34,6 +35,7 @@ public class CrewAssignment extends BaseEntity {
 	@JoinColumn(name = "work_entry_id", nullable = false)
 	private WorkEntry workEntry;
 
+	// LAZY to-one; switch to EAGER here to see the extra SQL in the logs.
 	@Audited(targetAuditMode = RelationTargetAuditMode.NOT_AUDITED)
 	@ManyToOne(fetch = FetchType.LAZY, optional = false)
 	@JoinColumn(name = "crew_id", nullable = false)

@@ -85,6 +85,7 @@
 					<input type="hidden" th:field="*{workEntries[__${e.index}__].id}">
 
 					<div class="entry__fields">
+						<!--/* Indexed names (workEntries[i].field) bind each row to the nested list of the form. */-->
 						<div class="entry__wide" th:insert="~{fragments/input :: textField(${'workEntries[' + e.index + '].description'}, #{workEntry.field.description}, 'text', #{workEntry.field.description.placeholder}, true)}"></div>
 						<div th:insert="~{fragments/input :: textField(${'workEntries[' + e.index + '].location'}, #{workEntry.field.location}, 'text', #{workEntry.field.location.placeholder}, false)}"></div>
 						<div th:insert="~{fragments/input :: textField(${'workEntries[' + e.index + '].startTime'}, #{workEntry.field.startTime}, 'time', null, false)}"></div>

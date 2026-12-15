@@ -77,6 +77,7 @@ class DailyLogAssembler {
 	}
 
 	private void apply(WorkEntry entry, WorkEntryCommand command, String pathPrefix, Map<Long, Crew> crewCache) {
+		// Command -> entity for a work entry: a new child field is copied here.
 		entry.setDescription(command.description());
 		entry.setLocation(command.location());
 		entry.setStartTime(command.startTime());
