@@ -29,6 +29,7 @@ import hr.algebra.sitelog.dailylog.service.LogReopenService;
 import hr.algebra.sitelog.site.service.SiteListItem;
 import hr.algebra.sitelog.site.service.SiteService;
 
+// No class-level @RequestMapping: routes live under /sites/{siteId}/daily-logs (new) and /daily-logs/{id}.
 /**
  * Daily log screens: the nested form (log + work entries + crew rows, as in the prototype),
  * the detail (read-only when signed off), sign-off and delete.
@@ -44,6 +45,7 @@ public class DailyLogController {
 
 	static final String DETAIL_VIEW = "dailylog/detail";
 
+	// Model name of the form; must match th:object="${dailyLogForm}" in dailylog/form.html.
 	static final String FORM = "dailyLogForm";
 
 	/** Model name of the "request reopen" modal form (also used by {@link LogReopenController}). */
@@ -62,6 +64,7 @@ public class DailyLogController {
 
 	private final Clock clock;
 
+	// Constructor injection; Clock is injected (not LocalDate.now()) so tests can fix 'today'.
 	public DailyLogController(DailyLogService dailyLogService, SiteService siteService, CrewService crewService,
 			LogReopenService reopenService, Clock clock) {
 		this.dailyLogService = dailyLogService;
@@ -71,6 +74,7 @@ public class DailyLogController {
 		this.clock = clock;
 	}
 
+	// GET /daily-logs/{id}: read-only detail (the edit buttons disappear once the log is signed off).
 	@GetMapping("/daily-logs/{id}")
 	public String detail(@PathVariable Long id, Model model) {
 		return detail(model, dailyLogService, reopenService, id);
@@ -82,9 +86,11 @@ public class DailyLogController {
 	 * modal was submitted with errors (the form already in the model, with its errors, is kept).
 	 */
 	static String detail(Model model, DailyLogService dailyLogService, LogReopenService reopenService, Long id) {
+		// Unknown id -> NotFoundException -> 404 page (WebExceptionHandler).
 		DailyLogDetails log = dailyLogService.getDetail(id);
 		model.addAttribute("log", log);
 		model.addAttribute("reopen", reopenService.panel(id));
+		// Keep a form that is already in the model (re-render with errors from LogReopenController).
 		if (!model.containsAttribute(REOPEN_FORM)) {
 			model.addAttribute(REOPEN_FORM, ReopenRequestForm.forVersion(log.version()));
 		}
@@ -95,6 +101,7 @@ public class DailyLogController {
 		return DETAIL_VIEW;
 	}
 
+	// GET /sites/{siteId}/daily-logs/new: today's date and one empty work entry; only the site's own manager (403 otherwise).
 	@GetMapping("/sites/{siteId}/daily-logs/new")
 	public String newForm(@PathVariable Long siteId, Model model) {
 		model.addAttribute(FORM, DailyLogForm.blank(LocalDate.now(clock)));
@@ -106,6 +113,7 @@ public class DailyLogController {
 	public String create(@PathVariable Long siteId, @Validated @ModelAttribute(FORM) DailyLogForm form,
 			BindingResult result, @RequestParam(name = "action", required = false) String action, Model model,
 			RedirectAttributes redirect, Locale locale) {
+		// Removes the holes left by rows deleted in the browser before anything else looks at the lists.
 		form.compact();
 		// protected read: a row action re-renders the form, so it needs the same check as the save
 		SiteListItem site = siteService.getSummaryForNewLog(siteId);
@@ -113,11 +121,14 @@ public class DailyLogController {
 		if (!RowActions.isSave(action)) {
 			return rowAction(form, action, model, site, null);
 		}
+		// From here on: the same validate -> service -> flash -> redirect flow as SiteController.create.
 		if (!result.hasErrors()) {
 			try {
+				// The service checks the rules (date not in the future, inside the site period, one log per day).
 				dailyLogService.create(siteId, form.toCommand());
 				Flash.successWithDetail(redirect, "dailyLog.flash.saved", "dailyLog.flash.saved.detail",
 						longDate(form.getLogDate(), locale));
+				// PRG: back to the site page, where the new log appears in the list.
 				return "redirect:/sites/" + siteId;
 			}
 			catch (InvalidFieldException e) {
@@ -127,6 +138,7 @@ public class DailyLogController {
 		return form(model, site, null);
 	}
 
+	// GET /daily-logs/{id}/edit: only the manager of the site, and only while the log is not signed off.
 	@GetMapping("/daily-logs/{id}/edit")
 	public String editForm(@PathVariable Long id, Model model) {
 		DailyLogDetails log = dailyLogService.getForEdit(id);
@@ -135,6 +147,7 @@ public class DailyLogController {
 		return form(model, siteService.getSummary(log.siteId()), id);
 	}
 
+	// POST /daily-logs/{id}: same flow as create(); form.getVersion() is the version the page was loaded with.
 	@PostMapping("/daily-logs/{id}")
 	public String update(@PathVariable Long id, @Validated @ModelAttribute(FORM) DailyLogForm form,
 			BindingResult result, @RequestParam(name = "action", required = false) String action, Model model,
@@ -148,6 +161,7 @@ public class DailyLogController {
 		}
 		if (!result.hasErrors()) {
 			try {
+				// A different current version -> optimistic-lock conflict -> 409 page.
 				dailyLogService.update(id, form.getVersion(), form.toCommand());
 				Flash.success(redirect, "dailyLog.flash.updated", longDate(form.getLogDate(), locale));
 				return "redirect:/daily-logs/" + id;
@@ -168,6 +182,7 @@ public class DailyLogController {
 		return "redirect:/daily-logs/" + id;
 	}
 
+	// Only a DRAFT log can be deleted; the version guards against deleting a log someone else just changed.
 	/** Delete a DRAFT log (confirmed in a modal) with its work entries and crew rows. */
 	@PostMapping("/daily-logs/{id}/delete")
 	public String delete(@PathVariable Long id, @RequestParam Long version, RedirectAttributes redirect) {
@@ -191,11 +206,14 @@ public class DailyLogController {
 		return form(model, site, logId);
 	}
 
+	// Shared by new/edit and every re-render: what the form template needs besides the form itself.
 	private String form(Model model, SiteListItem site, Long logId) {
 		DailyLogForm form = (DailyLogForm) model.getAttribute(FORM);
 		model.addAttribute("site", site);
 		model.addAttribute("logId", logId);
+		// Where the form posts: /sites/{siteId}/daily-logs for a new log, /daily-logs/{id} for an edit.
 		model.addAttribute("formAction", logId == null ? "/sites/" + site.id() + "/daily-logs" : "/daily-logs/" + logId);
+		// Crew options of the selects (inactive crews already chosen on this log stay selectable).
 		model.addAttribute("crews", crewService.optionsIncluding(form == null ? List.of() : form.selectedCrewIds()));
 		model.addAttribute("weathers", Weather.values());
 		model.addAttribute("contextTitle", site.name());

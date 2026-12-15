@@ -11,6 +11,7 @@ import hr.algebra.sitelog.dailylog.domain.WorkEntry;
 public record WorkEntryView(Long id, String description, String location, LocalTime startTime, LocalTime endTime,
 		List<CrewAssignmentView> crewAssignments) {
 
+	// Derived values for the templates (computed, not stored).
 	/** Crew hours of this entry (sum of its rows). */
 	public BigDecimal totalHours() {
 		return crewAssignments.stream().map(CrewAssignmentView::hoursWorked).reduce(BigDecimal.ZERO, BigDecimal::add);
@@ -21,6 +22,7 @@ public record WorkEntryView(Long id, String description, String location, LocalT
 		return crewAssignments.stream().mapToInt(CrewAssignmentView::workerCount).sum();
 	}
 
+	// Entity -> view; called inside the service transaction (the assignments are loaded by then).
 	static WorkEntryView of(WorkEntry entry) {
 		return new WorkEntryView(entry.getId(), entry.getDescription(), entry.getLocation(), entry.getStartTime(),
 				entry.getEndTime(), entry.getAssignments().stream().map(CrewAssignmentView::of).toList());

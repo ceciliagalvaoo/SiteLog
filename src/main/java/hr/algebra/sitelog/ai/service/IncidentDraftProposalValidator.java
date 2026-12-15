@@ -41,11 +41,14 @@ public class IncidentDraftProposalValidator {
 		if (proposal == null) {
 			return ValidatedProposal.failed(ManualInputReason.INVALID_OUTPUT);
 		}
+		// The AI category must map to one of our IncidentCategory values.
 		IncidentCategory category = proposal.category() == null ? null
 				: proposal.category().toIncidentCategory().orElse(null);
+		// Texts are trimmed and capped at MAX_TEXT_LENGTH.
 		String immediateAction = clean(proposal.immediateAction());
 		String rationale = clean(proposal.rationale());
 
+		// Only crews that exist (the ones sent to the AI) are accepted.
 		Map<Long, CrewSummary> known = crewsOnSite.stream()
 			.collect(Collectors.toMap(CrewSummary::id, Function.identity(), (a, b) -> a, LinkedHashMap::new));
 		Set<Long> requested = proposal.affectedCrewIds() == null ? Set.of()
@@ -62,6 +65,7 @@ public class IncidentDraftProposalValidator {
 			}
 		}
 
+		// Result: no reason = a usable proposal (PENDING_REVIEW); a reason = the draft needs manual input.
 		ManualInputReason reason;
 		if (proposal.category() == ProposedCategory.NONE) {
 			reason = ManualInputReason.NO_INCIDENT_DETECTED;

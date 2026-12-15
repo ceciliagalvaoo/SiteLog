@@ -39,6 +39,7 @@ import hr.algebra.sitelog.incident.domain.Severity;
 @Profile("!ai")
 public class StubIncidentDraftExtractor implements IncidentDraftExtractor {
 
+	// Keyword -> category; the first category whose words appear in the note wins (LinkedHashMap keeps the order).
 	/**
 	 * Keywords per category, checked in insertion order: NEAR_MISS first ("nearly fell" is a near
 	 * miss, not a fall), OTHER last (an injury or accident that fits no other category).
@@ -65,6 +66,7 @@ public class StubIncidentDraftExtractor implements IncidentDraftExtractor {
 		CATEGORY_KEYWORDS.put(ProposedCategory.OTHER, List.of("injur", "accident", "incident", "ozlij", "nesrec"));
 	}
 
+	// Severity keywords (English and Croatian, without accents after normalize()).
 	static final List<String> CRITICAL_WORDS = List.of("fatal", "died", "unconscious", "hospital", "ambulance",
 			"smrt", "poginu", "bez svijesti", "bolnic", "hitna");
 
@@ -78,8 +80,10 @@ public class StubIncidentDraftExtractor implements IncidentDraftExtractor {
 			"removed", "secured", "called", "zatvor", "zaustav", "evakuir", "prva pomoc", "ocisc", "uklonj",
 			"osigura", "pozva");
 
+	// Same method signature as the real Anthropic adapter: the service cannot tell them apart.
 	@Override
 	public IncidentDraftProposal extract(String shiftNote, List<CrewSummary> crewsOnSite, Locale locale) {
+		// Lower case, accents removed, so 'Požar' matches 'pozar'.
 		String text = normalize(shiftNote);
 		boolean croatian = locale != null && "hr".equals(locale.getLanguage());
 
@@ -89,6 +93,7 @@ public class StubIncidentDraftExtractor implements IncidentDraftExtractor {
 			.findFirst()
 			.orElse(ProposedCategory.NONE);
 		Severity severity = severity(text, category);
+		// Crews are recognised by their name appearing in the note.
 		List<Long> crewIds = crewsOnSite.stream()
 			.filter(crew -> text.contains(normalize(crew.name())))
 			.map(CrewSummary::id)
@@ -100,6 +105,7 @@ public class StubIncidentDraftExtractor implements IncidentDraftExtractor {
 		return new IncidentDraftProposal(severity, category, crewIds, immediateAction(shiftNote, croatian), rationale);
 	}
 
+	// Severity order: CRITICAL words, then HIGH (unless 'no injury'), then LOW, otherwise MEDIUM.
 	private static Severity severity(String text, ProposedCategory category) {
 		boolean noInjury = containsAny(text, NO_INJURY_WORDS);
 		if (containsAny(text, CRITICAL_WORDS)) {
@@ -114,6 +120,7 @@ public class StubIncidentDraftExtractor implements IncidentDraftExtractor {
 		return Severity.MEDIUM;
 	}
 
+	// Immediate action: the first sentence that describes an action, otherwise a default recommendation.
 	/** The first sentence of the note that reports an action, as written; else a recommendation. */
 	private static String immediateAction(String note, boolean croatian) {
 		for (String sentence : note.split("(?<=[.!?])\\s+")) {

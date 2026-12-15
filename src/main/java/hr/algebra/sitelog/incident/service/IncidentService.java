@@ -50,6 +50,7 @@ import hr.algebra.sitelog.user.domain.RoleName;
 import hr.algebra.sitelog.user.repository.AppUserRepository;
 import hr.algebra.sitelog.user.service.CurrentUserProvider;
 
+// Incident rules (AR2). Class defaults: read-only transaction, signed-in user; writes override both.
 /**
  * Incidents and the AR2 severity workflow:
  * {@code REPORTED -> UNDER_REVIEW -> SIGNED_OFF -> CLOSED}.
@@ -85,6 +86,7 @@ import hr.algebra.sitelog.user.service.CurrentUserProvider;
 @PreAuthorize("isAuthenticated()")
 public class IncidentService {
 
+	// Message keys of the flash messages and field errors raised below.
 	public static final String NOT_EDITABLE = "incident.flash.notEditable";
 
 	public static final String UNDER_REVIEW_BY_SUPERVISOR = "incident.flash.underReview";
@@ -114,6 +116,7 @@ public class IncidentService {
 	private static final EnumSet<CorrectiveActionStatus> OPEN_ACTIONS = EnumSet.of(CorrectiveActionStatus.OPEN,
 			CorrectiveActionStatus.OVERDUE);
 
+	// Dependencies: repositories, current user, notifications (AR2 alerts) and the audit service.
 	private final IncidentRepository incidents;
 
 	private final SiteRepository sites;
@@ -150,6 +153,7 @@ public class IncidentService {
 
 	/** Incident list with optional site / status / severity filters, one query plus the count. */
 	public Page<IncidentListItem> list(IncidentFilter filter, Pageable pageable) {
+		// Filters become a JPA Specification (dynamic WHERE); entities are mapped to DTOs before returning.
 		return incidents.findAll(specification(filter == null ? IncidentFilter.NONE : filter), pageable)
 			.map(incident -> IncidentListItem.of(incident, clock.getZone()));
 	}
@@ -159,6 +163,7 @@ public class IncidentService {
 		return toDetails(load(id));
 	}
 
+	// @incidentAccess / @siteAccess are beans called from SpEL: the 'own site' check runs in the database.
 	/** Same data as the detail for the edit form; refused when the caller may not edit it now. */
 	@PreAuthorize("hasRole('SAFETY_SUPERVISOR') or (hasRole('SITE_MANAGER') and @incidentAccess.isOnOwnSite(#id))")
 	public IncidentDetails getForEdit(Long id) {
@@ -167,6 +172,7 @@ public class IncidentService {
 		return toDetails(incident);
 	}
 
+	// Reporting needs the site's own manager; this read runs first, so the form is refused with 403.
 	/**
 	 * Daily logs of the site that a new report can be linked to, newest first. Also the access
 	 * check of the "report incident" form: only the site's own manager gets it.
@@ -195,15 +201,20 @@ public class IncidentService {
 	@Transactional
 	public Long report(Long siteId, IncidentCommand command) {
 		Site site = sites.findById(siteId).orElseThrow(() -> new NotFoundException(Site.class, siteId));
+		// New incidents start as REPORTED; the reporter is the signed-in user.
 		Incident incident = new Incident(site, command.occurredAt(), command.title(), command.description(),
 				command.severity(), command.category(), users.getReferenceById(currentUser.currentUserId()));
+		// apply(): the shared rules (date, daily log of this site, crews) and the optional fields.
 		apply(incident, command);
+		// AR2 in the service: HIGH/CRITICAL without the extra fields -> MissingSeverityFieldsException.
 		requireSeverityFields(incident);
 		Incident saved = incidents.save(incident);
+		// HIGH/CRITICAL: the safety supervisors are notified.
 		notifyReported(saved);
 		return saved.getId();
 	}
 
+	// AI flow: the reviewed draft becomes an incident already SIGNED_OFF by the supervisor who approved it.
 	/**
 	 * Creates the incident of an AI draft that a SAFETY_SUPERVISOR reviewed and signed (called
 	 * only by {@code IncidentDraftReviewService.accept}, inside its transaction). The supervisor's
@@ -245,12 +256,15 @@ public class IncidentService {
 	@Transactional
 	public void update(Long id, Long expectedVersion, IncidentCommand command) {
 		Incident incident = load(id);
+		// Stale version -> optimistic-lock conflict (409).
 		IncidentRules.requireVersion(incident, expectedVersion);
 		requireEditableByCaller(incident);
 		Severity before = incident.getSeverity();
+		// Only a supervisor may lower a HIGH/CRITICAL incident to LOW/MEDIUM.
 		if (before.requiresExtendedFields() && !command.severity().requiresExtendedFields() && !isSupervisor()) {
 			throw new InvalidFieldException("severity", SEVERITY_DOWNGRADE);
 		}
+		// Managed entity: setters only; UPDATE at commit. A new incident field is copied here and in apply().
 		incident.setTitle(command.title());
 		incident.setDescription(command.description());
 		incident.setSeverity(command.severity());
@@ -258,6 +272,7 @@ public class IncidentService {
 		incident.setOccurredAt(command.occurredAt());
 		apply(incident, command);
 		requireSeverityFields(incident);
+		// Raised to HIGH/CRITICAL now: notify the supervisors.
 		if (!before.requiresExtendedFields() && incident.getSeverity().requiresExtendedFields()) {
 			notifyHighSeverity(incident);
 		}
@@ -270,6 +285,7 @@ public class IncidentService {
 	@Transactional
 	public void startReview(Long id, Long expectedVersion) {
 		Incident incident = loadForTransition(id, expectedVersion);
+		// Transition guard: each step only from the expected status (otherwise InvalidTransitionException -> red flash).
 		if (incident.getStatus() != IncidentStatus.REPORTED) {
 			throw new InvalidTransitionException(REVIEW_NOT_REPORTED, "incident " + id + " is " + incident.getStatus());
 		}
@@ -291,6 +307,7 @@ public class IncidentService {
 			throw new InvalidTransitionException(SIGN_OFF_NOT_UNDER_REVIEW,
 					"incident " + id + " is " + incident.getStatus());
 		}
+		// The HIGH/CRITICAL fields are checked again at sign-off.
 		requireSeverityFields(incident);
 		incident.setStatus(IncidentStatus.SIGNED_OFF);
 		incident.setSignedOffBy(users.getReferenceById(currentUser.currentUserId()));
@@ -307,6 +324,7 @@ public class IncidentService {
 		if (incident.getStatus() != IncidentStatus.SIGNED_OFF) {
 			throw new InvalidTransitionException(CLOSE_NOT_SIGNED_OFF, "incident " + id + " is " + incident.getStatus());
 		}
+		// Every corrective action must be DONE before closing.
 		if (incident.getCorrectiveActions().stream().anyMatch(action -> OPEN_ACTIONS.contains(action.getStatus()))) {
 			throw new InvalidTransitionException(CLOSE_OPEN_ACTIONS, "incident " + id + " has open corrective actions");
 		}
@@ -320,6 +338,7 @@ public class IncidentService {
 	public Long delete(Long id, Long expectedVersion) {
 		Incident incident = load(id);
 		IncidentRules.requireVersion(incident, expectedVersion);
+		// Only a REPORTED incident without corrective actions can be deleted.
 		if (incident.getStatus() != IncidentStatus.REPORTED || !incident.getCorrectiveActions().isEmpty()) {
 			throw new DeletionNotAllowedException(DELETE_BLOCKED, "incident " + id + " is " + incident.getStatus());
 		}
@@ -331,6 +350,7 @@ public class IncidentService {
 	// ------------------------------------------------------------------ helpers
 
 	private Incident load(Long id) {
+		// One query with the incident and its associations (no N+1 on the detail page).
 		return incidents.findDetailById(id).orElseThrow(() -> new NotFoundException(Incident.class, id));
 	}
 
@@ -341,6 +361,7 @@ public class IncidentService {
 	private Incident loadForTransition(Long id, Long expectedVersion) {
 		Incident incident = load(id);
 		IncidentRules.requireVersion(incident, expectedVersion);
+		// AR2: HIGH/CRITICAL workflow steps are for SAFETY_SUPERVISOR only (403 for anyone else).
 		if (incident.getSeverity().requiresExtendedFields() && !isSupervisor()) {
 			throw new AccessDeniedException("HIGH/CRITICAL incident " + id + " needs a safety supervisor");
 		}
@@ -352,6 +373,7 @@ public class IncidentService {
 			throw new InvalidTransitionException(NOT_EDITABLE,
 					"incident " + incident.getId() + " is " + incident.getStatus());
 		}
+		// While a supervisor reviews it, the site manager can no longer edit it.
 		if (incident.getStatus() == IncidentStatus.UNDER_REVIEW && !isSupervisor()) {
 			throw new InvalidTransitionException(UNDER_REVIEW_BY_SUPERVISOR,
 					"incident " + incident.getId() + " is under review");
@@ -421,6 +443,7 @@ public class IncidentService {
 		found.forEach(incident::addAffectedCrew);
 	}
 
+	// AR2 rule itself: lists the missing fields so the screen can mark each one.
 	private static void requireSeverityFields(Incident incident) {
 		List<String> missing = IncidentRules.missingSeverityFields(incident);
 		if (!missing.isEmpty()) {
@@ -453,6 +476,7 @@ public class IncidentService {
 				incident.getTitle());
 	}
 
+	// Dynamic query: one predicate per filled filter (site, status, severity).
 	private static Specification<Incident> specification(IncidentFilter filter) {
 		Specification<Incident> spec = (root, query, cb) -> cb.conjunction();
 		if (filter.siteId() != null) {

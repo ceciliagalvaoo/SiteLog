@@ -17,6 +17,8 @@ import hr.algebra.sitelog.dailylog.domain.DailyLog;
 import hr.algebra.sitelog.dailylog.domain.LogStatus;
 import jakarta.persistence.LockModeType;
 
+// Spring Data: an interface only; Spring generates the implementation.
+// JpaRepository<DailyLog, Long> already gives save, findById, delete, findAll(Pageable)...
 /**
  * Queries of the DailyLog aggregate. Every association is LAZY and open-in-view is off, so each
  * use case says here what it loads.
@@ -33,6 +35,8 @@ public interface DailyLogRepository extends JpaRepository<DailyLog, Long> {
 	@EntityGraph(attributePaths = { "site", "signedOffBy" })
 	Page<DailyLog> findBySite_Id(Long siteId, Pageable pageable);
 
+	// JPQL (entity and field names, not tables); 'select new' builds a DTO directly from the query.
+	// Text block """ ... """: a multi-line string. :siteId is the parameter bound by @Param.
 	/**
 	 * Log list with counts per row in one statement (the N+1 fix): number of work entries,
 	 * distinct crews and total crew hours per log. Sorting by {@code d.logDate} etc. comes from
@@ -66,6 +70,7 @@ public interface DailyLogRepository extends JpaRepository<DailyLog, Long> {
 			where d.id = :id""")
 	Optional<DailyLog> findDetailById(@Param("id") Long id);
 
+	// Lock mode on a query: version + 1 at commit even if only children changed.
 	/**
 	 * Loads the log for a change to one of its children (work entry, crew assignment) and forces
 	 * {@code version = version + 1} at commit (ADR-0001 item 6): two concurrent edits of the same
@@ -81,10 +86,13 @@ public interface DailyLogRepository extends JpaRepository<DailyLog, Long> {
 	@Query("select d from DailyLog d where d.id = :id")
 	Optional<DailyLog> findForChildUpdateById(@Param("id") Long id);
 
+	// @EntityGraph: like a join fetch without writing the query (the method name defines the WHERE).
 	/** Header of the child pages (work entry / crew assignment forms): the log and its site, no children. */
 	@EntityGraph(attributePaths = "site")
 	Optional<DailyLog> findWithSiteById(Long id);
 
+	// Derived queries: Spring builds the SQL from the method name (existsBy..., countBy..., findTop60By...).
+	// Site_Id = navigate to the site association, then its id.
 	/** Uniqueness check before insert/update ({@code uk_daily_log_site_date}). */
 	boolean existsBySite_IdAndLogDate(Long siteId, LocalDate logDate);
 
@@ -104,6 +112,7 @@ public interface DailyLogRepository extends JpaRepository<DailyLog, Long> {
 
 	// ---- site KPIs ----
 
+	// KPI counters of the site page (SELECT COUNT(*) ...).
 	long countBySite_Id(Long siteId);
 
 	long countBySite_IdAndStatus(Long siteId, LogStatus status);
@@ -116,6 +125,7 @@ public interface DailyLogRepository extends JpaRepository<DailyLog, Long> {
 	@Query("select max(d.logDate) from DailyLog d where d.site.id = :siteId")
 	Optional<LocalDate> findLastLogDateBySiteId(@Param("siteId") Long siteId);
 
+	// Used by the scheduled reminder job (ShedLock makes sure only one instance runs it).
 	/**
 	 * Job "unsigned daily logs" (ADR-0004): logs in one of {@code statuses} (DRAFT, REOPENED)
 	 * whose day is in {@code [from, before)}, on a site that was still running in that window

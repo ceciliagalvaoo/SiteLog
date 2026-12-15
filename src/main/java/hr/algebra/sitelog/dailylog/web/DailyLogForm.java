@@ -15,6 +15,7 @@ import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
+// Form object of the parent with its children: workEntries[i] and workEntries[i].crewAssignments[j].
 /**
  * Backing object of {@code dailylog/form}: the log and, nested as in the prototype, its work
  * entries ({@code workEntries[i]}) each with its crew rows ({@code workEntries[i].crewAssignments[j]}).
@@ -29,10 +30,12 @@ public class DailyLogForm {
 	// Version the form was loaded with (hidden field); a stale value ends in 409.
 	private Long version;
 
+	// Constraints of the log itself; the messages are keys in messages*.properties.
 	@NotNull(message = "{validation.dailyLog.date.required}")
 	@DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
 	private LocalDate logDate;
 
+	// Optional enum, shown as a <select>.
 	private Weather weather;
 
 	@Size(max = 4000, message = "{validation.size.max}")
@@ -42,6 +45,7 @@ public class DailyLogForm {
 	@NotEmpty(message = "{validation.dailyLog.workEntries.required}")
 	private List<@Valid WorkEntryForm> workEntries = new ArrayList<>();
 
+	// Used by GET .../daily-logs/new.
 	/** New log for a date, with one empty work entry and one empty crew row. */
 	public static DailyLogForm blank(LocalDate logDate) {
 		DailyLogForm form = new DailyLogForm();
@@ -50,6 +54,7 @@ public class DailyLogForm {
 		return form;
 	}
 
+	// Used by the edit page: DTO -> form, including the version for the optimistic-lock check.
 	public static DailyLogForm from(DailyLogDetails log) {
 		DailyLogForm form = new DailyLogForm();
 		form.version = log.version();
@@ -60,6 +65,7 @@ public class DailyLogForm {
 		return form;
 	}
 
+	// Form -> command for the service; empty (null) rows are skipped.
 	public DailyLogCommand toCommand() {
 		return new DailyLogCommand(logDate, weather, notes,
 				workEntries.stream().filter(Objects::nonNull).map(WorkEntryForm::toCommand).toList());
@@ -109,6 +115,7 @@ public class DailyLogForm {
 		workEntries.forEach(WorkEntryForm::compact);
 	}
 
+	// Getters/setters: used by data binding and by th:field in the template.
 	public Long getVersion() {
 		return version;
 	}

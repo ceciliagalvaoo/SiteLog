@@ -32,24 +32,30 @@ import hr.algebra.sitelog.site.service.SiteStatusFilter;
  * Site settings form and delete. Thin: form -> service -> redirect with flash (PRG).
  */
 // Web layer only: binds forms, calls SiteService, picks the view or redirects (PRG).
+// @Controller: Spring creates one instance (a bean) and maps its methods to URLs; methods return a view name.
+// @RequestMapping("/sites"): prefix of every route below (/sites, /sites/{id}, /sites/new, ...).
 @Controller
 @RequestMapping("/sites")
 public class SiteController {
 
+	// View names = template paths: "site/list" -> src/main/resources/templates/site/list.html.
 	static final String LIST_VIEW = "site/list";
 
 	static final String DETAIL_VIEW = "site/detail";
 
 	static final String FORM_VIEW = "site/form";
 
+	// Allowed values of ?tab= on the detail page; anything else falls back to "overview".
 	/** Tabs of the site detail (prototype pp. 29-33). */
 	static final Set<String> TABS = Set.of("overview", "logs", "incidents", "compliance");
 
 	// Sort whitelist for ?sort= on the list; add a property here to make it sortable.
 	private static final Set<String> SITE_SORT = Set.of("code", "name", "startDate");
 
+	// Sort whitelist of the daily-log table on the detail page.
 	private static final Set<String> LOG_SORT = Set.of("logDate", "status");
 
+	// Dependencies: final, set once in the constructor. The controller never touches a repository.
 	private final SiteService siteService;
 
 	private final DailyLogService dailyLogService;
@@ -61,19 +67,25 @@ public class SiteController {
 	}
 
 	// GET /sites: page size comes from @PageableDefault, the sort is restricted by Pages.restrict.
+	// ?q= free-text search and ?status= ACTIVE/FINISHED/ALL, both optional (unknown status -> ALL);
+	// ?page=&size=&sort= become the Pageable; Model is the data handed to the template.
 	@GetMapping
 	public String list(@RequestParam(name = "q", required = false) String filter,
 			@RequestParam(name = "status", required = false) String status,
 			@PageableDefault(size = 20) Pageable pageable, Model model) {
 		SiteStatusFilter statusFilter = SiteStatusFilter.fromParam(status);
+		// The service returns a Page of DTOs; Pages.restrict caps the size at 100 and drops non-whitelisted sorts.
 		model.addAttribute("sites", siteService.list(filter, statusFilter,
 				Pages.restrict(pageable, SITE_SORT, Sort.by("name"))));
+		// The filter values go back to the template so the form shows what was searched.
 		model.addAttribute("q", filter);
 		model.addAttribute("status", statusFilter);
 		model.addAttribute("statuses", SiteStatusFilter.values());
+		// Render templates/site/list.html (HTTP 200).
 		return LIST_VIEW;
 	}
 
+	// GET /sites/{id}?tab=...: {id} arrives through @PathVariable, the tab through @RequestParam.
 	@GetMapping("/{id}")
 	public String detail(@PathVariable Long id, @RequestParam(name = "tab", defaultValue = "overview") String tab,
 			@PageableDefault(size = 20) Pageable pageable, Model model) {
@@ -81,30 +93,45 @@ public class SiteController {
 			// the Compliance tab is the site's compliance report (ComplianceReportController)
 			return "redirect:/sites/" + id + "/compliance";
 		}
+		// Throws NotFoundException for an unknown id -> WebExceptionHandler renders the 404 page.
 		SiteDetails site = siteService.get(id);
 		model.addAttribute("site", site);
+		// Counters shown on the tab bar.
 		model.addAttribute("tabCounts", siteService.tabCounts(id));
+		// Unknown tab names fall back to the overview instead of failing.
 		model.addAttribute("tab", TABS.contains(tab) ? tab : "overview");
+		// Daily logs of the site, newest first, paged.
 		model.addAttribute("logs", dailyLogService.listForSite(id,
 				Pages.restrict(pageable, LOG_SORT, Sort.by(Sort.Direction.DESC, "logDate"))));
+		// Site name shown in the top bar of the layout.
 		model.addAttribute("contextTitle", site.name());
 		return DETAIL_VIEW;
 	}
 
+	// GET /sites/new: empty form. Only ADMIN gets through (managerOptions() in form() is @PreAuthorize ADMIN).
 	@GetMapping("/new")
 	public String newForm(Model model) {
+		// "siteForm" must match th:object="${siteForm}" in site/form.html.
 		model.addAttribute("siteForm", new SiteForm());
+		// null siteId = new site: the template posts to /sites instead of /sites/{id}.
 		return form(model, null);
 	}
 
 	// POST /sites: BindingResult must follow the validated form, or a validation error becomes a 400.
+	// @ModelAttribute: Spring creates a SiteForm and fills it from the request parameters (form binding);
+	// @Validated runs the SiteForm annotations first and stores the errors in BindingResult;
+	// RedirectAttributes carries the flash message across the redirect.
 	@PostMapping
 	public String create(@Validated @ModelAttribute("siteForm") SiteForm form, BindingResult result, Model model,
 			RedirectAttributes redirect) {
+		// 1) Annotation errors (blank name, end before start...) skip the service entirely.
 		if (!result.hasErrors()) {
 			try {
+				// 2) toCommand() normalises the input; the service checks the rules (ADMIN only, unique code) and saves.
 				Long id = siteService.create(form.toCommand());
+				// 3) Success: green message stored as a message KEY, translated when the next page renders.
 				Flash.success(redirect, "site.flash.created", form.getName());
+				// 4) PRG: redirect (HTTP 302) so a browser refresh does not submit the form again.
 				return "redirect:/sites/" + id;
 			}
 			catch (InvalidFieldException e) {
@@ -116,12 +143,14 @@ public class SiteController {
 		return form(model, null);
 	}
 
+	// GET /sites/{id}/edit: same form, pre-filled from the service DTO.
 	@GetMapping("/{id}/edit")
 	public String editForm(@PathVariable Long id, Model model) {
 		model.addAttribute("siteForm", SiteForm.from(siteService.get(id)));
 		return form(model, id);
 	}
 
+	// POST /sites/{id}: same flow as create(), on an existing site.
 	@PostMapping("/{id}")
 	public String update(@PathVariable Long id, @Validated @ModelAttribute("siteForm") SiteForm form,
 			BindingResult result, Model model, RedirectAttributes redirect) {
@@ -132,9 +161,11 @@ public class SiteController {
 				return "redirect:/sites/" + id;
 			}
 			catch (InvalidFieldException e) {
+				// Same as in create(): the service's field error is shown next to the field.
 				result.rejectValue(e.getField(), e.getMessageKey());
 			}
 		}
+		// Errors: same view again, keeping the site id so the form still posts to /sites/{id}.
 		return form(model, id);
 	}
 
@@ -143,18 +174,23 @@ public class SiteController {
 	@PostMapping("/{id}/delete")
 	public String delete(@PathVariable Long id, RedirectAttributes redirect) {
 		try {
+			// The service refuses (DeletionNotAllowedException) when the site already has logs or incidents.
 			siteService.delete(id);
 			Flash.success(redirect, "site.flash.deleted");
+			// Deleted: back to the list with a green message.
 			return "redirect:/sites";
 		}
 		catch (DeletionNotAllowedException e) {
+			// Not deleted: back to the site with a red message (the records stay; the site gets an end date instead).
 			Flash.error(redirect, e.getMessageKey());
 			return "redirect:/sites/" + id;
 		}
 	}
 
+	// Shared by newForm, editForm and the error paths of create/update: fills what the form needs and picks the view.
 	private String form(Model model, Long siteId) {
 		model.addAttribute("siteId", siteId);
+		// Options of the site-manager <select>.
 		model.addAttribute("managers", siteService.managerOptions());
 		return FORM_VIEW;
 	}

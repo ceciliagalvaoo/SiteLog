@@ -16,6 +16,7 @@ import hr.algebra.sitelog.api.security.ApiRequests;
 import hr.algebra.sitelog.api.security.ApiSecurityHandlers;
 import hr.algebra.sitelog.user.security.PreferredLanguageLoginSuccessHandler;
 
+// @Configuration: a class whose @Bean methods create objects Spring manages (here: the security setup).
 /**
  * Web security (URL level). The fine-grained rules - which role may call which operation, and
  * "only on the manager's own site" - are {@code @PreAuthorize} annotations on the services
@@ -51,11 +52,14 @@ public class SecurityConfig {
 	/** Where a screen request on a session ended by the admin goes (the page shows why). */
 	public static final String SESSION_EXPIRED_URL = LOGIN_PAGE + "?expired";
 
+	// The filter chain: every HTTP request passes these rules before reaching a controller.
 	@Bean
 	SecurityFilterChain securityFilterChain(HttpSecurity http, LocaleResolver localeResolver,
 			SessionRegistry sessionRegistry) throws Exception {
+		// Rules are checked top to bottom; the first matching requestMatchers wins.
 		http
 			.authorizeHttpRequests(auth -> auth
+				// Public: health check for Render, static files, login page, error page.
 				.requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
 				// static assets of the layout (also needed by the login page)
 				.requestMatchers("/css/**", "/js/**", "/img/**", "/favicon.ico").permitAll()
@@ -68,21 +72,26 @@ public class SecurityConfig {
 				// sees the form (not even re-rendered with errors); the service checks the writes again
 				.requestMatchers(HttpMethod.GET, "/crews/new", "/crews/*/edit").hasRole("ADMIN")
 				.requestMatchers(HttpMethod.POST, "/crews", "/crews/**").hasRole("ADMIN")
+				// Everything else: logged in (otherwise redirect to /login, or 401 for /api/**).
 				.anyRequest().authenticated())
 			// Form login with our own page; CSRF stays on (Spring Security default).
 			.formLogin(form -> form
 				.loginPage(LOGIN_PAGE)
+				// The login form fields are named email and password (see templates/login.html).
 				.usernameParameter("email")
 				.passwordParameter("password")
+				// After login: apply the user's preferred language (cookie lang).
 				.successHandler(new PreferredLanguageLoginSuccessHandler(localeResolver))
 				.failureUrl(LOGIN_PAGE + "?error")
 				.permitAll())
+			// Logout is a POST with the CSRF token; the session and its cookie are removed.
 			.logout(logout -> logout
 				.logoutUrl("/logout")
 				.logoutSuccessUrl(LOGIN_PAGE + "?logout")
 				.invalidateHttpSession(true)
 				.deleteCookies("JSESSIONID")
 				.permitAll())
+			// Sessions: no limit per user; the registry lets the admin end a deactivated user's sessions.
 			.sessionManagement(session -> session
 				.sessionConcurrency(concurrency -> concurrency
 					.maximumSessions(-1)
@@ -95,6 +104,7 @@ public class SecurityConfig {
 		return http.build();
 	}
 
+	// The open sessions, kept in memory (one instance on Render).
 	/**
 	 * In-memory registry of the open sessions (principal -> session ids). It lives in the same JVM
 	 * as the sessions themselves (Tomcat keeps them in memory, one Render instance), so it never

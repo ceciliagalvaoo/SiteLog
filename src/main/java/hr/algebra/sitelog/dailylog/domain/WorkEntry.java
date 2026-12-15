@@ -32,14 +32,17 @@ import jakarta.persistence.Table;
 @Audited
 public class WorkEntry extends BaseEntity {
 
+	// Owning side of the relation: the FK daily_log_id lives in this table.
 	// Many-to-one back to the parent, LAZY.
 	@ManyToOne(fetch = FetchType.LAZY, optional = false)
 	@JoinColumn(name = "daily_log_id", nullable = false)
 	private DailyLog dailyLog;
 
+	// length = 500 matches VARCHAR(500) in the migration and @Size(max = 500) in the form.
 	@Column(name = "description", nullable = false, length = 500)
 	private String description;
 
+	// Optional columns: no nullable = false. A new field follows this pattern.
 	@Column(name = "location", length = 150)
 	private String location;
 
@@ -50,6 +53,7 @@ public class WorkEntry extends BaseEntity {
 	@Column(name = "end_time")
 	private LocalTime endTime;
 
+	// Children of the child: crew rows, deleted with the entry (cascade + orphanRemoval).
 	// One-to-many to the association entity with the crews.
 	@OneToMany(mappedBy = "workEntry", cascade = CascadeType.ALL, orphanRemoval = true)
 	@OrderBy("id ASC")
@@ -58,6 +62,7 @@ public class WorkEntry extends BaseEntity {
 	protected WorkEntry() {
 	}
 
+	// Required field in the constructor; the protected empty one is for Hibernate.
 	public WorkEntry(String description) {
 		this.description = description;
 	}
@@ -76,10 +81,12 @@ public class WorkEntry extends BaseEntity {
 		return dailyLog;
 	}
 
+	// Package-private: only DailyLog.addWorkEntry/removeWorkEntry set the parent.
 	void setDailyLog(DailyLog dailyLog) {
 		this.dailyLog = dailyLog;
 	}
 
+	// Getters/setters: a new field needs both (the assembler calls the setters).
 	public String getDescription() {
 		return description;
 	}

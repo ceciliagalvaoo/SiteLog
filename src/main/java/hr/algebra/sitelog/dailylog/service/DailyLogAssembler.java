@@ -20,6 +20,7 @@ import hr.algebra.sitelog.dailylog.domain.CrewAssignment;
 import hr.algebra.sitelog.dailylog.domain.DailyLog;
 import hr.algebra.sitelog.dailylog.domain.WorkEntry;
 
+// Turns the commands (form or REST) into child entities of the log: shared by create and update.
 /**
  * Applies commands to the entities of the DailyLog aggregate: synchronises the nested lists
  * (update rows with an id, add rows without one, remove the missing ones; {@code orphanRemoval}
@@ -42,7 +43,9 @@ class DailyLogAssembler {
 
 	/** Synchronises all work entries of a log with the form (path prefix {@code workEntries[i].}). */
 	void syncWorkEntries(DailyLog log, List<WorkEntryCommand> commands) {
+		// Loads every chosen crew with one query (findAllById) instead of one query per row.
 		Map<Long, Crew> crewCache = loadCrews(commands.stream().flatMap(c -> c.crewAssignments().stream()).toList());
+		// Existing children by id: a command with an id updates that entry, without id it is a new one.
 		Map<Long, WorkEntry> existing = log.getWorkEntries().stream()
 			.collect(Collectors.toMap(WorkEntry::getId, Function.identity()));
 		Set<WorkEntry> kept = new HashSet<>();
@@ -61,9 +64,11 @@ class DailyLogAssembler {
 			}
 			ordered.add(entry);
 		}
+		// Entries no longer in the form are removed (orphanRemoval deletes them at flush).
 		existing.values().stream().filter(entry -> !kept.contains(entry)).toList().forEach(log::removeWorkEntry);
 		for (int i = 0; i < commands.size(); i++) {
 			WorkEntry entry = ordered.get(i);
+			// The prefix (workEntries[i].) lets a crew error point to the exact field in the form.
 			apply(entry, commands.get(i), "workEntries[" + i + "].", crewCache);
 			if (entry.getDailyLog() == null) {
 				log.addWorkEntry(entry);
@@ -100,6 +105,7 @@ class DailyLogAssembler {
 		List<CrewAssignment> targets = new ArrayList<>();
 		for (int j = 0; j < commands.size(); j++) {
 			CrewAssignmentCommand command = commands.get(j);
+			// The same crew twice on one entry -> field error on that row.
 			if (command.crewId() != null && !seenCrews.add(command.crewId())) {
 				throw new InvalidFieldException(crewPath(pathPrefix, j), CREW_DUPLICATE);
 			}
@@ -127,6 +133,7 @@ class DailyLogAssembler {
 				}
 			}
 		}
+		// Crew rows not sent any more are removed.
 		leftovers.forEach(entry::removeAssignment);
 		for (int j = 0; j < commands.size(); j++) {
 			CrewAssignmentCommand command = commands.get(j);
@@ -134,6 +141,7 @@ class DailyLogAssembler {
 			Crew crew = resolveCrew(command.crewId(), target == null ? null : target.getCrew(),
 					crewPath(pathPrefix, j), crewCache);
 			if (target == null) {
+				// New crew row; otherwise the existing row is updated in place.
 				entry.addAssignment(new CrewAssignment(crew, command.hoursWorked(), command.workerCount(), command.task()));
 			}
 			else {
@@ -157,6 +165,7 @@ class DailyLogAssembler {
 			return current;
 		}
 		Crew crew = crewCache.computeIfAbsent(crewId, id -> crews.findById(id).orElse(null));
+		// Only existing, active crews can be chosen.
 		if (crew == null || !crew.isActive()) {
 			throw new InvalidFieldException(path, CREW_INVALID);
 		}

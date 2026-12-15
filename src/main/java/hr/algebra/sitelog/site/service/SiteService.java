@@ -49,6 +49,7 @@ import hr.algebra.sitelog.user.service.UserOption;
 @PreAuthorize("isAuthenticated()")
 public class SiteService {
 
+	// Message keys of the errors this service raises; the web and API layers translate them.
 	public static final String CODE_DUPLICATE = "validation.site.code.duplicate";
 
 	public static final String MANAGER_INVALID = "validation.site.manager.invalid";
@@ -67,6 +68,7 @@ public class SiteService {
 	private static final EnumSet<CorrectiveActionStatus> OPEN_ACTION = EnumSet.of(CorrectiveActionStatus.OPEN,
 			CorrectiveActionStatus.OVERDUE);
 
+	// Repositories (data access), injected through the constructor.
 	private final SiteRepository sites;
 
 	private final AppUserRepository users;
@@ -89,12 +91,14 @@ public class SiteService {
 		this.clock = clock;
 	}
 
+	// Read methods run in the class-level read-only transaction and return DTOs, never entities.
 	/** Sites list with an optional text filter on code or name; the manager is fetched in the same query. */
 	public Page<SiteListItem> list(String filter, Pageable pageable) {
 		Page<Site> page = (filter == null || filter.isBlank())
 				? sites.findAllWithManager(pageable)
 				: sites.searchWithManager(filter.trim(), pageable);
 		LocalDate today = LocalDate.now(clock);
+		// Entity -> DTO inside the transaction, so nothing lazy is touched after it ends (open-in-view is off).
 		return page.map(site -> new SiteListItem(site.getId(), site.getCode(), site.getName(), site.getAddress(),
 				site.getStartDate(), site.getEndDate(), site.getManager().getFullName(), isFinished(site, today)));
 	}
@@ -116,6 +120,7 @@ public class SiteService {
 	}
 
 	public SiteDetails get(Long id) {
+		// Unknown id -> NotFoundException (404 page on screens, ProblemDetail 404 in the API).
 		Site site = sites.findWithManagerById(id).orElseThrow(() -> new NotFoundException(Site.class, id));
 		return new SiteDetails(site.getId(), site.getCode(), site.getName(), site.getAddress(),
 				site.getDescription(), site.getStartDate(), site.getEndDate(), site.getManager().getId(),
@@ -143,6 +148,7 @@ public class SiteService {
 				site.getEndDate(), site.getManager().getFullName(), isFinished(site, LocalDate.now(clock)));
 	}
 
+	// Authorization with a bean: @siteAccess.canManageSite(#siteId) = only the manager of this site.
 	/**
 	 * The site header of the "New daily log" form and its row actions (add / remove a work entry
 	 * or crew row without saving): only for the site manager of this site, the same rule as
@@ -153,6 +159,7 @@ public class SiteService {
 		return getSummary(siteId);
 	}
 
+	// ADMIN only: this is also why a non-admin gets 403 on GET /sites/new.
 	/** Active users with the SITE_MANAGER role, offered in the site form (Admin only). */
 	@PreAuthorize("hasRole('ADMIN')")
 	public List<UserOption> managerOptions() {
@@ -169,6 +176,7 @@ public class SiteService {
 			// Second validation layer: a rule that needs the database (uk_site_code is the third).
 			throw new InvalidFieldException("code", CODE_DUPLICATE);
 		}
+		// The entity is created only inside the service; save() issues the INSERT, committed when the method returns.
 		Site site = new Site(command.code(), command.name(), command.address(), command.startDate(),
 				loadManager(command.managerId()));
 		site.setDescription(command.description());
@@ -176,17 +184,21 @@ public class SiteService {
 		return sites.save(site).getId();
 	}
 
+	// Update: no save() needed. The loaded entity is managed, so its changes are written at commit (dirty checking).
 	@PreAuthorize("hasRole('ADMIN')")
 	@Transactional
 	public void update(Long id, SiteCommand command) {
 		Site site = sites.findById(id).orElseThrow(() -> new NotFoundException(Site.class, id));
+		// Same duplicate check, ignoring this site itself.
 		if (sites.existsByCodeIgnoreCaseAndIdNot(command.code(), id)) {
 			throw new InvalidFieldException("code", CODE_DUPLICATE);
 		}
+		// A changed period must still cover the site's existing logs and incidents.
 		if (!command.startDate().equals(site.getStartDate())
 				|| !Objects.equals(command.endDate(), site.getEndDate())) {
 			requirePeriodCoversRecords(id, command.startDate(), command.endDate());
 		}
+		// Copy every field from the command; a new site field is added here and in create().
 		site.setCode(command.code());
 		site.setName(command.name());
 		site.setAddress(command.address());
@@ -196,6 +208,7 @@ public class SiteService {
 		site.setManager(loadManager(command.managerId()));
 	}
 
+	// Delete: only a site without logs, incidents or AI drafts; otherwise the user sets an end date.
 	@PreAuthorize("hasRole('ADMIN')")
 	@Transactional
 	public void delete(Long id) {
@@ -203,6 +216,7 @@ public class SiteService {
 		if (dailyLogs.existsBySite_Id(id) || incidents.existsBySite_Id(id) || sites.existsIncidentDraftBySiteId(id)) {
 			throw new DeletionNotAllowedException(DELETE_BLOCKED, "site " + id + " has records");
 		}
+		// The foreign keys (ON DELETE RESTRICT) would refuse it anyway; checking first gives a clear message.
 		sites.delete(site);
 	}
 
@@ -233,6 +247,7 @@ public class SiteService {
 		}
 	}
 
+	// Second layer for the manager: must exist, be active and have the SITE_MANAGER role.
 	/** The manager must be an active SITE_MANAGER (a CHECK constraint cannot look at another table). */
 	private AppUser loadManager(Long managerId) {
 		return users.findById(managerId)

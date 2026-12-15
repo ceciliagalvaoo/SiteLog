@@ -38,6 +38,7 @@ import hr.algebra.sitelog.site.domain.Site;
 @PreAuthorize("hasAnyRole('ADMIN', 'SITE_MANAGER', 'SAFETY_SUPERVISOR', 'INSPECTOR')")
 public class ComplianceReportService {
 
+	// Sort whitelist of the corrective-action table of the report.
 	/** Properties the action table can be sorted by. */
 	public static final Set<String> ACTION_SORT = Set.of("dueDate", "status", "description", "id");
 
@@ -53,6 +54,7 @@ public class ComplianceReportService {
 		this.clock = clock;
 	}
 
+	// AR3: the report for one site (siteId) or every site (null) over a period; read-only.
 	/**
 	 * The report of one site ({@code siteId}) or of every site active in the period
 	 * ({@code siteId = null}). Missing dates take the defaults of {@link CompliancePeriod}.
@@ -63,8 +65,10 @@ public class ComplianceReportService {
 	public ComplianceReport report(Long siteId, LocalDate from, LocalDate to) {
 		LocalDate today = LocalDate.now(clock);
 		ZoneId zone = clock.getZone();
+		// Period from the filter, with defaults; 'today' from the Clock.
 		CompliancePeriod period = CompliancePeriod.resolve(from, to, today);
 
+		// Aggregate query: log counts per site in one SQL statement (not one query per site).
 		List<SiteLogCounts> rows = reports.dailyLogCountsBySite(siteId, period.from(), period.to(), today);
 		if (siteId != null && rows.isEmpty()) {
 			throw new NotFoundException(Site.class, siteId);
@@ -72,6 +76,7 @@ public class ComplianceReportService {
 		List<SiteLogCompliance> sites = rows.stream().map(row -> siteLogs(row, period, today)).toList();
 		LogCompliance logs = sites.stream().map(SiteLogCompliance::logs).reduce(LogCompliance.EMPTY, LogCompliance::plus);
 
+		// Incident and corrective-action counters for the same period.
 		IncidentSummary incidents = IncidentSummary
 			.of(reports.incidentCounts(siteId, period.start(zone), period.endExclusive(zone)));
 		ActionSummary actions = ActionSummary.of(reports.correctiveActionCounts(siteId, period.start(zone),
@@ -81,6 +86,7 @@ public class ComplianceReportService {
 		return new ComplianceReport(site, period, logs, sites, incidents, actions);
 	}
 
+	// Paged list of corrective actions of the report, with an optional status filter.
 	/**
 	 * One page of the corrective action table of the report. Sort properties are those of
 	 * {@code CorrectiveAction} ({@link #ACTION_SORT}, checked by the controllers); unsorted means
@@ -104,6 +110,7 @@ public class ComplianceReportService {
 		return reports.siteOptions();
 	}
 
+	// Expected logs = working days the site was running inside the period; missing = expected - logged.
 	/**
 	 * Expected days of a site: the working days of the period on which it was active (from its
 	 * start date to its end date, if any) and that are not in the future. Days without a log =

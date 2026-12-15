@@ -7,6 +7,7 @@ import hr.algebra.sitelog.dailylog.repository.DailyLogRepository;
 import hr.algebra.sitelog.site.repository.SiteRepository;
 import hr.algebra.sitelog.user.service.CurrentUserProvider;
 
+// Bean named "siteAccess": that name is what @PreAuthorize uses (@siteAccess.method(...)).
 /**
  * The "own site" rule of the SITE_MANAGER, used in {@code @PreAuthorize} expressions as
  * {@code @siteAccess}: a site manager changes daily logs (and their work entries and crew rows)
@@ -41,7 +42,9 @@ public class SiteAccess {
 		if (siteId == null) {
 			return false;
 		}
+		// The signed-in user's id, from the security context.
 		Long userId = currentUser.currentUserId();
+		// True for the site's own manager. Unknown id also returns true, so the service answers 404 instead of 403.
 		return sites.existsByIdAndManager_Id(siteId, userId) || !sites.existsById(siteId);
 	}
 
@@ -52,6 +55,7 @@ public class SiteAccess {
 			return false;
 		}
 		Long userId = currentUser.currentUserId();
+		// Same rule through the log: the manager of the log's site (one exists query, no entity loaded).
 		return dailyLogs.existsByIdAndSite_Manager_Id(dailyLogId, userId) || !dailyLogs.existsById(dailyLogId);
 	}
 

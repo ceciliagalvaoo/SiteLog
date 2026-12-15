@@ -49,11 +49,14 @@ import hr.algebra.sitelog.user.service.CurrentUserProvider;
  * </ul>
  */
 // Daily log rules: who may change a log, the date rules, optimistic locking and the sign-off lock (AR1).
+// @Service: business rules of the daily log. Class defaults: read-only transaction, signed-in user;
+// each write method overrides them with its own @PreAuthorize and @Transactional.
 @Service
 @Transactional(readOnly = true)
 @PreAuthorize("isAuthenticated()")
 public class DailyLogService {
 
+	// Message keys of the field errors and flash messages this service raises.
 	public static final String DATE_DUPLICATE = "validation.dailyLog.date.duplicate";
 
 	public static final String DATE_FUTURE = "validation.dailyLog.date.future";
@@ -70,6 +73,7 @@ public class DailyLogService {
 
 	public static final String SIGN_OFF_EMPTY = "dailyLog.flash.signOffEmpty";
 
+	// Dependencies: repositories, the current user, the assembler of the child entities and the clock.
 	private final DailyLogRepository dailyLogs;
 
 	private final SiteRepository sites;
@@ -99,6 +103,7 @@ public class DailyLogService {
 		this.clock = clock;
 	}
 
+	// Site page list: one aggregate query instead of one query per row (N+1 fix).
 	/**
 	 * A site's log list with work entry count, crew count and crew hours per row, computed by one
 	 * aggregate query (the N+1 fix, see {@code docs/performance.md}).
@@ -109,6 +114,7 @@ public class DailyLogService {
 
 	/** Detail page: the whole aggregate in one SQL statement ({@code findDetailById}). */
 	public DailyLogDetails getDetail(Long id) {
+		// Entity -> DTO (toDetails) inside the transaction; the template never sees the entity.
 		DailyLog log = dailyLogs.findDetailById(id).orElseThrow(() -> new NotFoundException(DailyLog.class, id));
 		return toDetails(log, isDeletable(log));
 	}
@@ -117,6 +123,7 @@ public class DailyLogService {
 	@PreAuthorize("hasRole('SITE_MANAGER') and @siteAccess.canManageLog(#id)")
 	public DailyLogDetails getForEdit(Long id) {
 		DailyLog log = dailyLogs.findDetailById(id).orElseThrow(() -> new NotFoundException(DailyLog.class, id));
+		// AR1: a SIGNED_OFF log is locked, so the edit page is refused (LogLockedException).
 		DailyLogRules.requireEditable(log);
 		return toDetails(log, isDeletable(log));
 	}
@@ -139,15 +146,18 @@ public class DailyLogService {
 	@PreAuthorize("hasRole('SITE_MANAGER') and @siteAccess.canManageSite(#siteId)")
 	@Transactional
 	public Long create(Long siteId, DailyLogCommand command) {
+		// The rules, in order: site exists, date allowed, one log per site and day; any failure -> field error on logDate.
 		Site site = sites.findById(siteId).orElseThrow(() -> new NotFoundException(Site.class, siteId));
 		checkDate(site, command.logDate());
 		if (dailyLogs.existsBySite_IdAndLogDate(siteId, command.logDate())) {
 			throw new InvalidFieldException("logDate", DATE_DUPLICATE);
 		}
+		// Build the aggregate: the parent, then its work entries and crew rows through the assembler.
 		DailyLog log = new DailyLog(site, command.logDate());
 		log.setWeather(command.weather());
 		log.setNotes(command.notes());
 		assembler.syncWorkEntries(log, command.workEntries());
+		// save() cascades to the children (CascadeType.ALL); the new id goes back for the redirect.
 		return dailyLogs.save(log).getId();
 	}
 
@@ -158,15 +168,19 @@ public class DailyLogService {
 		DailyLog log = dailyLogs.findForChildUpdateById(id).orElseThrow(() -> new NotFoundException(DailyLog.class, id));
 		// 2) same managed instance, now with work entries, assignments and crews initialised
 		dailyLogs.findDetailById(id);
+		// 3) Stale version from the form -> optimistic-lock conflict (409).
 		DailyLogRules.requireVersion(log, expectedVersion);
+		// 4) AR1: a signed-off log cannot be changed.
 		DailyLogRules.requireEditable(log);
 		checkDate(log.getSite(), command.logDate());
 		if (dailyLogs.existsBySite_IdAndLogDateAndIdNot(log.getSite().getId(), command.logDate(), id)) {
 			throw new InvalidFieldException("logDate", DATE_DUPLICATE);
 		}
+		// Managed entity: setters only, the UPDATE happens at commit (dirty checking).
 		log.setLogDate(command.logDate());
 		log.setWeather(command.weather());
 		log.setNotes(command.notes());
+		// Adds, updates and removes children so they match the form (orphanRemoval deletes the dropped ones).
 		assembler.syncWorkEntries(log, command.workEntries());
 	}
 
@@ -177,6 +191,7 @@ public class DailyLogService {
 		DailyLog log = dailyLogs.findDetailById(id).orElseThrow(() -> new NotFoundException(DailyLog.class, id));
 		DailyLogRules.requireVersion(log, expectedVersion);
 		DailyLogRules.requireEditable(log);
+		// Only drafts can be deleted, and only when nothing (incident, reopen request) points to them.
 		if (log.getStatus() != LogStatus.DRAFT) {
 			throw new DeletionNotAllowedException(DELETE_NOT_DRAFT, "daily_log " + id + " is " + log.getStatus());
 		}
@@ -201,12 +216,14 @@ public class DailyLogService {
 	public void signOff(Long id, Long expectedVersion) {
 		DailyLog log = dailyLogs.findDetailById(id).orElseThrow(() -> new NotFoundException(DailyLog.class, id));
 		DailyLogRules.requireVersion(log, expectedVersion);
+		// Transition rules: not twice, and not an empty log.
 		if (log.getStatus() == LogStatus.SIGNED_OFF) {
 			throw new InvalidTransitionException(ALREADY_SIGNED_OFF, "daily_log " + id + " is already SIGNED_OFF");
 		}
 		if (log.getWorkEntries().isEmpty()) {
 			throw new InvalidTransitionException(SIGN_OFF_EMPTY, "daily_log " + id + " has no work entries");
 		}
+		// The state change itself: status, who signed and when (Clock, so tests can fix the time).
 		log.setStatus(LogStatus.SIGNED_OFF);
 		log.setSignedOffBy(users.getReferenceById(currentUser.currentUserId()));
 		log.setSignedOffAt(Instant.now(clock));
@@ -221,6 +238,7 @@ public class DailyLogService {
 	 * the database's second layer.
 	 */
 	private void checkDate(Site site, LocalDate logDate) {
+		// 'Today' comes from the injected Clock, in the configured zone.
 		if (logDate.isAfter(LocalDate.now(clock))) {
 			throw new InvalidFieldException("logDate", DATE_FUTURE);
 		}
@@ -238,6 +256,7 @@ public class DailyLogService {
 				&& !reopenRequests.existsByDailyLog_Id(log.getId());
 	}
 
+	// Builds the read-only DTO for the templates; ZonedDateTime for display in the site zone.
 	private DailyLogDetails toDetails(DailyLog log, boolean deletable) {
 		ZonedDateTime signedOffAt = log.getSignedOffAt() == null ? null
 				: log.getSignedOffAt().atZone(clock.getZone());

@@ -24,9 +24,11 @@ import jakarta.validation.constraints.Size;
 		message = "{validation.workEntry.endTime.afterStart}")
 public class WorkEntryForm {
 
+	// Each field below matches a column of work_entry; the same names are used in the template (workEntries[i].x).
 	/** Null for a new entry. */
 	private Long id;
 
+	// Required text, max 500 characters (same limit as the column).
 	@NotBlank(message = "{validation.workEntry.description.required}")
 	@Size(max = 500, message = "{validation.size.max}")
 	private String description;
@@ -34,12 +36,14 @@ public class WorkEntryForm {
 	@Size(max = 150, message = "{validation.size.max}")
 	private String location;
 
+	// Optional times; @DateTimeFormat reads the HH:mm value of <input type="time">.
 	@DateTimeFormat(iso = DateTimeFormat.ISO.TIME)
 	private LocalTime startTime;
 
 	@DateTimeFormat(iso = DateTimeFormat.ISO.TIME)
 	private LocalTime endTime;
 
+	// Nested list again: @Valid validates every crew row too.
 	private List<@Valid CrewAssignmentForm> crewAssignments = new ArrayList<>();
 
 	/** An empty entry with one empty crew row (what "Add work entry" shows). */
@@ -49,6 +53,7 @@ public class WorkEntryForm {
 		return form;
 	}
 
+	// Edit: DTO (WorkEntryView) -> form. A new field is copied here.
 	public static WorkEntryForm from(WorkEntryView view) {
 		WorkEntryForm form = new WorkEntryForm();
 		form.id = view.id();
@@ -60,6 +65,7 @@ public class WorkEntryForm {
 		return form;
 	}
 
+	// Save: form -> command. A new field is passed here (and added to WorkEntryCommand).
 	public WorkEntryCommand toCommand() {
 		return new WorkEntryCommand(id, description, location, startTime, endTime,
 				crewAssignments.stream().filter(Objects::nonNull).map(CrewAssignmentForm::toCommand).toList());
@@ -95,6 +101,7 @@ public class WorkEntryForm {
 		crewAssignments.removeIf(Objects::isNull);
 	}
 
+	// Getters/setters: a new field needs both, or binding and th:field fail.
 	public Long getId() {
 		return id;
 	}

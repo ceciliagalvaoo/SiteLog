@@ -42,9 +42,11 @@ import jakarta.servlet.http.HttpServletRequest;
  * Error pages never show stack traces ({@code server.error.include-stacktrace=never}).
  */
 // Central error handling for every @Controller: each @ExceptionHandler maps one exception to what the user sees.
+// Only for @Controller (HTML screens); the REST API has its own handler (ApiExceptionHandler, ProblemDetail).
 @ControllerAdvice(annotations = Controller.class)
 public class WebExceptionHandler {
 
+	// Error views and the message keys they show (translated in messages*.properties).
 	static final String CONFLICT_VIEW = "error/409";
 
 	static final String NOT_FOUND_VIEW = "error/404";
@@ -68,7 +70,9 @@ public class WebExceptionHandler {
 	// Two users saved the same record: 409 page with a reload link.
 	@ExceptionHandler(ObjectOptimisticLockingFailureException.class)
 	public ModelAndView optimisticLock(ObjectOptimisticLockingFailureException ex, HttpServletRequest request) {
+		// Logged at INFO: a conflict is an expected outcome, not a bug.
 		LOG.info("Optimistic lock conflict on {} {}", ex.getPersistentClassName(), ex.getIdentifier());
+		// Reload link points to the record that changed, so the user sees the newer version.
 		if (Incident.class.getName().equals(ex.getPersistentClassName()) && ex.getIdentifier() != null) {
 			return conflictPage(INCIDENT_CONFLICT_KEY, "/incidents/" + ex.getIdentifier());
 		}
@@ -78,6 +82,7 @@ public class WebExceptionHandler {
 		return conflictPage(CONFLICT_KEY, reloadUrl);
 	}
 
+	// A write on a signed-off (locked) daily log: back to the log with a red message (AR1).
 	@ExceptionHandler(LogLockedException.class)
 	public String logLocked(LogLockedException ex, RedirectAttributes redirect) {
 		Flash.error(redirect, ex.getMessageKey());
@@ -89,13 +94,16 @@ public class WebExceptionHandler {
 			MissingSeverityFieldsException.class, AiRequestLimitExceededException.class })
 	public String businessRule(DomainException ex, HttpServletRequest request,
 			RedirectAttributes redirect) {
+		// Message key + arguments, translated by the layout's flash fragment.
 		Flash.error(redirect, ex.getMessageKey(), ex.getArgs());
+		// Back to the page the request came from, only if it is a local path (no open redirect).
 		return SafeRedirects.back(request, "/sites");
 	}
 
 	// Unknown id: own 404 page with a translated message.
 	@ExceptionHandler(NotFoundException.class)
 	public ModelAndView notFound(NotFoundException ex) {
+		// ModelAndView = view + model + HTTP status: here the real 404 status, not a 200 page.
 		ModelAndView page = new ModelAndView(NOT_FOUND_VIEW);
 		page.setStatus(HttpStatus.NOT_FOUND);
 		page.addObject("errorMessage", ex.getMessageKey());
@@ -110,6 +118,7 @@ public class WebExceptionHandler {
 	// Last line of defence: a constraint or the lock trigger rejected the write in the database.
 	@ExceptionHandler(DataAccessException.class)
 	public ModelAndView dataAccess(DataAccessException ex, HttpServletRequest request) throws DataAccessException {
+		// The database error text is only logged, never shown to the user.
 		Throwable root = NestedExceptionUtils.getMostSpecificCause(ex);
 		String message = root.getMessage() == null ? "" : root.getMessage();
 		if (isLockTrigger(ex)) {
@@ -120,6 +129,7 @@ public class WebExceptionHandler {
 			LOG.warn("Constraint violation: {}", message);
 			return conflictPage(DATA_CONFLICT_KEY, refererOr(request, "/sites"));
 		}
+		// Not a constraint: re-thrown, ends on the generic 500 page (no stack trace, include-stacktrace: never).
 		throw ex;
 	}
 
@@ -139,6 +149,7 @@ public class WebExceptionHandler {
 		return false;
 	}
 
+	// The 409 page: status CONFLICT, the message as a flash-style error and a reload link.
 	private static ModelAndView conflictPage(String messageKey, String reloadUrl) {
 		ModelAndView page = new ModelAndView(CONFLICT_VIEW);
 		page.setStatus(HttpStatus.CONFLICT);

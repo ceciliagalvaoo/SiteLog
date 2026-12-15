@@ -38,29 +38,37 @@ import jakarta.persistence.Version;
  * audit row keeps the foreign key, the site/user itself is not audited.
  */
 // Parent of the aggregate (Site -> DailyLog -> WorkEntry -> CrewAssignment).
+// @Entity maps the class to table daily_log (created by Flyway; ddl-auto=validate only checks it).
+// @Audited: Envers keeps every version of the row in daily_log_aud (history page).
+// BaseEntity supplies id, createdAt/createdBy and updatedAt/updatedBy.
 @Entity
 @Table(name = "daily_log")
 @Audited
 public class DailyLog extends BaseEntity {
 
 	// LAZY: the site is loaded only when used; the detail query join-fetches it.
+	// Many logs belong to one site: the FK column site_id.
 	@Audited(targetAuditMode = RelationTargetAuditMode.NOT_AUDITED)
 	@ManyToOne(fetch = FetchType.LAZY, optional = false)
 	@JoinColumn(name = "site_id", nullable = false)
 	private Site site;
+	// Column mapping: name and nullability must match the migration, or the app does not start.
 
 	/** One log per site and day ({@code uk_daily_log_site_date}). */
 	@Column(name = "log_date", nullable = false)
 	private LocalDate logDate;
 
+	// Enum stored as its name (text), never as a number, so reordering the enum cannot corrupt data.
 	@Enumerated(EnumType.STRING)
 	@Column(name = "status", nullable = false, length = 20)
 	private LogStatus status = LogStatus.DRAFT;
+	// AR1: lifecycle DRAFT -> SIGNED_OFF -> (approved reopen) REOPENED -> SIGNED_OFF again.
 
 	/** Number of approved reopens; the lock trigger only lets SIGNED_OFF -> REOPENED through with +1. */
 	@Column(name = "revision", nullable = false)
 	private int revision;
 
+	// Optional field: no nullable = false. A new column follows this pattern (+ migration + getter/setter).
 	@Enumerated(EnumType.STRING)
 	@Column(name = "weather", length = 20)
 	private Weather weather;
@@ -68,6 +76,7 @@ public class DailyLog extends BaseEntity {
 	@Column(name = "notes")
 	private String notes;
 
+	// Who signed off (LAZY, only loaded when shown).
 	@Audited(targetAuditMode = RelationTargetAuditMode.NOT_AUDITED)
 	@ManyToOne(fetch = FetchType.LAZY)
 	@JoinColumn(name = "signed_off_by")
@@ -95,11 +104,13 @@ public class DailyLog extends BaseEntity {
 	protected DailyLog() {
 	}
 
+	// Public constructor with the required fields; the protected empty one above is for Hibernate.
 	public DailyLog(Site site, LocalDate logDate) {
 		this.site = site;
 		this.logDate = logDate;
 	}
 
+	// Helpers keep both sides of the relation in sync; always use these, never the set directly.
 	/** Adds a work entry and sets its back-reference (keeps both sides of the relation in sync). */
 	public void addWorkEntry(WorkEntry workEntry) {
 		workEntries.add(workEntry);
@@ -112,6 +123,7 @@ public class DailyLog extends BaseEntity {
 		workEntry.setDailyLog(null);
 	}
 
+	// Getters/setters: no setter for site or version (fixed / managed by Hibernate).
 	public Site getSite() {
 		return site;
 	}

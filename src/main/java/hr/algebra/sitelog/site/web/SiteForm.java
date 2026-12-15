@@ -16,9 +16,11 @@ import jakarta.validation.constraints.Size;
  * as {@code ck_site_dates}; its error is shown on the {@code endDate} field.
  */
 // Class-level rule because it compares two fields; the error is shown on endDate.
+// Form object: plain getters/setters so Spring can fill it from the request (form binding).
 @Chronological(before = "startDate", after = "endDate", message = "{validation.site.endDate.beforeStart}")
 public class SiteForm {
 
+	// Bean Validation: one annotation per rule; {key} is the message in messages.properties / messages_hr.properties.
 	@NotBlank(message = "{validation.site.code.required}")
 	@Size(max = 20, message = "{validation.size.max}")
 	private String code;
@@ -35,13 +37,16 @@ public class SiteForm {
 	@Size(max = 1000, message = "{validation.size.max}")
 	private String description;
 
+	// @NotNull is the 'required' rule for non-text values (dates, ids); @NotBlank is the one for text.
 	@NotNull(message = "{validation.site.startDate.required}")
 	@DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
 	private LocalDate startDate;
 
+	// Optional: no @NotNull. @DateTimeFormat reads the yyyy-MM-dd value of <input type="date">.
 	@DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
 	private LocalDate endDate;
 
+	// The <select> sends the manager's id; the service checks that it is an active SITE_MANAGER.
 	@NotNull(message = "{validation.site.manager.required}")
 	private Long managerId;
 
@@ -63,6 +68,7 @@ public class SiteForm {
 		return new SiteCommand(code, name, address, description, startDate, endDate, managerId);
 	}
 
+	// Getters/setters: data binding calls setX(...) for each request parameter named x; th:field reads getX().
 	public String getCode() {
 		return code;
 	}

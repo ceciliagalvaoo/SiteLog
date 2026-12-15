@@ -19,6 +19,7 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
  * {@code SecurityConfig} and mock the services, stay free of method-security proxies.
  */
 // Turns on @PreAuthorize: a refused call throws AccessDeniedException (403) before the method runs.
+// No code needed: the annotation does the work. Expressions may call beans (@siteAccess...) and arguments (#id).
 @Configuration(proxyBeanMethods = false)
 @EnableMethodSecurity
 public class MethodSecurityConfig {

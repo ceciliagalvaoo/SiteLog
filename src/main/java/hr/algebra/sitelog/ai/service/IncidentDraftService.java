@@ -41,6 +41,8 @@ import hr.algebra.sitelog.user.repository.AppUserRepository;
 import hr.algebra.sitelog.user.service.CurrentUser;
 import hr.algebra.sitelog.user.service.CurrentUserProvider;
 
+// AI feature: shift note -> AI proposal -> IncidentDraft (never an Incident). A supervisor reviews and signs;
+// only then IncidentService.createSignedOffFromDraft creates the real incident.
 /**
  * AI incident drafts: a site manager's free-text shift note becomes a structured
  * {@link IncidentDraft} (severity, category, affected crews, immediate action), plus the reads of
@@ -81,6 +83,7 @@ public class IncidentDraftService {
 
 	public static final String SHIFT_NOTE_TOO_LONG = "validation.aiDraft.shiftNote.tooLong";
 
+	// Which draft statuses each role sees in its queue.
 	/** The supervisor's review queue: drafts sent to her that still need a decision. */
 	public static final Set<IncidentDraftStatus> SUPERVISOR_QUEUE = EnumSet.of(IncidentDraftStatus.PENDING_REVIEW,
 			IncidentDraftStatus.NEEDS_MANUAL_INPUT);
@@ -100,14 +103,18 @@ public class IncidentDraftService {
 
 	private final CurrentUserProvider currentUser;
 
+	// The port (interface): Anthropic adapter with profile 'ai', stub adapter otherwise. This class never knows which.
 	private final IncidentDraftExtractor extractor;
 
+	// Checks the AI output before anything is stored (severity, category, known crews...).
 	private final IncidentDraftProposalValidator validator;
 
+	// Daily limit of AI calls per user (cost control).
 	private final AiRequestCap requestCap;
 
 	private final AiProperties properties;
 
+	// Programmatic transaction: only the save is transactional, not the slow AI call.
 	private final TransactionOperations transactions;
 
 	private final Clock clock;
@@ -131,6 +138,7 @@ public class IncidentDraftService {
 
 	// ------------------------------------------------------------------ write (site manager)
 
+	// Only the manager of the site; NOT_SUPPORTED = no transaction open during the AI call (no DB connection held).
 	/**
 	 * Turns a shift note of the manager's own site into a stored draft and returns it.
 	 * @param locale language of the free-text fields the model writes (the UI language)
@@ -141,22 +149,28 @@ public class IncidentDraftService {
 	@PreAuthorize("hasRole('SITE_MANAGER') and @siteAccess.canManageSite(#siteId)")
 	@Transactional(propagation = Propagation.NOT_SUPPORTED)
 	public IncidentDraftView createFromShiftNote(Long siteId, String shiftNote, Locale locale) {
+		// 1) Validate the note: required, max length from configuration.
 		String note = requireValidNote(shiftNote);
 		if (!sites.existsById(siteId)) {
 			throw new NotFoundException(Site.class, siteId);
 		}
+		// The active crews are sent to the AI so it can only pick names that exist.
 		List<CrewSummary> crewsOnSite = crews.findByActiveTrueOrderByNameAsc().stream().map(CrewSummary::of).toList();
 		Long userId = currentUser.currentUserId();
 
+		// 2) Count the call against today's cap (over the limit -> AiRequestLimitExceededException).
 		requestCap.reserve(userId);
+		// 3) Call the AI through the port and validate the answer; any failure becomes a NEEDS_MANUAL_INPUT draft.
 		ValidatedProposal result = extract(note, crewsOnSite, locale == null ? Locale.ENGLISH : locale);
 
+		// 4) Save the draft in a short transaction of its own.
 		return transactions.execute(status -> {
 			// microseconds: what PostgreSQL stores, so the returned view equals a later read
 			Site site = sites.getReferenceById(siteId);
 			AppUser author = users.getReferenceById(userId);
 			IncidentDraft draft = new IncidentDraft(site, note, author,
 					Instant.now(clock).truncatedTo(ChronoUnit.MICROS));
+			// Copies the validated proposal (or the failure reason) into the draft.
 			result.applyTo(draft);
 			return toView(drafts.save(draft));
 		});
@@ -209,6 +223,7 @@ public class IncidentDraftService {
 	@Transactional(readOnly = true)
 	public IncidentDraftScreen screenOf(IncidentDraftView draft) {
 		CurrentUser user = currentUser.currentUser();
+		// What the current user may do on the draft page (buttons shown only when allowed).
 		boolean ownSiteManager = draft.withManager() && user.hasRole(RoleName.SITE_MANAGER)
 				&& sites.existsByIdAndManager_Id(draft.siteId(), user.id());
 		boolean canReview = draft.withSupervisor() && user.hasRole(RoleName.SAFETY_SUPERVISOR);
@@ -230,6 +245,7 @@ public class IncidentDraftService {
 	public Page<IncidentDraftListItem> list(Long siteId, IncidentDraftStatus status, Pageable pageable) {
 		Long managerId = null;
 		Set<IncidentDraftStatus> statuses;
+		// The queue depends on the role: managers see drafts sent back to them, supervisors the ones to review.
 		if (status != null) {
 			statuses = EnumSet.of(status);
 		}
@@ -265,18 +281,21 @@ public class IncidentDraftService {
 	/** Calls the port; whatever goes wrong becomes a NEEDS_MANUAL_INPUT result, never an exception. */
 	private ValidatedProposal extract(String note, List<CrewSummary> crewsOnSite, Locale locale) {
 		try {
+			// Port call + validation; the exceptions below never reach the user: the draft is kept for manual input.
 			return validator.validate(extractor.extract(note, crewsOnSite, locale), crewsOnSite);
 		}
 		catch (IncidentDraftExtractionException ex) {
 			LOG.warn("AI extraction failed ({}): {}", ex.getReason(), ex.getMessage());
 			return ValidatedProposal.failed(ex.getReason());
 		}
+		// Any unexpected error (timeout, network) is handled like an unavailable provider.
 		catch (RuntimeException ex) {
 			LOG.error("Unexpected error in the AI extractor", ex);
 			return ValidatedProposal.failed(ManualInputReason.PROVIDER_UNAVAILABLE);
 		}
 	}
 
+	// Entity -> DTO for the draft page (AI proposal and the reviewed details side by side).
 	IncidentDraftView toView(IncidentDraft draft) {
 		ZoneId zone = clock.getZone();
 		Map<String, Crew> activeByName = crews.findByActiveTrueOrderByNameAsc().stream()
