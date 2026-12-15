@@ -90,7 +90,7 @@ public class DailyLogApiController {
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.FORBIDDEN)))
 	@ApiResponse(responseCode = &quot;404&quot;, description = &quot;No site with this id&quot;,
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.NOT_FOUND)))
-	@ApiResponse(responseCode = &quot;422&quot;, description = &quot;Duplicate or future date, inactive or repeated crew&quot;,
+	@ApiResponse(responseCode = &quot;422&quot;, description = &quot;Duplicate or future date, date outside the site period (before its start or after its end date), inactive or repeated crew&quot;,
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.UNPROCESSABLE_LOG)))
 	public ResponseEntity&lt;DailyLogResponse&gt; create(@PathVariable Long siteId,
 			@Validated @RequestBody DailyLogRequest request) {
@@ -126,7 +126,7 @@ public class DailyLogApiController {
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = {
 					@ExampleObject(name = &quot;stale version&quot;, value = ApiDocs.CONFLICT_VERSION),
 					@ExampleObject(name = &quot;signed off&quot;, value = ApiDocs.CONFLICT_LOCKED) }))
-	@ApiResponse(responseCode = &quot;422&quot;, description = &quot;Duplicate or future date, inactive or repeated crew&quot;,
+	@ApiResponse(responseCode = &quot;422&quot;, description = &quot;Duplicate or future date, date outside the site period (before its start or after its end date), inactive or repeated crew&quot;,
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.UNPROCESSABLE_LOG)))
 	public DailyLogResponse update(@PathVariable Long id, @Validated @RequestBody DailyLogUpdateRequest request) {
 <span class="fc" id="L132">		dailyLogService.update(id, request.version(), request.toCommand());</span>

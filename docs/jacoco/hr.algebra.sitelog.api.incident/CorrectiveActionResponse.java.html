@@ -19,18 +19,22 @@ import io.swagger.v3.oas.annotations.media.Schema;
 		@Schema(description = &quot;OPEN, OVERDUE or DONE&quot;) CorrectiveActionStatus status,
 		@Schema(nullable = true) OffsetDateTime completedAt,
 		@Schema(description = &quot;OVERDUE, or still OPEN after its due date&quot;) boolean overdue,
+		@Schema(nullable = true, description = &quot;What was done; set exactly when the action is DONE&quot;)
+		String completionNote,
+		@Schema(nullable = true, description = &quot;Who marked it as done; null unless DONE, and for actions completed before completion notes were recorded&quot;)
+		String completedByName,
 		@Schema(description = &quot;Current version of the incident: send it as incidentVersion on the next change&quot;)
 		Long incidentVersion) {
 
 	static CorrectiveActionResponse of(VersionedCorrectiveAction versioned) {
-<span class="fc" id="L26">		return of(versioned.action(), versioned.incidentVersion());</span>
+<span class="fc" id="L30">		return of(versioned.action(), versioned.incidentVersion());</span>
 	}
 
 	static CorrectiveActionResponse of(CorrectiveActionView action, Long incidentVersion) {
-<span class="fc" id="L30">		return new CorrectiveActionResponse(action.id(), action.description(), action.assigneeId(),</span>
-<span class="fc" id="L31">				action.assigneeName(), action.dueDate(), action.status(),</span>
-<span class="fc bfc" id="L32" title="All 2 branches covered.">				action.completedAt() == null ? null : action.completedAt().toOffsetDateTime(), action.overdue(),</span>
-				incidentVersion);
+<span class="fc" id="L34">		return new CorrectiveActionResponse(action.id(), action.description(), action.assigneeId(),</span>
+<span class="fc" id="L35">				action.assigneeName(), action.dueDate(), action.status(),</span>
+<span class="fc bfc" id="L36" title="All 2 branches covered.">				action.completedAt() == null ? null : action.completedAt().toOffsetDateTime(), action.overdue(),</span>
+<span class="fc" id="L37">				action.completionNote(), action.completedByName(), incidentVersion);</span>
 	}
 
 }

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>IncidentDraftResponse.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.api.ai</a> &gt; <span class="el_source">IncidentDraftResponse.java</span></div><h1>IncidentDraftResponse.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.api.ai;
 
 import java.time.OffsetDateTime;
+import java.time.ZonedDateTime;
 import java.util.List;
 
 import hr.algebra.sitelog.ai.domain.IncidentDraftStatus;
@@ -11,32 +12,64 @@ import hr.algebra.sitelog.incident.domain.Severity;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
- * One incident draft. {@code severity}, {@code category}, {@code immediateAction} are null when
- * the model gave no usable value ({@code status} NEEDS_MANUAL_INPUT, {@code manualInputReason}
- * says why). {@code incidentId} is set only when ACCEPTED.
+ * One incident draft. {@code severity}, {@code category}, {@code affectedCrewNames} and
+ * {@code immediateAction} are the current values (as the site manager and the supervisor edited
+ * them); {@code aiProposal} is what the model originally proposed, never changed. Any value may be
+ * null while the draft is open ({@code manualInputReason} says why the AI could not fill it in).
+ * {@code incidentId} is set only when ACCEPTED.
  */
-@Schema(description = &quot;AI incident draft: a proposal waiting for a safety supervisor, never an incident by itself&quot;)
-<span class="fc" id="L19">public record IncidentDraftResponse(Long id, Long siteId, String siteCode, String siteName, String shiftNote,</span>
+@Schema(description = &quot;AI incident draft: a proposal reviewed by the site manager, then by a safety supervisor; &quot;
+		+ &quot;never an incident by itself&quot;)
+<span class="fc" id="L23">public record IncidentDraftResponse(Long id, Long siteId, String siteCode, String siteName, String shiftNote,</span>
 		@Schema(nullable = true) Severity severity, @Schema(nullable = true) IncidentCategory category,
 		@Schema(description = &quot;Crew names as stored on the draft&quot;) List&lt;String&gt; affectedCrewNames,
 		@Schema(description = &quot;The same crews resolved to active crews&quot;) List&lt;Crew&gt; affectedCrews,
 		@Schema(nullable = true) String immediateAction,
 		@Schema(nullable = true, description = &quot;The model's short explanation&quot;) String rationale,
-		IncidentDraftStatus status, @Schema(nullable = true) ManualInputReason manualInputReason,
-		String createdByName, OffsetDateTime createdAt, @Schema(nullable = true) String reviewedByName,
+		@Schema(description = &quot;MANAGER_REVIEW: with the site manager, not sent yet; PENDING_REVIEW / &quot;
+				+ &quot;NEEDS_MANUAL_INPUT: sent, waiting for a safety supervisor; ACCEPTED / REJECTED: decided by &quot;
+				+ &quot;the supervisor; DISCARDED: withdrawn by the site manager before sending&quot;)
+		IncidentDraftStatus status,
+		@Schema(nullable = true, description = &quot;Why the AI could not give a complete proposal&quot;)
+		ManualInputReason manualInputReason,
+		@Schema(description = &quot;What the model proposed when the draft was created&quot;) AiProposal aiProposal,
+		@Schema(nullable = true) String title, @Schema(nullable = true) String description,
+		@Schema(nullable = true) OffsetDateTime occurredAt, @Schema(nullable = true) Long dailyLogId,
+		@Schema(nullable = true) String rootCause, @Schema(nullable = true) String witnesses,
+		@Schema(nullable = true) String medicalTreatment, @Schema(nullable = true) Boolean authorityNotified,
+		String createdByName, OffsetDateTime createdAt,
+		@Schema(nullable = true, description = &quot;Site manager who sent it to the supervisors&quot;) String submittedByName,
+		@Schema(nullable = true) OffsetDateTime submittedAt,
+		@Schema(nullable = true, description = &quot;Who closed it: the supervisor, or the site manager for DISCARDED&quot;)
+		String reviewedByName,
 		@Schema(nullable = true) OffsetDateTime reviewedAt, @Schema(nullable = true) Long incidentId) {
 
 	/** An affected crew resolved to the crew list. */
-<span class="fc" id="L30">	public record Crew(Long id, String name, String trade) {</span>
+<span class="fc" id="L48">	public record Crew(Long id, String name, String trade) {</span>
+	}
+
+	/** The model's original proposal. */
+<span class="fc" id="L52">	public record AiProposal(@Schema(nullable = true) Severity severity,</span>
+			@Schema(nullable = true) IncidentCategory category, List&lt;String&gt; affectedCrewNames,
+			@Schema(nullable = true) String immediateAction) {
 	}
 
 	static IncidentDraftResponse of(IncidentDraftView draft) {
-<span class="fc" id="L34">		return new IncidentDraftResponse(draft.id(), draft.siteId(), draft.siteCode(), draft.siteName(),</span>
-<span class="fc" id="L35">				draft.shiftNote(), draft.severity(), draft.category(), draft.affectedCrewNames(),</span>
-<span class="fc" id="L36">				draft.affectedCrews().stream().map(crew -&gt; new Crew(crew.id(), crew.name(), crew.trade())).toList(),</span>
-<span class="fc" id="L37">				draft.immediateAction(), draft.rationale(), draft.status(), draft.manualInputReason(),</span>
-<span class="fc" id="L38">				draft.createdByName(), draft.createdAt().toOffsetDateTime(), draft.reviewedByName(),</span>
-<span class="fc bfc" id="L39" title="All 2 branches covered.">				draft.reviewedAt() == null ? null : draft.reviewedAt().toOffsetDateTime(), draft.incidentId());</span>
+<span class="fc" id="L58">		IncidentDraftView.Details details = draft.details();</span>
+<span class="fc" id="L59">		IncidentDraftView.AiProposal ai = draft.ai();</span>
+<span class="fc" id="L60">		return new IncidentDraftResponse(draft.id(), draft.siteId(), draft.siteCode(), draft.siteName(),</span>
+<span class="fc" id="L61">				draft.shiftNote(), draft.severity(), draft.category(), draft.affectedCrewNames(),</span>
+<span class="fc" id="L62">				draft.affectedCrews().stream().map(crew -&gt; new Crew(crew.id(), crew.name(), crew.trade())).toList(),</span>
+<span class="fc" id="L63">				draft.immediateAction(), draft.rationale(), draft.status(), draft.manualInputReason(),</span>
+<span class="fc" id="L64">				new AiProposal(ai.severity(), ai.category(), ai.affectedCrewNames(), ai.immediateAction()),</span>
+<span class="fc" id="L65">				details.title(), details.description(), offset(details.occurredAt()), details.dailyLogId(),</span>
+<span class="fc" id="L66">				details.rootCause(), details.witnesses(), details.medicalTreatment(), details.authorityNotified(),</span>
+<span class="fc" id="L67">				draft.createdByName(), offset(draft.createdAt()), draft.submittedByName(), offset(draft.submittedAt()),</span>
+<span class="fc" id="L68">				draft.reviewedByName(), offset(draft.reviewedAt()), draft.incidentId());</span>
+	}
+
+	private static OffsetDateTime offset(ZonedDateTime time) {
+<span class="fc bfc" id="L72" title="All 2 branches covered.">		return time == null ? null : time.toOffsetDateTime();</span>
 	}
 
 }

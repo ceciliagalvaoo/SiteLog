@@ -114,7 +114,7 @@ public class IncidentApiController {
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.FORBIDDEN)))
 	@ApiResponse(responseCode = &quot;404&quot;, description = &quot;No site with this id&quot;,
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.NOT_FOUND)))
-	@ApiResponse(responseCode = &quot;422&quot;, description = &quot;Missing HIGH / CRITICAL fields, future date, daily log of another site, inactive crew&quot;,
+	@ApiResponse(responseCode = &quot;422&quot;, description = &quot;Missing HIGH / CRITICAL fields, future date, date outside the site period, daily log of another site, inactive crew&quot;,
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = {
 					@ExampleObject(name = &quot;missing severity fields&quot;, value = ApiDocs.UNPROCESSABLE_SEVERITY),
 					@ExampleObject(name = &quot;future date&quot;, value = ApiDocs.UNPROCESSABLE_INCIDENT) }))
@@ -153,7 +153,7 @@ public class IncidentApiController {
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.NOT_FOUND)))
 	@ApiResponse(responseCode = &quot;409&quot;, description = &quot;Stale version, signed off / closed, or under review by a supervisor&quot;,
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.CONFLICT_INCIDENT_VERSION)))
-	@ApiResponse(responseCode = &quot;422&quot;, description = &quot;Missing HIGH / CRITICAL fields, severity lowered by a manager, future date&quot;,
+	@ApiResponse(responseCode = &quot;422&quot;, description = &quot;Missing HIGH / CRITICAL fields, severity lowered by a manager, future date, date outside the site period&quot;,
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.UNPROCESSABLE_SEVERITY)))
 	public IncidentResponse update(@PathVariable Long id, @Validated @RequestBody IncidentUpdateRequest request) {
 <span class="fc" id="L159">		incidentService.update(id, request.version(), request.toCommand());</span>

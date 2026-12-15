@@ -3,6 +3,7 @@
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.EnumSet;
 import java.util.List;
@@ -32,8 +33,6 @@ import hr.algebra.sitelog.common.exception.NotFoundException;
 import hr.algebra.sitelog.crew.domain.Crew;
 import hr.algebra.sitelog.crew.repository.CrewRepository;
 import hr.algebra.sitelog.crew.service.CrewOption;
-import hr.algebra.sitelog.notification.domain.NotificationType;
-import hr.algebra.sitelog.notification.service.NotificationPublisher;
 import hr.algebra.sitelog.site.domain.Site;
 import hr.algebra.sitelog.site.repository.SiteRepository;
 import hr.algebra.sitelog.user.domain.AppUser;
@@ -44,12 +43,13 @@ import hr.algebra.sitelog.user.service.CurrentUserProvider;
 
 /**
  * AI incident drafts: a site manager's free-text shift note becomes a structured
- * {@link IncidentDraft} (severity, category, affected crews, immediate action).
+ * {@link IncidentDraft} (severity, category, affected crews, immediate action), plus the reads of
+ * the drafts.
  *
- * &lt;p&gt;&lt;b&gt;Only drafts.&lt;/b&gt; This service never creates an incident. The draft waits for a
- * SAFETY_SUPERVISOR, who reviews, edits and signs it; only that step
- * ({@link IncidentDraftReviewService#accept}) creates the incident, through the AR2 rules of
- * {@code IncidentService}.
+ * &lt;p&gt;&lt;b&gt;Only drafts.&lt;/b&gt; This service never creates an incident. A new draft is MANAGER_REVIEW:
+ * the site manager corrects and completes it and sends it to the safety supervisors, who review
+ * and sign it; only that signature ({@link IncidentDraftReviewService#accept}) creates the
+ * incident, through the AR2 rules of {@code IncidentService}.
  *
  * &lt;p&gt;&lt;b&gt;Creating a draft&lt;/b&gt; ({@link #createFromShiftNote}):
  * &lt;ol&gt;
@@ -59,13 +59,14 @@ import hr.algebra.sitelog.user.service.CurrentUserProvider;
  * &lt;li&gt;the {@link IncidentDraftExtractor} is called - Claude or the stub, depending on the
  * profile - with the active crews;&lt;/li&gt;
  * &lt;li&gt;the answer is validated ({@link IncidentDraftProposalValidator});&lt;/li&gt;
- * &lt;li&gt;the draft is stored: PENDING_REVIEW when complete, otherwise NEEDS_MANUAL_INPUT with the
- * reason and whatever could be kept; every active safety supervisor gets an AI_DRAFT_CREATED
- * notification in the same transaction.&lt;/li&gt;
+ * &lt;li&gt;the draft is stored as MANAGER_REVIEW with the AI's proposal (kept unchanged in the
+ * {@code ai_*} columns) and, when the proposal is incomplete, the reason. Nobody is notified yet:
+ * the supervisors hear about it when the manager sends it
+ * ({@link IncidentDraftReviewService#submit}).&lt;/li&gt;
  * &lt;/ol&gt;
  * A provider failure (down, 429, timeout, unreadable answer) or any unexpected exception of the
- * extractor also ends in step 5 as NEEDS_MANUAL_INPUT: the user never sees an error page, gets
- * the draft with the note and the message to fill it in manually.
+ * extractor also ends in step 5, with the reason: the user never sees an error page, gets the
+ * draft with the note and the message to fill it in manually.
  *
  * &lt;p&gt;&lt;b&gt;Transactions.&lt;/b&gt; {@code createFromShiftNote} is deliberately &lt;b&gt;not&lt;/b&gt; transactional:
  * the call to the model can take seconds, and a database connection must not be held meanwhile
@@ -80,11 +81,14 @@ public class IncidentDraftService {
 
 	public static final String SHIFT_NOTE_TOO_LONG = &quot;validation.aiDraft.shiftNote.tooLong&quot;;
 
-	/** The supervisor's review queue: drafts that still need a decision. */
-<span class="fc" id="L84">	public static final Set&lt;IncidentDraftStatus&gt; OPEN_STATUSES = EnumSet.of(IncidentDraftStatus.PENDING_REVIEW,</span>
+	/** The supervisor's review queue: drafts sent to her that still need a decision. */
+<span class="fc" id="L85">	public static final Set&lt;IncidentDraftStatus&gt; SUPERVISOR_QUEUE = EnumSet.of(IncidentDraftStatus.PENDING_REVIEW,</span>
 			IncidentDraftStatus.NEEDS_MANUAL_INPUT);
 
-<span class="fc" id="L87">	private static final Logger LOG = LoggerFactory.getLogger(IncidentDraftService.class);</span>
+	/** The site manager's queue: his drafts not sent yet. */
+<span class="fc" id="L89">	public static final Set&lt;IncidentDraftStatus&gt; MANAGER_QUEUE = EnumSet.of(IncidentDraftStatus.MANAGER_REVIEW);</span>
+
+<span class="fc" id="L91">	private static final Logger LOG = LoggerFactory.getLogger(IncidentDraftService.class);</span>
 
 	private final IncidentDraftRepository drafts;
 
@@ -106,27 +110,24 @@ public class IncidentDraftService {
 
 	private final TransactionOperations transactions;
 
-	private final NotificationPublisher notifications;
-
 	private final Clock clock;
 
 	public IncidentDraftService(IncidentDraftRepository drafts, SiteRepository sites, CrewRepository crews,
 			AppUserRepository users, CurrentUserProvider currentUser, IncidentDraftExtractor extractor,
 			IncidentDraftProposalValidator validator, AiRequestCap requestCap, AiProperties properties,
-<span class="fc" id="L116">			TransactionOperations transactions, NotificationPublisher notifications, Clock clock) {</span>
-<span class="fc" id="L117">		this.drafts = drafts;</span>
-<span class="fc" id="L118">		this.sites = sites;</span>
-<span class="fc" id="L119">		this.crews = crews;</span>
-<span class="fc" id="L120">		this.users = users;</span>
-<span class="fc" id="L121">		this.currentUser = currentUser;</span>
-<span class="fc" id="L122">		this.extractor = extractor;</span>
-<span class="fc" id="L123">		this.validator = validator;</span>
-<span class="fc" id="L124">		this.requestCap = requestCap;</span>
-<span class="fc" id="L125">		this.properties = properties;</span>
-<span class="fc" id="L126">		this.transactions = transactions;</span>
-<span class="fc" id="L127">		this.notifications = notifications;</span>
-<span class="fc" id="L128">		this.clock = clock;</span>
-<span class="fc" id="L129">	}</span>
+<span class="fc" id="L118">			TransactionOperations transactions, Clock clock) {</span>
+<span class="fc" id="L119">		this.drafts = drafts;</span>
+<span class="fc" id="L120">		this.sites = sites;</span>
+<span class="fc" id="L121">		this.crews = crews;</span>
+<span class="fc" id="L122">		this.users = users;</span>
+<span class="fc" id="L123">		this.currentUser = currentUser;</span>
+<span class="fc" id="L124">		this.extractor = extractor;</span>
+<span class="fc" id="L125">		this.validator = validator;</span>
+<span class="fc" id="L126">		this.requestCap = requestCap;</span>
+<span class="fc" id="L127">		this.properties = properties;</span>
+<span class="fc" id="L128">		this.transactions = transactions;</span>
+<span class="fc" id="L129">		this.clock = clock;</span>
+<span class="fc" id="L130">	}</span>
 
 	// ------------------------------------------------------------------ write (site manager)
 
@@ -140,27 +141,24 @@ public class IncidentDraftService {
 	@PreAuthorize(&quot;hasRole('SITE_MANAGER') and @siteAccess.canManageSite(#siteId)&quot;)
 	@Transactional(propagation = Propagation.NOT_SUPPORTED)
 	public IncidentDraftView createFromShiftNote(Long siteId, String shiftNote, Locale locale) {
-<span class="fc" id="L143">		String note = requireValidNote(shiftNote);</span>
-<span class="fc bfc" id="L144" title="All 2 branches covered.">		if (!sites.existsById(siteId)) {</span>
-<span class="fc" id="L145">			throw new NotFoundException(Site.class, siteId);</span>
+<span class="fc" id="L144">		String note = requireValidNote(shiftNote);</span>
+<span class="fc bfc" id="L145" title="All 2 branches covered.">		if (!sites.existsById(siteId)) {</span>
+<span class="fc" id="L146">			throw new NotFoundException(Site.class, siteId);</span>
 		}
-<span class="fc" id="L147">		List&lt;CrewSummary&gt; crewsOnSite = crews.findByActiveTrueOrderByNameAsc().stream().map(CrewSummary::of).toList();</span>
-<span class="fc" id="L148">		Long userId = currentUser.currentUserId();</span>
+<span class="fc" id="L148">		List&lt;CrewSummary&gt; crewsOnSite = crews.findByActiveTrueOrderByNameAsc().stream().map(CrewSummary::of).toList();</span>
+<span class="fc" id="L149">		Long userId = currentUser.currentUserId();</span>
 
-<span class="fc" id="L150">		requestCap.reserve(userId);</span>
-<span class="fc bfc" id="L151" title="All 2 branches covered.">		ValidatedProposal result = extract(note, crewsOnSite, locale == null ? Locale.ENGLISH : locale);</span>
+<span class="fc" id="L151">		requestCap.reserve(userId);</span>
+<span class="fc bfc" id="L152" title="All 2 branches covered.">		ValidatedProposal result = extract(note, crewsOnSite, locale == null ? Locale.ENGLISH : locale);</span>
 
-<span class="fc" id="L153">		return transactions.execute(status -&gt; {</span>
+<span class="fc" id="L154">		return transactions.execute(status -&gt; {</span>
 			// microseconds: what PostgreSQL stores, so the returned view equals a later read
-<span class="fc" id="L155">			Site site = sites.getReferenceById(siteId);</span>
-<span class="fc" id="L156">			AppUser author = users.getReferenceById(userId);</span>
-<span class="fc" id="L157">			IncidentDraft draft = new IncidentDraft(site, note, author,</span>
-<span class="fc" id="L158">					Instant.now(clock).truncatedTo(ChronoUnit.MICROS));</span>
-<span class="fc" id="L159">			result.applyTo(draft);</span>
-<span class="fc" id="L160">			IncidentDraft saved = drafts.save(draft);</span>
-<span class="fc" id="L161">			notifications.notifyRole(RoleName.SAFETY_SUPERVISOR, NotificationType.AI_DRAFT_CREATED,</span>
-<span class="fc" id="L162">					reviewLink(saved.getId()), site.getCode(), author.getFullName());</span>
-<span class="fc" id="L163">			return toView(saved);</span>
+<span class="fc" id="L156">			Site site = sites.getReferenceById(siteId);</span>
+<span class="fc" id="L157">			AppUser author = users.getReferenceById(userId);</span>
+<span class="fc" id="L158">			IncidentDraft draft = new IncidentDraft(site, note, author,</span>
+<span class="fc" id="L159">					Instant.now(clock).truncatedTo(ChronoUnit.MICROS));</span>
+<span class="fc" id="L160">			result.applyTo(draft);</span>
+<span class="fc" id="L161">			return toView(drafts.save(draft));</span>
 		});
 	}
 
@@ -170,113 +168,142 @@ public class IncidentDraftService {
 	 */
 	@Transactional(readOnly = true)
 	public List&lt;DraftSiteOption&gt; shiftNoteSites() {
-<span class="fc bfc" id="L173" title="All 2 branches covered.">		if (!currentUser.currentUser().hasRole(RoleName.SITE_MANAGER)) {</span>
-<span class="fc" id="L174">			return List.of();</span>
+<span class="fc bfc" id="L171" title="All 2 branches covered.">		if (!currentUser.currentUser().hasRole(RoleName.SITE_MANAGER)) {</span>
+<span class="fc" id="L172">			return List.of();</span>
 		}
-<span class="fc" id="L176">		return sites.findByManager_IdOrderByNameAsc(currentUser.currentUserId()).stream()</span>
-<span class="fc" id="L177">			.map(site -&gt; new DraftSiteOption(site.getId(), site.getCode(), site.getName()))</span>
-<span class="fc" id="L178">			.toList();</span>
+<span class="fc" id="L174">		return sites.findByManager_IdOrderByNameAsc(currentUser.currentUserId()).stream()</span>
+<span class="fc" id="L175">			.map(site -&gt; new DraftSiteOption(site.getId(), site.getCode(), site.getName()))</span>
+<span class="fc" id="L176">			.toList();</span>
 	}
 
-	/** Screen of one draft: note, proposal and, for a supervisor, the review form. */
+	/** Screen of one draft: note, proposal and, for the site manager or a supervisor, the form. */
 	public static String reviewLink(Long draftId) {
-<span class="fc" id="L183">		return &quot;/assisted-reporting/drafts/&quot; + draftId;</span>
+<span class="fc" id="L181">		return &quot;/assisted-reporting/drafts/&quot; + draftId;</span>
 	}
 
 	// ------------------------------------------------------------------ reads (every signed-in user)
 
-	/** One draft with its site, author, reviewer and incident. */
+	/** One draft with its site, author, sender, reviewer and incident (read-only: every signed-in user). */
 	@Transactional(readOnly = true)
 	public IncidentDraftView get(Long id) {
-<span class="fc" id="L191">		return toView(drafts.findDetailById(id).orElseThrow(() -&gt; new NotFoundException(IncidentDraft.class, id)));</span>
+<span class="fc" id="L189">		return toView(drafts.findDetailById(id).orElseThrow(() -&gt; new NotFoundException(IncidentDraft.class, id)));</span>
 	}
 
 	/** One draft for its screen, with what the signed-in user may do there ({@link #screenOf}). */
 	@Transactional(readOnly = true)
 	public IncidentDraftScreen getScreen(Long id) {
-<span class="fc" id="L197">		return screenOf(get(id));</span>
+<span class="fc" id="L195">		return screenOf(get(id));</span>
 	}
 
 	/**
-	 * The rules of the draft screen for the signed-in user:
+	 * The rules of the draft screen for the signed-in user (the same rules as the
+	 * {@code @PreAuthorize} of {@link IncidentDraftReviewService}, so a button is only shown when
+	 * its POST is allowed):
 	 * &lt;ul&gt;
-	 * &lt;li&gt;review panel - the draft is open and the user is a SAFETY_SUPERVISOR (the same rule as
-	 * {@code @PreAuthorize} on {@link IncidentDraftReviewService});&lt;/li&gt;
-	 * &lt;li&gt;manual form link - the provider failed and the user is a SITE_MANAGER who manages the
-	 * draft's site (the rule of the &quot;report incident&quot; form, {@code @siteAccess.canManageSite}).&lt;/li&gt;
+	 * &lt;li&gt;manager form - the draft is MANAGER_REVIEW and the user is the SITE_MANAGER of its site;&lt;/li&gt;
+	 * &lt;li&gt;review form - the draft has been sent and the user is a SAFETY_SUPERVISOR;&lt;/li&gt;
+	 * &lt;li&gt;manual form link - the provider failed, the draft is not sent yet and the user may write
+	 * it (the rule of the &quot;report incident&quot; form, {@code @siteAccess.canManageSite}).&lt;/li&gt;
 	 * &lt;/ul&gt;
 	 */
 	@Transactional(readOnly = true)
 	public IncidentDraftScreen screenOf(IncidentDraftView draft) {
 <span class="fc" id="L211">		CurrentUser user = currentUser.currentUser();</span>
-<span class="fc bfc" id="L212" title="All 4 branches covered.">		boolean canReview = draft.open() &amp;&amp; user.hasRole(RoleName.SAFETY_SUPERVISOR);</span>
-<span class="fc bfc" id="L213" title="All 4 branches covered.">		boolean manualFormAllowed = draft.providerFailed() &amp;&amp; user.hasRole(RoleName.SITE_MANAGER)</span>
-<span class="fc bfc" id="L214" title="All 2 branches covered.">				&amp;&amp; sites.existsByIdAndManager_Id(draft.siteId(), user.id());</span>
-<span class="fc" id="L215">		return new IncidentDraftScreen(draft, canReview, manualFormAllowed);</span>
+<span class="fc bfc" id="L212" title="All 4 branches covered.">		boolean ownSiteManager = draft.withManager() &amp;&amp; user.hasRole(RoleName.SITE_MANAGER)</span>
+<span class="fc bfc" id="L213" title="All 2 branches covered.">				&amp;&amp; sites.existsByIdAndManager_Id(draft.siteId(), user.id());</span>
+<span class="fc bfc" id="L214" title="All 4 branches covered.">		boolean canReview = draft.withSupervisor() &amp;&amp; user.hasRole(RoleName.SAFETY_SUPERVISOR);</span>
+<span class="fc bfc" id="L215" title="All 4 branches covered.">		return new IncidentDraftScreen(draft, ownSiteManager, canReview, ownSiteManager &amp;&amp; draft.providerFailed());</span>
 	}
 
 	/**
 	 * Drafts, newest first.
+	 * &lt;ul&gt;
+	 * &lt;li&gt;Without a status: the caller's to-do list - for a SITE_MANAGER his unsent drafts
+	 * ({@link #MANAGER_QUEUE}, his sites only), for everyone else the drafts sent to the
+	 * supervisors ({@link #SUPERVISOR_QUEUE}). An unsent draft is never in the supervisor's queue.&lt;/li&gt;
+	 * &lt;li&gt;With a status: the drafts in that status on every site (reading is open to every
+	 * signed-in user, as for incidents).&lt;/li&gt;
+	 * &lt;/ul&gt;
 	 * @param siteId only this site; {@code null} for every site
-	 * @param status only this status; {@code null} for the open ones (the review queue)
 	 */
 	@Transactional(readOnly = true)
 	public Page&lt;IncidentDraftListItem&gt; list(Long siteId, IncidentDraftStatus status, Pageable pageable) {
-<span class="fc bfc" id="L225" title="All 2 branches covered.">		Set&lt;IncidentDraftStatus&gt; statuses = status == null ? OPEN_STATUSES : EnumSet.of(status);</span>
-<span class="fc" id="L226">		ZoneId zone = clock.getZone();</span>
-<span class="fc" id="L227">		return drafts.search(siteId, statuses, pageable).map(draft -&gt; IncidentDraftListItem.of(draft, zone));</span>
+<span class="fc" id="L231">		Long managerId = null;</span>
+		Set&lt;IncidentDraftStatus&gt; statuses;
+<span class="fc bfc" id="L233" title="All 2 branches covered.">		if (status != null) {</span>
+<span class="fc" id="L234">			statuses = EnumSet.of(status);</span>
+		}
+<span class="fc bfc" id="L236" title="All 2 branches covered.">		else if (currentUser.currentUser().hasRole(RoleName.SITE_MANAGER)) {</span>
+<span class="fc" id="L237">			statuses = MANAGER_QUEUE;</span>
+<span class="fc" id="L238">			managerId = currentUser.currentUserId();</span>
+		}
+		else {
+<span class="fc" id="L241">			statuses = SUPERVISOR_QUEUE;</span>
+		}
+<span class="fc" id="L243">		ZoneId zone = clock.getZone();</span>
+<span class="fc" id="L244">		return drafts.search(siteId, managerId, statuses, pageable).map(draft -&gt; IncidentDraftListItem.of(draft, zone));</span>
 	}
 
 	/** AI requests the signed-in user made today and the daily limit. */
 	public AiUsageToday usageToday() {
-<span class="fc" id="L232">		return requestCap.usageToday(currentUser.currentUserId());</span>
+<span class="fc" id="L249">		return requestCap.usageToday(currentUser.currentUserId());</span>
 	}
 
 	// ------------------------------------------------------------------ helpers
 
 	private String requireValidNote(String shiftNote) {
-<span class="fc bfc" id="L238" title="All 4 branches covered.">		if (shiftNote == null || shiftNote.isBlank()) {</span>
-<span class="fc" id="L239">			throw new InvalidFieldException(&quot;shiftNote&quot;, SHIFT_NOTE_REQUIRED);</span>
+<span class="fc bfc" id="L255" title="All 4 branches covered.">		if (shiftNote == null || shiftNote.isBlank()) {</span>
+<span class="fc" id="L256">			throw new InvalidFieldException(&quot;shiftNote&quot;, SHIFT_NOTE_REQUIRED);</span>
 		}
-<span class="fc" id="L241">		String note = shiftNote.strip();</span>
-<span class="fc bfc" id="L242" title="All 2 branches covered.">		if (note.length() &gt; properties.maxShiftNoteLength()) {</span>
-<span class="fc" id="L243">			throw new InvalidFieldException(&quot;shiftNote&quot;, SHIFT_NOTE_TOO_LONG);</span>
+<span class="fc" id="L258">		String note = shiftNote.strip();</span>
+<span class="fc bfc" id="L259" title="All 2 branches covered.">		if (note.length() &gt; properties.maxShiftNoteLength()) {</span>
+<span class="fc" id="L260">			throw new InvalidFieldException(&quot;shiftNote&quot;, SHIFT_NOTE_TOO_LONG);</span>
 		}
-<span class="fc" id="L245">		return note;</span>
+<span class="fc" id="L262">		return note;</span>
 	}
 
 	/** Calls the port; whatever goes wrong becomes a NEEDS_MANUAL_INPUT result, never an exception. */
 	private ValidatedProposal extract(String note, List&lt;CrewSummary&gt; crewsOnSite, Locale locale) {
 		try {
-<span class="fc" id="L251">			return validator.validate(extractor.extract(note, crewsOnSite, locale), crewsOnSite);</span>
+<span class="fc" id="L268">			return validator.validate(extractor.extract(note, crewsOnSite, locale), crewsOnSite);</span>
 		}
-<span class="fc" id="L253">		catch (IncidentDraftExtractionException ex) {</span>
-<span class="fc" id="L254">			LOG.warn(&quot;AI extraction failed ({}): {}&quot;, ex.getReason(), ex.getMessage());</span>
-<span class="fc" id="L255">			return ValidatedProposal.failed(ex.getReason());</span>
+<span class="fc" id="L270">		catch (IncidentDraftExtractionException ex) {</span>
+<span class="fc" id="L271">			LOG.warn(&quot;AI extraction failed ({}): {}&quot;, ex.getReason(), ex.getMessage());</span>
+<span class="fc" id="L272">			return ValidatedProposal.failed(ex.getReason());</span>
 		}
-<span class="fc" id="L257">		catch (RuntimeException ex) {</span>
-<span class="fc" id="L258">			LOG.error(&quot;Unexpected error in the AI extractor&quot;, ex);</span>
-<span class="fc" id="L259">			return ValidatedProposal.failed(ManualInputReason.PROVIDER_UNAVAILABLE);</span>
+<span class="fc" id="L274">		catch (RuntimeException ex) {</span>
+<span class="fc" id="L275">			LOG.error(&quot;Unexpected error in the AI extractor&quot;, ex);</span>
+<span class="fc" id="L276">			return ValidatedProposal.failed(ManualInputReason.PROVIDER_UNAVAILABLE);</span>
 		}
 	}
 
 	IncidentDraftView toView(IncidentDraft draft) {
-<span class="fc" id="L264">		ZoneId zone = clock.getZone();</span>
-<span class="fc" id="L265">		Map&lt;String, Crew&gt; activeByName = crews.findByActiveTrueOrderByNameAsc().stream()</span>
-<span class="pc" id="L266">			.collect(Collectors.toMap(Crew::getName, Function.identity(), (a, b) -&gt; a));</span>
-<span class="fc" id="L267">		List&lt;CrewOption&gt; resolved = draft.getAffectedCrewNames().stream()</span>
-<span class="fc" id="L268">			.map(activeByName::get)</span>
-<span class="fc bfc" id="L269" title="All 2 branches covered.">			.filter(crew -&gt; crew != null)</span>
-<span class="fc" id="L270">			.map(crew -&gt; new CrewOption(crew.getId(), crew.getName(), crew.getTrade(), crew.isActive()))</span>
-<span class="fc" id="L271">			.toList();</span>
-<span class="fc" id="L272">		Site site = draft.getSite();</span>
-<span class="fc" id="L273">		return new IncidentDraftView(draft.getId(), site.getId(), site.getCode(), site.getName(), draft.getShiftNote(),</span>
-<span class="fc" id="L274">				draft.getSeverity(), draft.getCategory(), draft.getAffectedCrewNames(), resolved,</span>
-<span class="fc" id="L275">				draft.getImmediateAction(), draft.getRationale(), draft.getStatus(), draft.getManualInputReason(),</span>
-<span class="fc" id="L276">				draft.getCreatedBy().getFullName(), draft.getCreatedAt().atZone(zone),</span>
-<span class="fc bfc" id="L277" title="All 2 branches covered.">				draft.getReviewedBy() == null ? null : draft.getReviewedBy().getFullName(),</span>
-<span class="fc bfc" id="L278" title="All 2 branches covered.">				draft.getReviewedAt() == null ? null : draft.getReviewedAt().atZone(zone),</span>
-<span class="fc bfc" id="L279" title="All 2 branches covered.">				draft.getIncident() == null ? null : draft.getIncident().getId());</span>
+<span class="fc" id="L281">		ZoneId zone = clock.getZone();</span>
+<span class="fc" id="L282">		Map&lt;String, Crew&gt; activeByName = crews.findByActiveTrueOrderByNameAsc().stream()</span>
+<span class="pc" id="L283">			.collect(Collectors.toMap(Crew::getName, Function.identity(), (a, b) -&gt; a));</span>
+<span class="fc" id="L284">		List&lt;CrewOption&gt; resolved = draft.getAffectedCrewNames().stream()</span>
+<span class="fc" id="L285">			.map(activeByName::get)</span>
+<span class="fc bfc" id="L286" title="All 2 branches covered.">			.filter(crew -&gt; crew != null)</span>
+<span class="fc" id="L287">			.map(crew -&gt; new CrewOption(crew.getId(), crew.getName(), crew.getTrade(), crew.isActive()))</span>
+<span class="fc" id="L288">			.toList();</span>
+<span class="fc" id="L289">		Site site = draft.getSite();</span>
+<span class="fc" id="L290">		IncidentDraftView.AiProposal ai = new IncidentDraftView.AiProposal(draft.getAiSeverity(), draft.getAiCategory(),</span>
+<span class="fc" id="L291">				draft.getAiAffectedCrewNames(), draft.getAiImmediateAction());</span>
+<span class="fc" id="L292">		IncidentDraftView.Details details = new IncidentDraftView.Details(draft.getTitle(), draft.getDescription(),</span>
+<span class="fc" id="L293">				atZone(draft.getOccurredAt(), zone), draft.getDailyLogId(), draft.getRootCause(), draft.getWitnesses(),</span>
+<span class="fc" id="L294">				draft.getMedicalTreatment(), draft.getAuthorityNotified());</span>
+<span class="fc" id="L295">		return new IncidentDraftView(draft.getId(), site.getId(), site.getCode(), site.getName(), draft.getShiftNote(),</span>
+<span class="fc" id="L296">				draft.getSeverity(), draft.getCategory(), draft.getAffectedCrewNames(), resolved,</span>
+<span class="fc" id="L297">				draft.getImmediateAction(), draft.getRationale(), draft.getStatus(), draft.getManualInputReason(),</span>
+<span class="fc" id="L298">				draft.getCreatedBy().getFullName(), draft.getCreatedAt().atZone(zone),</span>
+<span class="fc bfc" id="L299" title="All 2 branches covered.">				draft.getReviewedBy() == null ? null : draft.getReviewedBy().getFullName(),</span>
+<span class="fc bfc" id="L300" title="All 2 branches covered.">				atZone(draft.getReviewedAt(), zone), draft.getIncident() == null ? null : draft.getIncident().getId(),</span>
+<span class="fc bfc" id="L301" title="All 2 branches covered.">				ai, details, draft.getSubmittedBy() == null ? null : draft.getSubmittedBy().getFullName(),</span>
+<span class="fc" id="L302">				atZone(draft.getSubmittedAt(), zone));</span>
+	}
+
+	private static ZonedDateTime atZone(Instant instant, ZoneId zone) {
+<span class="fc bfc" id="L306" title="All 2 branches covered.">		return instant == null ? null : instant.atZone(zone);</span>
 	}
 
 }

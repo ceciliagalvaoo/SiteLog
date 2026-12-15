@@ -2,6 +2,7 @@
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -11,41 +12,70 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import hr.algebra.sitelog.ai.domain.DraftContent;
 import hr.algebra.sitelog.ai.domain.IncidentDraft;
-import hr.algebra.sitelog.ai.domain.ManualInputReason;
+import hr.algebra.sitelog.ai.domain.IncidentDraftStatus;
 import hr.algebra.sitelog.ai.repository.IncidentDraftRepository;
 import hr.algebra.sitelog.audit.aspect.AuditedAction;
 import hr.algebra.sitelog.audit.domain.DomainActionType;
 import hr.algebra.sitelog.common.exception.InvalidFieldException;
 import hr.algebra.sitelog.common.exception.InvalidTransitionException;
+import hr.algebra.sitelog.common.exception.MissingSeverityFieldsException;
 import hr.algebra.sitelog.common.exception.NotFoundException;
 import hr.algebra.sitelog.crew.domain.Crew;
 import hr.algebra.sitelog.crew.repository.CrewRepository;
+import hr.algebra.sitelog.dailylog.repository.DailyLogRepository;
+import hr.algebra.sitelog.incident.domain.IncidentCategory;
+import hr.algebra.sitelog.incident.domain.Severity;
 import hr.algebra.sitelog.incident.repository.IncidentRepository;
+import hr.algebra.sitelog.incident.service.IncidentRules;
 import hr.algebra.sitelog.incident.service.IncidentService;
+import hr.algebra.sitelog.notification.domain.NotificationType;
+import hr.algebra.sitelog.notification.service.NotificationPublisher;
+import hr.algebra.sitelog.user.domain.AppUser;
+import hr.algebra.sitelog.user.domain.RoleName;
 import hr.algebra.sitelog.user.repository.AppUserRepository;
 import hr.algebra.sitelog.user.service.CurrentUserProvider;
 
 /**
- * The SAFETY_SUPERVISOR's review of an AI incident draft - the human step between the model
- * and the domain. Three actions, all only for a safety supervisor ({@code @PreAuthorize}),
- * all recorded by the {@code @AuditedAction} aspect, all only on an open draft (PENDING_REVIEW
- * or NEEDS_MANUAL_INPUT; a decided draft is a 409):
+ * The human review of an AI incident draft - the two steps between the model and the domain
+ * (decision of 14 Dec 2026, V14):
+ *
+ * &lt;ol&gt;
+ * &lt;li&gt;&lt;b&gt;The site manager&lt;/b&gt; (MANAGER_REVIEW, only the SITE_MANAGER of the draft's site,
+ * {@code @incidentDraftAccess.isOnOwnSite}). He was on site, so he corrects the AI and fills in
+ * what the incident needs, exactly like the manual incident form:
  * &lt;ul&gt;
- * &lt;li&gt;{@link #update} - &quot;Save draft&quot;: corrects severity, category, crews and immediate action.
- * Nothing else happens; the draft stays a proposal.&lt;/li&gt;
- * &lt;li&gt;{@link #reject} - &quot;Reject&quot;: the draft becomes REJECTED; no incident.&lt;/li&gt;
- * &lt;li&gt;{@link #accept} - &quot;Sign and create incident&quot;: in &lt;b&gt;one&lt;/b&gt; transaction, the incident is
- * created from the values the supervisor signed, through
- * {@link IncidentService#createSignedOffFromDraft} (the same AR2 rules as a reported incident,
- * born SIGNED_OFF by this supervisor), and the draft becomes ACCEPTED and points to it. If any
- * rule refuses (missing HIGH / CRITICAL fields: 422; future date, inactive crew, daily log of
- * another site: 422), the transaction rolls back: no incident and the draft unchanged.&lt;/li&gt;
- * &lt;/ul&gt;
- * Each action locks the draft row first ({@link IncidentDraftRepository#findForReviewById}), so
- * two supervisors deciding the same draft at the same time are serialized: the second one finds
- * it decided (409) and a draft never produces two incidents ({@code uk_incident_draft_incident}
- * is the database safety net).
+ * &lt;li&gt;{@link #update} &quot;Save draft&quot; - any value, half done is fine;&lt;/li&gt;
+ * &lt;li&gt;{@link #submit} &quot;Send to supervisor&quot; - the same checks as signing (required fields, the AR2
+ * fields for HIGH / CRITICAL, no future date, crews, daily log of the site); then PENDING_REVIEW
+ * and every safety supervisor is notified (AI_DRAFT_SUBMITTED);&lt;/li&gt;
+ * &lt;li&gt;{@link #discard} &quot;Discard&quot; - DISCARDED, never reaches a supervisor.&lt;/li&gt;
+ * &lt;/ul&gt;&lt;/li&gt;
+ * &lt;li&gt;&lt;b&gt;A safety supervisor&lt;/b&gt; (PENDING_REVIEW / NEEDS_MANUAL_INPUT, any SAFETY_SUPERVISOR). The
+ * form is pre-filled with what the manager sent; normally she only checks and signs:
+ * &lt;ul&gt;
+ * &lt;li&gt;{@link #update} &quot;Save draft&quot; - corrects anything;&lt;/li&gt;
+ * &lt;li&gt;{@link #reject} &quot;Reject&quot; - REJECTED, no incident;&lt;/li&gt;
+ * &lt;li&gt;{@link #accept} &quot;Sign and create incident&quot; - in &lt;b&gt;one&lt;/b&gt; transaction the incident is
+ * created from the signed values through {@link IncidentService#createSignedOffFromDraft} (the
+ * AR2 rules, born SIGNED_OFF by this supervisor) and the draft becomes ACCEPTED. Any refusal rolls
+ * everything back.&lt;/li&gt;
+ * &lt;/ul&gt;&lt;/li&gt;
+ * &lt;/ol&gt;
+ *
+ * &lt;p&gt;&lt;b&gt;403 or 409?&lt;/b&gt; 403 ({@code @PreAuthorize}) when the draft is not the caller's business:
+ * a supervisor cannot send or discard, a manager cannot sign or reject, another site's manager
+ * cannot touch the draft, and a supervisor has no right on a draft the manager has not sent yet
+ * (it is his work in progress; it is not in her queue either). 409
+ * ({@link InvalidTransitionException}) when it was the caller's business but the status moved on:
+ * the manager's draft is already sent, the draft is closed, a second click on &quot;Send&quot; / &quot;Sign&quot;.
+ * Every action is recorded by the {@code @AuditedAction} aspect.
+ *
+ * &lt;p&gt;&lt;b&gt;Double clicks and concurrent users.&lt;/b&gt; Each action locks the draft row first
+ * ({@link IncidentDraftRepository#findForReviewById}, {@code SELECT ... FOR UPDATE}); the second
+ * request waits, then finds the new status (409): a draft is sent once, notifies once and never
+ * produces two incidents ({@code uk_incident_draft_incident} is the database safety net).
  */
 @Service
 @Transactional(readOnly = true)
@@ -53,6 +83,10 @@ import hr.algebra.sitelog.user.service.CurrentUserProvider;
 public class IncidentDraftReviewService {
 
 	public static final String ALREADY_DECIDED = &quot;aiDraft.flash.alreadyDecided&quot;;
+
+	public static final String NOT_SENT = &quot;aiDraft.flash.notSent&quot;;
+
+	public static final String ALREADY_SENT = &quot;aiDraft.flash.alreadySent&quot;;
 
 	public static final String CREWS_INVALID = &quot;validation.aiDraft.crews.invalid&quot;;
 
@@ -72,6 +106,8 @@ public class IncidentDraftReviewService {
 
 	private final CrewRepository crews;
 
+	private final DailyLogRepository dailyLogs;
+
 	private final IncidentRepository incidents;
 
 	private final AppUserRepository users;
@@ -82,153 +118,297 @@ public class IncidentDraftReviewService {
 
 	private final IncidentDraftService draftService;
 
+	private final NotificationPublisher notifications;
+
 	private final Clock clock;
 
 	public IncidentDraftReviewService(IncidentDraftRepository drafts, CrewRepository crews,
-			IncidentRepository incidents, AppUserRepository users, IncidentService incidentService,
-<span class="fc" id="L89">			CurrentUserProvider currentUser, IncidentDraftService draftService, Clock clock) {</span>
-<span class="fc" id="L90">		this.drafts = drafts;</span>
-<span class="fc" id="L91">		this.draftService = draftService;</span>
-<span class="fc" id="L92">		this.crews = crews;</span>
-<span class="fc" id="L93">		this.incidents = incidents;</span>
-<span class="fc" id="L94">		this.users = users;</span>
-<span class="fc" id="L95">		this.incidentService = incidentService;</span>
-<span class="fc" id="L96">		this.currentUser = currentUser;</span>
-<span class="fc" id="L97">		this.clock = clock;</span>
-<span class="fc" id="L98">	}</span>
+			DailyLogRepository dailyLogs, IncidentRepository incidents, AppUserRepository users,
+			IncidentService incidentService, CurrentUserProvider currentUser, IncidentDraftService draftService,
+<span class="fc" id="L128">			NotificationPublisher notifications, Clock clock) {</span>
+<span class="fc" id="L129">		this.drafts = drafts;</span>
+<span class="fc" id="L130">		this.crews = crews;</span>
+<span class="fc" id="L131">		this.dailyLogs = dailyLogs;</span>
+<span class="fc" id="L132">		this.incidents = incidents;</span>
+<span class="fc" id="L133">		this.users = users;</span>
+<span class="fc" id="L134">		this.incidentService = incidentService;</span>
+<span class="fc" id="L135">		this.currentUser = currentUser;</span>
+<span class="fc" id="L136">		this.draftService = draftService;</span>
+<span class="fc" id="L137">		this.notifications = notifications;</span>
+<span class="fc" id="L138">		this.clock = clock;</span>
+<span class="fc" id="L139">	}</span>
+
+	// ------------------------------------------------------------------ protected reads (access checks of the POSTs)
 
 	/**
-	 * The draft for the review form; also the access check of the review POSTs, so a refused
+	 * The draft for the site manager's form; also the access check of his POSTs, so a refused
 	 * caller gets 403 before any validation detail.
-	 * @throws InvalidTransitionException the draft is already decided (409)
+	 * @throws InvalidTransitionException already sent or closed (409)
 	 */
-	@PreAuthorize(&quot;hasRole('SAFETY_SUPERVISOR')&quot;)
-	public IncidentDraftView getForReview(Long id) {
-<span class="fc" id="L107">		IncidentDraftView draft = draftService.get(id);</span>
-<span class="fc bfc" id="L108" title="All 2 branches covered.">		if (!draft.open()) {</span>
-<span class="fc" id="L109">			throw new InvalidTransitionException(ALREADY_DECIDED, &quot;incident draft &quot; + id + &quot; is &quot; + draft.status());</span>
-		}
-<span class="fc" id="L111">		return draft;</span>
+	@PreAuthorize(&quot;hasRole('SITE_MANAGER') and @incidentDraftAccess.isOnOwnSite(#id)&quot;)
+	public IncidentDraftView getForManager(Long id) {
+<span class="fc" id="L150">		IncidentDraftView draft = draftService.get(id);</span>
+<span class="fc" id="L151">		requireWithManager(id, draft.status());</span>
+<span class="fc" id="L152">		return draft;</span>
 	}
 
 	/**
-	 * Saves the supervisor's correction of the proposal. Complete (severity, category, immediate
-	 * action) -&gt; PENDING_REVIEW; otherwise NEEDS_MANUAL_INPUT, keeping the original reason
-	 * (INCOMPLETE_OUTPUT when the draft had none).
-	 * @throws InvalidFieldException {@code affectedCrewIds}: unknown or newly chosen inactive crew (422)
-	 * @throws InvalidTransitionException the draft is already decided (409)
+	 * The draft for the supervisor's review form; also the access check of her POSTs.
+	 * @throws InvalidTransitionException not sent yet or already closed (409)
 	 */
-	@PreAuthorize(&quot;hasRole('SAFETY_SUPERVISOR')&quot;)
+	@PreAuthorize(&quot;hasRole('SAFETY_SUPERVISOR') and @incidentDraftAccess.wasSent(#id)&quot;)
+	public IncidentDraftView getForReview(Long id) {
+<span class="fc" id="L161">		IncidentDraftView draft = draftService.get(id);</span>
+<span class="fc" id="L162">		requireWithSupervisor(id, draft.status());</span>
+<span class="fc" id="L163">		return draft;</span>
+	}
+
+	/**
+	 * The draft for &quot;Save draft&quot; of either step: the site manager's own unsent draft, or a sent
+	 * draft for a supervisor (the same rule as {@link #update}).
+	 * @throws InvalidTransitionException the draft is not in the caller's hands (409)
+	 */
+	@PreAuthorize(&quot;(hasRole('SAFETY_SUPERVISOR') and @incidentDraftAccess.wasSent(#id))&quot;
+			+ &quot; or (hasRole('SITE_MANAGER') and @incidentDraftAccess.isOnOwnSite(#id))&quot;)
+	public IncidentDraftView getForUpdate(Long id) {
+<span class="fc" id="L174">		IncidentDraftView draft = draftService.get(id);</span>
+<span class="fc bfc" id="L175" title="All 2 branches covered.">		if (isSupervisor()) {</span>
+<span class="fc" id="L176">			requireWithSupervisor(id, draft.status());</span>
+		}
+		else {
+<span class="fc" id="L179">			requireWithManager(id, draft.status());</span>
+		}
+<span class="fc" id="L181">		return draft;</span>
+	}
+
+	// ------------------------------------------------------------------ both steps
+
+	/**
+	 * &quot;Save draft&quot;: replaces every value a person can set (the AI's proposal stays unchanged).
+	 * &lt;ul&gt;
+	 * &lt;li&gt;site manager, MANAGER_REVIEW: nothing is required yet; the draft stays MANAGER_REVIEW;&lt;/li&gt;
+	 * &lt;li&gt;supervisor, sent draft: complete severity, category and immediate action -&gt; PENDING_REVIEW,
+	 * otherwise NEEDS_MANUAL_INPUT.&lt;/li&gt;
+	 * &lt;/ul&gt;
+	 * @throws InvalidFieldException {@code affectedCrewIds}: unknown or newly chosen inactive crew;
+	 * {@code dailyLogId}: not a daily log of the draft's site (422)
+	 * @throws InvalidTransitionException the draft is not in the caller's hands (409)
+	 */
+	@PreAuthorize(&quot;(hasRole('SAFETY_SUPERVISOR') and @incidentDraftAccess.wasSent(#id))&quot;
+			+ &quot; or (hasRole('SITE_MANAGER') and @incidentDraftAccess.isOnOwnSite(#id))&quot;)
 	@AuditedAction(DomainActionType.INCIDENT_DRAFT_UPDATED)
 	@Transactional
 	public void update(Long id, IncidentDraftEdit edit) {
-<span class="fc" id="L125">		IncidentDraft draft = loadOpen(id);</span>
-<span class="fc" id="L126">		apply(draft, edit);</span>
-<span class="fc" id="L127">	}</span>
+<span class="fc" id="L202">		IncidentDraft draft = lock(id);</span>
+<span class="fc bfc" id="L203" title="All 2 branches covered.">		if (isSupervisor()) {</span>
+<span class="fc" id="L204">			requireWithSupervisor(id, draft.getStatus());</span>
+<span class="fc" id="L205">			draft.edit(content(draft, edit));</span>
+<span class="fc" id="L206">			draft.refreshSupervisorStatus();</span>
+		}
+		else {
+<span class="fc" id="L209">			requireWithManager(id, draft.getStatus());</span>
+<span class="fc" id="L210">			draft.edit(content(draft, edit));</span>
+		}
+<span class="fc" id="L212">	}</span>
+
+	// ------------------------------------------------------------------ site manager
+
+	/**
+	 * &quot;Send to supervisor&quot;: stores the values and checks them with the rules of signing - the
+	 * same rules, and the same field messages, as the manual incident form - then PENDING_REVIEW,
+	 * with the sender and the time, and every active safety supervisor is notified.
+	 * @param edit the values of the form, or {@code null} to send the stored values as they are
+	 * @throws InvalidFieldException a required field is missing, the date is in the future, a crew
+	 * or the daily log is not valid (422)
+	 * @throws MissingSeverityFieldsException HIGH / CRITICAL without root cause, witnesses, medical
+	 * treatment or authority notified (422)
+	 * @throws InvalidTransitionException already sent or closed (409)
+	 */
+	@PreAuthorize(&quot;hasRole('SITE_MANAGER') and @incidentDraftAccess.isOnOwnSite(#id)&quot;)
+	@AuditedAction(DomainActionType.INCIDENT_DRAFT_SUBMITTED)
+	@Transactional
+	public void submit(Long id, IncidentDraftEdit edit) {
+<span class="fc" id="L231">		IncidentDraft draft = lock(id);</span>
+<span class="fc" id="L232">		requireWithManager(id, draft.getStatus());</span>
+<span class="fc bfc" id="L233" title="All 2 branches covered.">		if (edit != null) {</span>
+<span class="fc" id="L234">			draft.edit(content(draft, edit));</span>
+		}
+<span class="fc" id="L236">		requireReadyForSupervisor(draft);</span>
+<span class="fc" id="L237">		AppUser manager = users.getReferenceById(currentUser.currentUserId());</span>
+<span class="fc" id="L238">		draft.submit(manager, now());</span>
+<span class="fc" id="L239">		notifications.notifyRole(RoleName.SAFETY_SUPERVISOR, NotificationType.AI_DRAFT_SUBMITTED,</span>
+<span class="fc" id="L240">				IncidentDraftService.reviewLink(id), draft.getSite().getCode(), manager.getFullName());</span>
+<span class="fc" id="L241">	}</span>
+
+	/**
+	 * &quot;Discard&quot;: the manager withdraws his unsent draft (DISCARDED, with him and the time as the
+	 * one who closed it). No supervisor ever sees it in her queue; the row and the audit entry stay.
+	 * @throws InvalidTransitionException already sent or closed (409)
+	 */
+	@PreAuthorize(&quot;hasRole('SITE_MANAGER') and @incidentDraftAccess.isOnOwnSite(#id)&quot;)
+	@AuditedAction(DomainActionType.INCIDENT_DRAFT_DISCARDED)
+	@Transactional
+	public void discard(Long id) {
+<span class="fc" id="L252">		IncidentDraft draft = lock(id);</span>
+<span class="fc" id="L253">		requireWithManager(id, draft.getStatus());</span>
+<span class="fc" id="L254">		draft.discard(users.getReferenceById(currentUser.currentUserId()), now());</span>
+<span class="fc" id="L255">	}</span>
+
+	// ------------------------------------------------------------------ safety supervisor
 
 	/**
 	 * Discards the draft: REJECTED, with the reviewer and the time. No incident.
-	 * @throws InvalidTransitionException the draft is already decided (409)
+	 * @throws InvalidTransitionException not sent yet or already closed (409)
 	 */
-	@PreAuthorize(&quot;hasRole('SAFETY_SUPERVISOR')&quot;)
+	@PreAuthorize(&quot;hasRole('SAFETY_SUPERVISOR') and @incidentDraftAccess.wasSent(#id)&quot;)
 	@AuditedAction(DomainActionType.INCIDENT_DRAFT_REJECTED)
 	@Transactional
 	public void reject(Long id) {
-<span class="fc" id="L137">		IncidentDraft draft = loadOpen(id);</span>
-<span class="fc" id="L138">		draft.markRejected(users.getReferenceById(currentUser.currentUserId()), now());</span>
-<span class="fc" id="L139">	}</span>
+<span class="fc" id="L267">		IncidentDraft draft = lock(id);</span>
+<span class="fc" id="L268">		requireWithSupervisor(id, draft.getStatus());</span>
+<span class="fc" id="L269">		draft.markRejected(users.getReferenceById(currentUser.currentUserId()), now());</span>
+<span class="fc" id="L270">	}</span>
 
 	/**
 	 * &quot;Sign and create incident&quot;: creates the incident from the signed values and marks the
 	 * draft ACCEPTED with the incident's id, in one transaction.
 	 * @return the id of the new incident (SIGNED_OFF by the caller)
 	 * @throws InvalidFieldException a required field is missing or a rule on one field refused it (422)
-	 * @throws hr.algebra.sitelog.common.exception.MissingSeverityFieldsException HIGH / CRITICAL
-	 * without root cause, witnesses, medical treatment or authority notified (422)
-	 * @throws InvalidTransitionException the draft is already decided (409)
+	 * @throws MissingSeverityFieldsException HIGH / CRITICAL without root cause, witnesses, medical
+	 * treatment or authority notified (422)
+	 * @throws InvalidTransitionException not sent yet or already closed (409)
 	 */
-	@PreAuthorize(&quot;hasRole('SAFETY_SUPERVISOR')&quot;)
+	@PreAuthorize(&quot;hasRole('SAFETY_SUPERVISOR') and @incidentDraftAccess.wasSent(#id)&quot;)
 	@AuditedAction(DomainActionType.INCIDENT_DRAFT_ACCEPTED)
 	@Transactional
 	public Long accept(Long id, IncidentDraftAcceptance acceptance) {
-<span class="fc" id="L154">		IncidentDraft draft = loadOpen(id);</span>
-<span class="fc" id="L155">		requireIncidentFields(acceptance);</span>
+<span class="fc" id="L285">		IncidentDraft draft = lock(id);</span>
+<span class="fc" id="L286">		requireWithSupervisor(id, draft.getStatus());</span>
+<span class="fc" id="L287">		IncidentDraftEdit edit = acceptance.edit();</span>
+<span class="fc" id="L288">		requireIncidentFields(edit.title(), edit.occurredAt(), edit.severity(), edit.category(), edit.description(),</span>
+<span class="fc" id="L289">				edit.immediateAction());</span>
 		// the draft records what was signed (crew names are checked here, ids again by IncidentService)
-<span class="fc" id="L157">		apply(draft, acceptance.edit());</span>
-<span class="fc" id="L158">		Long incidentId = incidentService.createSignedOffFromDraft(draft.getSite().getId(),</span>
-<span class="fc" id="L159">				draft.getCreatedBy().getId(), acceptance.toIncidentCommand());</span>
-<span class="fc" id="L160">		draft.markAccepted(incidents.getReferenceById(incidentId), users.getReferenceById(currentUser.currentUserId()),</span>
-<span class="fc" id="L161">				now());</span>
-<span class="fc" id="L162">		return incidentId;</span>
+<span class="fc" id="L291">		draft.edit(content(draft, edit));</span>
+<span class="fc" id="L292">		draft.refreshSupervisorStatus();</span>
+<span class="fc" id="L293">		Long incidentId = incidentService.createSignedOffFromDraft(draft.getSite().getId(),</span>
+<span class="fc" id="L294">				draft.getCreatedBy().getId(), acceptance.toIncidentCommand());</span>
+<span class="fc" id="L295">		draft.markAccepted(incidents.getReferenceById(incidentId), users.getReferenceById(currentUser.currentUserId()),</span>
+<span class="fc" id="L296">				now());</span>
+<span class="fc" id="L297">		return incidentId;</span>
 	}
 
 	// ------------------------------------------------------------------ helpers
 
-	private IncidentDraft loadOpen(Long id) {
-<span class="fc" id="L168">		IncidentDraft draft = drafts.findForReviewById(id)</span>
-<span class="fc" id="L169">			.orElseThrow(() -&gt; new NotFoundException(IncidentDraft.class, id));</span>
-<span class="fc bfc" id="L170" title="All 2 branches covered.">		if (!draft.getStatus().isOpen()) {</span>
-<span class="fc" id="L171">			throw new InvalidTransitionException(ALREADY_DECIDED, &quot;incident draft &quot; + id + &quot; is &quot; + draft.getStatus());</span>
-		}
-<span class="fc" id="L173">		return draft;</span>
+	private IncidentDraft lock(Long id) {
+<span class="fc" id="L303">		return drafts.findForReviewById(id).orElseThrow(() -&gt; new NotFoundException(IncidentDraft.class, id));</span>
 	}
 
-	private void apply(IncidentDraft draft, IncidentDraftEdit edit) {
-<span class="fc" id="L177">		List&lt;String&gt; crewNames = crewNames(draft, edit.affectedCrewIds());</span>
-<span class="fc bfc" id="L178" title="All 2 branches covered.">		if (edit.complete()) {</span>
-<span class="fc" id="L179">			draft.propose(edit.severity(), edit.category(), crewNames, edit.immediateAction(), draft.getRationale());</span>
+	private boolean isSupervisor() {
+<span class="fc" id="L307">		return currentUser.currentUser().hasRole(RoleName.SAFETY_SUPERVISOR);</span>
+	}
+
+	private static void requireWithManager(Long id, IncidentDraftStatus status) {
+<span class="fc bfc" id="L311" title="All 2 branches covered.">		if (status.isWithManager()) {</span>
+<span class="fc" id="L312">			return;</span>
 		}
-		else {
-<span class="fc bfc" id="L182" title="All 2 branches covered.">			ManualInputReason reason = draft.getManualInputReason() == null ? ManualInputReason.INCOMPLETE_OUTPUT</span>
-<span class="fc" id="L183">					: draft.getManualInputReason();</span>
-<span class="fc" id="L184">			draft.needsManualInput(reason, edit.severity(), edit.category(), crewNames, edit.immediateAction(),</span>
-<span class="fc" id="L185">					draft.getRationale());</span>
+<span class="fc bfc" id="L314" title="All 2 branches covered.">		throw new InvalidTransitionException(status.isWithSupervisor() ? ALREADY_SENT : ALREADY_DECIDED,</span>
+				&quot;incident draft &quot; + id + &quot; is &quot; + status);
+	}
+
+	private static void requireWithSupervisor(Long id, IncidentDraftStatus status) {
+<span class="fc bfc" id="L319" title="All 2 branches covered.">		if (status.isWithSupervisor()) {</span>
+<span class="fc" id="L320">			return;</span>
 		}
-<span class="fc" id="L187">	}</span>
+<span class="fc bfc" id="L322" title="All 2 branches covered.">		throw new InvalidTransitionException(status.isWithManager() ? NOT_SENT : ALREADY_DECIDED,</span>
+				&quot;incident draft &quot; + id + &quot; is &quot; + status);
+	}
+
+	/**
+	 * The edit as the draft stores it: crew ids become names, the daily log must be one of the
+	 * draft's site.
+	 */
+	private DraftContent content(IncidentDraft draft, IncidentDraftEdit edit) {
+<span class="fc" id="L331">		List&lt;String&gt; crewNames = crewNames(draft, edit.affectedCrewIds());</span>
+<span class="fc bfc" id="L332" title="All 4 branches covered.">		if (edit.dailyLogId() != null &amp;&amp; !dailyLogs.existsByIdAndSite_Id(edit.dailyLogId(), draft.getSite().getId())) {</span>
+<span class="fc" id="L333">			throw new InvalidFieldException(&quot;dailyLogId&quot;, IncidentService.DAILY_LOG_INVALID);</span>
+		}
+<span class="fc" id="L335">		return new DraftContent(edit.severity(), edit.category(), crewNames, edit.immediateAction(), edit.title(),</span>
+<span class="fc" id="L336">				edit.description(), edit.occurredAt(), edit.dailyLogId(), edit.rootCause(), edit.witnesses(),</span>
+<span class="fc" id="L337">				edit.medicalTreatment(), edit.authorityNotified());</span>
+	}
 
 	/**
 	 * Names of the chosen crews (the draft stores names, see {@code CrewNamesConverter}). Every id
 	 * must exist; a crew must be active unless the draft already named it (deactivated since).
 	 */
 	private List&lt;String&gt; crewNames(IncidentDraft draft, List&lt;Long&gt; crewIds) {
-<span class="fc" id="L194">		Set&lt;Long&gt; wanted = new LinkedHashSet&lt;&gt;(crewIds);</span>
-<span class="fc bfc" id="L195" title="All 2 branches covered.">		if (wanted.isEmpty()) {</span>
-<span class="fc" id="L196">			return List.of();</span>
+<span class="fc" id="L345">		Set&lt;Long&gt; wanted = new LinkedHashSet&lt;&gt;(crewIds);</span>
+<span class="fc bfc" id="L346" title="All 2 branches covered.">		if (wanted.isEmpty()) {</span>
+<span class="fc" id="L347">			return List.of();</span>
 		}
-<span class="fc" id="L198">		List&lt;Crew&gt; found = crews.findAllById(wanted);</span>
-<span class="fc" id="L199">		List&lt;String&gt; already = draft.getAffectedCrewNames();</span>
-<span class="fc bfc" id="L200" title="All 2 branches covered.">		if (found.size() != wanted.size()</span>
-<span class="pc bpc" id="L201" title="2 of 6 branches missed.">				|| found.stream().anyMatch(crew -&gt; !crew.isActive() &amp;&amp; !already.contains(crew.getName()))) {</span>
-<span class="fc" id="L202">			throw new InvalidFieldException(&quot;affectedCrewIds&quot;, CREWS_INVALID);</span>
+<span class="fc" id="L349">		List&lt;Crew&gt; found = crews.findAllById(wanted);</span>
+<span class="fc" id="L350">		List&lt;String&gt; already = draft.getAffectedCrewNames();</span>
+<span class="fc bfc" id="L351" title="All 2 branches covered.">		if (found.size() != wanted.size()</span>
+<span class="pc bpc" id="L352" title="2 of 6 branches missed.">				|| found.stream().anyMatch(crew -&gt; !crew.isActive() &amp;&amp; !already.contains(crew.getName()))) {</span>
+<span class="fc" id="L353">			throw new InvalidFieldException(&quot;affectedCrewIds&quot;, CREWS_INVALID);</span>
 		}
-<span class="fc" id="L204">		return found.stream().map(Crew::getName).sorted().toList();</span>
+<span class="fc" id="L355">		return found.stream().map(Crew::getName).sorted().toList();</span>
 	}
 
-	/** The fields an incident cannot exist without (the form and the REST body check them first). */
-	private static void requireIncidentFields(IncidentDraftAcceptance acceptance) {
-<span class="fc bfc" id="L209" title="All 2 branches covered.">		if (acceptance.title() == null) {</span>
-<span class="fc" id="L210">			throw new InvalidFieldException(&quot;title&quot;, TITLE_REQUIRED);</span>
+	/**
+	 * &quot;Send to supervisor&quot; applies the rules of signing to the stored draft, so the supervisor
+	 * receives a draft she can sign as it is: the required incident fields, the AR2 fields for
+	 * HIGH / CRITICAL ({@link IncidentRules#missingSeverityFields}, the rule of the incident form),
+	 * no date in the future or outside the site's period. Crews and daily log were checked when the values were stored.
+	 */
+	private void requireReadyForSupervisor(IncidentDraft draft) {
+<span class="fc" id="L365">		requireIncidentFields(draft.getTitle(), draft.getOccurredAt(), draft.getSeverity(), draft.getCategory(),</span>
+<span class="fc" id="L366">				draft.getDescription(), draft.getImmediateAction());</span>
+<span class="fc" id="L367">		List&lt;String&gt; missing = IncidentRules.missingSeverityFields(draft.getSeverity(), draft.getRootCause(),</span>
+<span class="fc" id="L368">				draft.getWitnesses(), draft.getMedicalTreatment(), draft.getAuthorityNotified());</span>
+<span class="fc bfc" id="L369" title="All 2 branches covered.">		if (!missing.isEmpty()) {</span>
+<span class="fc" id="L370">			throw new MissingSeverityFieldsException(&quot;incident draft &quot; + draft.getId(), missing);</span>
 		}
-<span class="pc bpc" id="L212" title="1 of 2 branches missed.">		if (acceptance.occurredAt() == null) {</span>
-<span class="nc" id="L213">			throw new InvalidFieldException(&quot;occurredAt&quot;, OCCURRED_AT_REQUIRED);</span>
+<span class="fc bfc" id="L372" title="All 2 branches covered.">		if (draft.getOccurredAt().isAfter(Instant.now(clock))) {</span>
+<span class="fc" id="L373">			throw new InvalidFieldException(&quot;occurredAt&quot;, IncidentService.OCCURRED_FUTURE);</span>
 		}
-<span class="fc bfc" id="L215" title="All 2 branches covered.">		if (acceptance.severity() == null) {</span>
-<span class="fc" id="L216">			throw new InvalidFieldException(&quot;severity&quot;, SEVERITY_REQUIRED);</span>
+		// the site period rule of the incident form, checked here so the manager fixes the date
+		// before sending instead of the supervisor getting the error when she signs
+<span class="fc" id="L377">		LocalDate day = LocalDate.ofInstant(draft.getOccurredAt(), clock.getZone());</span>
+<span class="fc bfc" id="L378" title="All 2 branches covered.">		if (draft.getSite().startsAfter(day)) {</span>
+<span class="fc" id="L379">			throw new InvalidFieldException(&quot;occurredAt&quot;, IncidentService.OCCURRED_BEFORE_SITE_START);</span>
 		}
-<span class="pc bpc" id="L218" title="1 of 2 branches missed.">		if (acceptance.category() == null) {</span>
-<span class="nc" id="L219">			throw new InvalidFieldException(&quot;category&quot;, CATEGORY_REQUIRED);</span>
+<span class="fc bfc" id="L381" title="All 2 branches covered.">		if (draft.getSite().endsBefore(day)) {</span>
+<span class="fc" id="L382">			throw new InvalidFieldException(&quot;occurredAt&quot;, IncidentService.OCCURRED_AFTER_SITE_END);</span>
 		}
-<span class="pc bpc" id="L221" title="1 of 2 branches missed.">		if (acceptance.description() == null) {</span>
-<span class="nc" id="L222">			throw new InvalidFieldException(&quot;description&quot;, DESCRIPTION_REQUIRED);</span>
+<span class="fc" id="L384">	}</span>
+
+	/** The fields an incident cannot exist without (the forms and the REST body check them first). */
+	private static void requireIncidentFields(String title, Instant occurredAt, Severity severity,
+			IncidentCategory category, String description, String immediateAction) {
+<span class="fc bfc" id="L389" title="All 2 branches covered.">		if (title == null) {</span>
+<span class="fc" id="L390">			throw new InvalidFieldException(&quot;title&quot;, TITLE_REQUIRED);</span>
 		}
-<span class="fc bfc" id="L224" title="All 2 branches covered.">		if (acceptance.immediateAction() == null) {</span>
-<span class="fc" id="L225">			throw new InvalidFieldException(&quot;immediateAction&quot;, IMMEDIATE_ACTION_REQUIRED);</span>
+<span class="pc bpc" id="L392" title="1 of 2 branches missed.">		if (occurredAt == null) {</span>
+<span class="nc" id="L393">			throw new InvalidFieldException(&quot;occurredAt&quot;, OCCURRED_AT_REQUIRED);</span>
 		}
-<span class="fc" id="L227">	}</span>
+<span class="fc bfc" id="L395" title="All 2 branches covered.">		if (severity == null) {</span>
+<span class="fc" id="L396">			throw new InvalidFieldException(&quot;severity&quot;, SEVERITY_REQUIRED);</span>
+		}
+<span class="pc bpc" id="L398" title="1 of 2 branches missed.">		if (category == null) {</span>
+<span class="nc" id="L399">			throw new InvalidFieldException(&quot;category&quot;, CATEGORY_REQUIRED);</span>
+		}
+<span class="pc bpc" id="L401" title="1 of 2 branches missed.">		if (description == null) {</span>
+<span class="nc" id="L402">			throw new InvalidFieldException(&quot;description&quot;, DESCRIPTION_REQUIRED);</span>
+		}
+<span class="fc bfc" id="L404" title="All 2 branches covered.">		if (immediateAction == null) {</span>
+<span class="fc" id="L405">			throw new InvalidFieldException(&quot;immediateAction&quot;, IMMEDIATE_ACTION_REQUIRED);</span>
+		}
+<span class="fc" id="L407">	}</span>
 
 	/** Microseconds: what PostgreSQL stores. */
 	private Instant now() {
-<span class="fc" id="L231">		return Instant.now(clock).truncatedTo(ChronoUnit.MICROS);</span>
+<span class="fc" id="L411">		return Instant.now(clock).truncatedTo(ChronoUnit.MICROS);</span>
 	}
 
 }

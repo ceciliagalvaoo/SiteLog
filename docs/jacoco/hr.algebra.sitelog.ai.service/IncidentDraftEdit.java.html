@@ -1,27 +1,49 @@
 <?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Strict//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><html xmlns="http://www.w3.org/1999/xhtml" lang="en"><head><meta http-equiv="Content-Type" content="text/html;charset=UTF-8"/><link rel="stylesheet" href="../jacoco-resources/report.css" type="text/css"/><link rel="shortcut icon" href="../jacoco-resources/report.gif" type="image/gif"/><title>IncidentDraftEdit.java</title><link rel="stylesheet" href="../jacoco-resources/prettify.css" type="text/css"/><script type="text/javascript" src="../jacoco-resources/prettify.js"></script></head><body onload="window['PR_TAB_WIDTH']=4;prettyPrint()"><div class="breadcrumb" id="breadcrumb"><span class="info"><a href="../jacoco-sessions.html" class="el_session">Sessions</a></span><a href="../index.html" class="el_report">SiteLog</a> &gt; <a href="index.source.html" class="el_package">hr.algebra.sitelog.ai.service</a> &gt; <span class="el_source">IncidentDraftEdit.java</span></div><h1>IncidentDraftEdit.java</h1><pre class="source lang-java linenums">package hr.algebra.sitelog.ai.service;
 
+import java.time.Instant;
 import java.util.List;
 
 import hr.algebra.sitelog.incident.domain.IncidentCategory;
 import hr.algebra.sitelog.incident.domain.Severity;
+import hr.algebra.sitelog.incident.service.IncidentCommand;
 
 /**
- * The supervisor's correction of the four proposed fields of a draft (&quot;Save draft&quot;). Any field
- * may be empty: a draft with severity, category and immediate action becomes PENDING_REVIEW,
- * otherwise it stays (or becomes) NEEDS_MANUAL_INPUT.
+ * Every value a person can set on a draft - the site manager in MANAGER_REVIEW, the supervisor
+ * once it is sent (&quot;Save draft&quot;, &quot;Send to supervisor&quot;, &quot;Sign&quot;): the four proposal fields and the
+ * incident fields (title, description, when, optional daily log, the four AR2 fields). Any field
+ * may be empty when the draft is only saved; sending and signing check them
+ * ({@link IncidentDraftReviewService}). Blank text becomes {@code null}.
  * @param affectedCrewIds ids of crews (active, or already named on the draft)
  */
 public record IncidentDraftEdit(Severity severity, IncidentCategory category, List&lt;Long&gt; affectedCrewIds,
-		String immediateAction) {
+		String immediateAction, String title, String description, Instant occurredAt, Long dailyLogId,
+		String rootCause, String witnesses, String medicalTreatment, Boolean authorityNotified) {
 
-<span class="fc" id="L17">	public IncidentDraftEdit {</span>
-<span class="fc bfc" id="L18" title="All 2 branches covered.">		affectedCrewIds = affectedCrewIds == null ? List.of() : List.copyOf(affectedCrewIds);</span>
-<span class="fc bfc" id="L19" title="All 4 branches covered.">		immediateAction = immediateAction == null || immediateAction.isBlank() ? null : immediateAction.strip();</span>
-<span class="fc" id="L20">	}</span>
+<span class="fc" id="L22">	public IncidentDraftEdit {</span>
+<span class="fc bfc" id="L23" title="All 2 branches covered.">		affectedCrewIds = affectedCrewIds == null ? List.of() : List.copyOf(affectedCrewIds);</span>
+<span class="fc" id="L24">		immediateAction = strip(immediateAction);</span>
+<span class="fc" id="L25">		title = strip(title);</span>
+<span class="fc" id="L26">		description = strip(description);</span>
+<span class="fc" id="L27">		rootCause = strip(rootCause);</span>
+<span class="fc" id="L28">		witnesses = strip(witnesses);</span>
+<span class="fc" id="L29">		medicalTreatment = strip(medicalTreatment);</span>
+<span class="fc" id="L30">	}</span>
 
-	/** Severity, category and immediate action are all there. */
-	public boolean complete() {
-<span class="pc bpc" id="L24" title="1 of 6 branches missed.">		return severity != null &amp;&amp; category != null &amp;&amp; immediateAction != null;</span>
+	/** Only the four proposal fields; the incident fields stay empty. */
+	public static IncidentDraftEdit proposal(Severity severity, IncidentCategory category, List&lt;Long&gt; affectedCrewIds,
+			String immediateAction) {
+<span class="fc" id="L35">		return new IncidentDraftEdit(severity, category, affectedCrewIds, immediateAction, null, null, null, null, null,</span>
+				null, null, null);
+	}
+
+	/** The incident these values describe (the AR2 rules are applied by {@code IncidentService}). */
+	public IncidentCommand toIncidentCommand() {
+<span class="nc" id="L41">		return new IncidentCommand(occurredAt, title, description, severity, category, dailyLogId, affectedCrewIds,</span>
+				rootCause, witnesses, medicalTreatment, authorityNotified);
+	}
+
+	static String strip(String value) {
+<span class="fc bfc" id="L46" title="All 4 branches covered.">		return value == null || value.isBlank() ? null : value.strip();</span>
 	}
 
 }

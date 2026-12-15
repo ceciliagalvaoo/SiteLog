@@ -111,5 +111,18 @@ public class Site extends BaseEntity {
 <span class="fc" id="L111">		this.manager = manager;</span>
 <span class="fc" id="L112">	}</span>
 
+	/**
+	 * Is {@code day} before the site's start date? Daily logs and incidents must happen inside the
+	 * site's period (the compliance report counts expected days from it).
+	 */
+	public boolean startsAfter(LocalDate day) {
+<span class="fc" id="L119">		return startDate.isAfter(day);</span>
+	}
+
+	/** Is {@code day} after the site's end date? Always false while the site has no end date. */
+	public boolean endsBefore(LocalDate day) {
+<span class="fc bfc" id="L124" title="All 4 branches covered.">		return endDate != null &amp;&amp; endDate.isBefore(day);</span>
+	}
+
 }
 </pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

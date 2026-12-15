@@ -45,61 +45,89 @@ public class CorrectiveAction extends BaseEntity {
 	@Column(name = &quot;completed_at&quot;)
 	private Instant completedAt;
 
-<span class="fc" id="L48">	protected CorrectiveAction() {</span>
-<span class="fc" id="L49">	}</span>
+	/**
+	 * What was done, required when DONE and only then ({@code ck_corrective_action_completion_note},
+	 * V15; actions completed before V15 carry a neutral backfilled text).
+	 */
+	@Column(name = &quot;completion_note&quot;, length = 2000)
+	private String completionNote;
 
-<span class="fc" id="L51">	public CorrectiveAction(String description, LocalDate dueDate) {</span>
-<span class="fc" id="L52">		this.description = description;</span>
-<span class="fc" id="L53">		this.dueDate = dueDate;</span>
-<span class="fc" id="L54">	}</span>
+	/** Who marked it as done; {@code null} for actions completed before V15 (never recorded). */
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = &quot;completed_by&quot;)
+	private AppUser completedBy;
+
+<span class="fc" id="L60">	protected CorrectiveAction() {</span>
+<span class="fc" id="L61">	}</span>
+
+<span class="fc" id="L63">	public CorrectiveAction(String description, LocalDate dueDate) {</span>
+<span class="fc" id="L64">		this.description = description;</span>
+<span class="fc" id="L65">		this.dueDate = dueDate;</span>
+<span class="fc" id="L66">	}</span>
 
 	public Incident getIncident() {
-<span class="fc" id="L57">		return incident;</span>
+<span class="fc" id="L69">		return incident;</span>
 	}
 
 	void setIncident(Incident incident) {
-<span class="fc" id="L61">		this.incident = incident;</span>
-<span class="fc" id="L62">	}</span>
+<span class="fc" id="L73">		this.incident = incident;</span>
+<span class="fc" id="L74">	}</span>
 
 	public String getDescription() {
-<span class="fc" id="L65">		return description;</span>
+<span class="fc" id="L77">		return description;</span>
 	}
 
 	public void setDescription(String description) {
-<span class="fc" id="L69">		this.description = description;</span>
-<span class="fc" id="L70">	}</span>
+<span class="fc" id="L81">		this.description = description;</span>
+<span class="fc" id="L82">	}</span>
 
 	public AppUser getAssignee() {
-<span class="fc" id="L73">		return assignee;</span>
+<span class="fc" id="L85">		return assignee;</span>
 	}
 
 	public void setAssignee(AppUser assignee) {
-<span class="fc" id="L77">		this.assignee = assignee;</span>
-<span class="fc" id="L78">	}</span>
+<span class="fc" id="L89">		this.assignee = assignee;</span>
+<span class="fc" id="L90">	}</span>
 
 	public LocalDate getDueDate() {
-<span class="fc" id="L81">		return dueDate;</span>
+<span class="fc" id="L93">		return dueDate;</span>
 	}
 
 	public void setDueDate(LocalDate dueDate) {
-<span class="fc" id="L85">		this.dueDate = dueDate;</span>
-<span class="fc" id="L86">	}</span>
+<span class="fc" id="L97">		this.dueDate = dueDate;</span>
+<span class="fc" id="L98">	}</span>
 
 	public CorrectiveActionStatus getStatus() {
-<span class="fc" id="L89">		return status;</span>
+<span class="fc" id="L101">		return status;</span>
 	}
 
 	public void setStatus(CorrectiveActionStatus status) {
-<span class="fc" id="L93">		this.status = status;</span>
-<span class="fc" id="L94">	}</span>
+<span class="fc" id="L105">		this.status = status;</span>
+<span class="fc" id="L106">	}</span>
 
 	public Instant getCompletedAt() {
-<span class="fc" id="L97">		return completedAt;</span>
+<span class="fc" id="L109">		return completedAt;</span>
 	}
 
 	public void setCompletedAt(Instant completedAt) {
-<span class="fc" id="L101">		this.completedAt = completedAt;</span>
-<span class="fc" id="L102">	}</span>
+<span class="fc" id="L113">		this.completedAt = completedAt;</span>
+<span class="fc" id="L114">	}</span>
+
+	public String getCompletionNote() {
+<span class="fc" id="L117">		return completionNote;</span>
+	}
+
+	public AppUser getCompletedBy() {
+<span class="fc" id="L121">		return completedBy;</span>
+	}
+
+	/** OPEN / OVERDUE -&gt; DONE: the status, when, by whom and the note in one step (the CHECKs need all of them). */
+	public void complete(String completionNote, AppUser completedBy, Instant completedAt) {
+<span class="fc" id="L126">		this.status = CorrectiveActionStatus.DONE;</span>
+<span class="fc" id="L127">		this.completionNote = completionNote;</span>
+<span class="fc" id="L128">		this.completedBy = completedBy;</span>
+<span class="fc" id="L129">		this.completedAt = completedAt;</span>
+<span class="fc" id="L130">	}</span>
 
 }
 </pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

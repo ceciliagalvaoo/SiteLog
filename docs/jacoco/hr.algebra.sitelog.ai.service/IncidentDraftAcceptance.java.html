@@ -8,10 +8,10 @@ import hr.algebra.sitelog.incident.domain.Severity;
 import hr.algebra.sitelog.incident.service.IncidentCommand;
 
 /**
- * What the supervisor signs with &quot;Sign and create incident&quot;: the reviewed draft fields plus
- * the incident fields a shift note does not give (title, description, when, optional daily
- * log) and, for HIGH / CRITICAL, the four AR2 fields. The incident is created from exactly these
- * values ({@link #toIncidentCommand()}), never from the stored AI output.
+ * What the supervisor signs with &quot;Sign and create incident&quot;: the reviewed draft - normally what
+ * the site manager sent, corrected where needed - including the incident fields and, for HIGH /
+ * CRITICAL, the four AR2 fields. The incident is created from exactly these values
+ * ({@link #toIncidentCommand()}), never from the stored AI output.
  */
 public record IncidentDraftAcceptance(Severity severity, IncidentCategory category, List&lt;Long&gt; affectedCrewIds,
 		String immediateAction, String title, String description, Instant occurredAt, Long dailyLogId,
@@ -19,23 +19,20 @@ public record IncidentDraftAcceptance(Severity severity, IncidentCategory catego
 
 <span class="fc" id="L20">	public IncidentDraftAcceptance {</span>
 <span class="pc bpc" id="L21" title="1 of 2 branches missed.">		affectedCrewIds = affectedCrewIds == null ? List.of() : List.copyOf(affectedCrewIds);</span>
-<span class="fc" id="L22">		immediateAction = strip(immediateAction);</span>
-<span class="fc" id="L23">		title = strip(title);</span>
-<span class="fc" id="L24">		description = strip(description);</span>
+<span class="fc" id="L22">		immediateAction = IncidentDraftEdit.strip(immediateAction);</span>
+<span class="fc" id="L23">		title = IncidentDraftEdit.strip(title);</span>
+<span class="fc" id="L24">		description = IncidentDraftEdit.strip(description);</span>
 <span class="fc" id="L25">	}</span>
 
-	/** The draft part, written back to the draft so it records what was signed. */
+	/** The same values as a draft edit, written back to the draft so it records what was signed. */
 	public IncidentDraftEdit edit() {
-<span class="fc" id="L29">		return new IncidentDraftEdit(severity, category, affectedCrewIds, immediateAction);</span>
+<span class="fc" id="L29">		return new IncidentDraftEdit(severity, category, affectedCrewIds, immediateAction, title, description,</span>
+				occurredAt, dailyLogId, rootCause, witnesses, medicalTreatment, authorityNotified);
 	}
 
 	public IncidentCommand toIncidentCommand() {
-<span class="fc" id="L33">		return new IncidentCommand(occurredAt, title, description, severity, category, dailyLogId, affectedCrewIds,</span>
+<span class="fc" id="L34">		return new IncidentCommand(occurredAt, title, description, severity, category, dailyLogId, affectedCrewIds,</span>
 				rootCause, witnesses, medicalTreatment, authorityNotified);
-	}
-
-	private static String strip(String value) {
-<span class="fc bfc" id="L38" title="All 4 branches covered.">		return value == null || value.isBlank() ? null : value.strip();</span>
 	}
 
 }

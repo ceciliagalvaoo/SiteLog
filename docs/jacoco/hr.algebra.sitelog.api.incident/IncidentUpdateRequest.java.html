@@ -3,6 +3,7 @@
 import java.time.OffsetDateTime;
 import java.util.List;
 
+import hr.algebra.sitelog.api.docs.ApiDocs;
 import hr.algebra.sitelog.incident.domain.IncidentCategory;
 import hr.algebra.sitelog.incident.domain.Severity;
 import hr.algebra.sitelog.incident.service.IncidentCommand;
@@ -17,7 +18,7 @@ import jakarta.validation.constraints.Size;
  * {@link IncidentRequest}: missing extra fields of a HIGH / CRITICAL incident are a 422.
  */
 @Schema(description = &quot;Incident to replace, with the version the client read&quot;)
-<span class="fc" id="L20">public record IncidentUpdateRequest(</span>
+<span class="fc" id="L21">public record IncidentUpdateRequest(</span>
 		@NotNull(message = &quot;{validation.version.required}&quot;)
 		@Schema(description = &quot;Version of the incident the client last read&quot;, example = &quot;2&quot;)
 		Long version,
@@ -35,7 +36,7 @@ import jakarta.validation.constraints.Size;
 		String description,
 
 		@NotNull(message = &quot;{validation.incident.severity.required}&quot;)
-		@Schema(description = &quot;Only a safety supervisor may lower HIGH / CRITICAL&quot;)
+		@Schema(description = ApiDocs.SEVERITY_GUIDE + &quot; Only a safety supervisor may lower HIGH / CRITICAL.&quot;)
 		Severity severity,
 
 		@NotNull(message = &quot;{validation.incident.category.required}&quot;)
@@ -63,7 +64,7 @@ import jakarta.validation.constraints.Size;
 		Boolean authorityNotified) {
 
 	IncidentCommand toCommand() {
-<span class="fc" id="L66">		return IncidentRequests.command(occurredAt, title, description, severity, category, dailyLogId,</span>
+<span class="fc" id="L67">		return IncidentRequests.command(occurredAt, title, description, severity, category, dailyLogId,</span>
 				affectedCrewIds, rootCause, witnesses, medicalTreatment, authorityNotified);
 	}
 

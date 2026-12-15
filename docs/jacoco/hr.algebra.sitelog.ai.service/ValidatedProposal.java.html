@@ -9,8 +9,8 @@ import hr.algebra.sitelog.incident.domain.Severity;
 
 /**
  * What {@link IncidentDraftProposalValidator} kept of a proposal: only allowed values and known
- * crews. {@code reason == null} means the proposal is complete (PENDING_REVIEW); otherwise the
- * draft is NEEDS_MANUAL_INPUT with that reason and whatever fields could be salvaged.
+ * crews. {@code reason == null} means the proposal is complete; otherwise the draft records that
+ * reason (shown to the site manager, who completes it) and whatever fields could be salvaged.
  */
 <span class="fc" id="L15">public record ValidatedProposal(Severity severity, IncidentCategory category, List&lt;CrewSummary&gt; crews,</span>
 		String immediateAction, String rationale, ManualInputReason reason) {
@@ -21,19 +21,14 @@ import hr.algebra.sitelog.incident.domain.Severity;
 	}
 
 	public boolean complete() {
-<span class="fc bfc" id="L24" title="All 2 branches covered.">		return reason == null;</span>
+<span class="pc bpc" id="L24" title="1 of 2 branches missed.">		return reason == null;</span>
 	}
 
-	/** Writes the result into a new draft: PENDING_REVIEW when complete, NEEDS_MANUAL_INPUT otherwise. */
+	/** Writes the result into a new draft (it stays MANAGER_REVIEW: the site manager reviews it first). */
 	public void applyTo(IncidentDraft draft) {
 <span class="fc" id="L29">		List&lt;String&gt; crewNames = crews.stream().map(CrewSummary::name).toList();</span>
-<span class="fc bfc" id="L30" title="All 2 branches covered.">		if (complete()) {</span>
-<span class="fc" id="L31">			draft.propose(severity, category, crewNames, immediateAction, rationale);</span>
-		}
-		else {
-<span class="fc" id="L34">			draft.needsManualInput(reason, severity, category, crewNames, immediateAction, rationale);</span>
-		}
-<span class="fc" id="L36">	}</span>
+<span class="fc" id="L30">		draft.recordAiProposal(severity, category, crewNames, immediateAction, rationale, reason);</span>
+<span class="fc" id="L31">	}</span>
 
 }
 </pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

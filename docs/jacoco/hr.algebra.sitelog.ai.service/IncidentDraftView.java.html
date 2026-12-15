@@ -2,6 +2,8 @@
 
 import java.time.ZonedDateTime;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 
 import hr.algebra.sitelog.ai.domain.IncidentDraftStatus;
 import hr.algebra.sitelog.ai.domain.ManualInputReason;
@@ -10,36 +12,99 @@ import hr.algebra.sitelog.incident.domain.IncidentCategory;
 import hr.algebra.sitelog.incident.domain.Severity;
 
 /**
- * One draft for the result screen, the supervisor's review form and {@code GET
- * /api/v1/incident-drafts/{id}}.
+ * One draft for the draft screen (manager form, supervisor review form, read-only view) and
+ * {@code GET /api/v1/incident-drafts/{id}}.
+ *
+ * &lt;p&gt;{@code severity}, {@code category}, {@code affectedCrewNames} and {@code immediateAction}
+ * are the &lt;b&gt;current&lt;/b&gt; values (as edited by the site manager / supervisor); {@link #ai()} holds
+ * what the model originally proposed, so a screen can show &quot;AI proposed X, set to Y&quot;.
  *
  * @param affectedCrewNames the crew names stored on the draft
  * @param affectedCrews the same crews resolved to the currently active crews (pre-selected in
- * the review form); a name that no longer matches an active crew is only in
- * {@code affectedCrewNames}
- * @param manualInputReason why the draft needs manual input ({@code null} when PENDING_REVIEW
- * or when a decided draft never needed it)
+ * the forms); a name that no longer matches an active crew is only in {@code affectedCrewNames}
+ * @param rationale the model's explanation (part of the AI's proposal, never edited)
+ * @param manualInputReason why the AI could not give a complete proposal, or {@code null}
+ * @param details the incident fields the site manager filled in
+ * @param submittedByName who sent it to the supervisors ({@code null} while MANAGER_REVIEW or DISCARDED)
+ * @param reviewedByName who closed it: the supervisor, or the manager for DISCARDED
  * @param incidentId the incident created from it, only when ACCEPTED
  */
-<span class="fc" id="L24">public record IncidentDraftView(Long id, Long siteId, String siteCode, String siteName, String shiftNote,</span>
+public record IncidentDraftView(Long id, Long siteId, String siteCode, String siteName, String shiftNote,
 		Severity severity, IncidentCategory category, List&lt;String&gt; affectedCrewNames, List&lt;CrewOption&gt; affectedCrews,
 		String immediateAction, String rationale, IncidentDraftStatus status, ManualInputReason manualInputReason,
 		String createdByName, ZonedDateTime createdAt, String reviewedByName, ZonedDateTime reviewedAt,
-		Long incidentId) {
+		Long incidentId, AiProposal ai, Details details, String submittedByName, ZonedDateTime submittedAt) {
 
-	/** The supervisor may still edit, sign or reject it. */
+	/** What the model proposed when the draft was created; never changed afterwards. */
+	public record AiProposal(Severity severity, IncidentCategory category, List&lt;String&gt; affectedCrewNames,
+			String immediateAction) {
+
+<span class="fc" id="L42">		public AiProposal {</span>
+<span class="pc bpc" id="L43" title="1 of 2 branches missed.">			affectedCrewNames = affectedCrewNames == null ? List.of() : List.copyOf(affectedCrewNames);</span>
+<span class="fc" id="L44">		}</span>
+
+<span class="fc" id="L46">		public static final AiProposal NONE = new AiProposal(null, null, List.of(), null);</span>
+
+	}
+
+	/** The incident fields of the draft (title, when, description, daily log, the AR2 fields). */
+<span class="fc" id="L51">	public record Details(String title, String description, ZonedDateTime occurredAt, Long dailyLogId,</span>
+			String rootCause, String witnesses, String medicalTreatment, Boolean authorityNotified) {
+
+<span class="fc" id="L54">		public static final Details NONE = new Details(null, null, null, null, null, null, null, null);</span>
+
+	}
+
+<span class="fc" id="L58">	public IncidentDraftView {</span>
+<span class="fc bfc" id="L59" title="All 2 branches covered.">		ai = ai == null ? AiProposal.NONE : ai;</span>
+<span class="fc bfc" id="L60" title="All 2 branches covered.">		details = details == null ? Details.NONE : details;</span>
+<span class="fc" id="L61">	}</span>
+
+	/** Not closed yet (with the site manager or with the supervisor). */
 	public boolean open() {
-<span class="fc" id="L32">		return status.isOpen();</span>
+<span class="fc" id="L65">		return status.isOpen();</span>
+	}
+
+	/** MANAGER_REVIEW: the site manager corrects it; not sent to the supervisors yet. */
+	public boolean withManager() {
+<span class="fc" id="L70">		return status.isWithManager();</span>
+	}
+
+	/** Sent: the supervisor may still edit, sign or reject it. */
+	public boolean withSupervisor() {
+<span class="fc" id="L75">		return status.isWithSupervisor();</span>
 	}
 
 	/** The provider gave no answer: the screen says so and offers the manual form. */
 	public boolean providerFailed() {
-<span class="fc bfc" id="L37" title="All 4 branches covered.">		return manualInputReason != null &amp;&amp; manualInputReason.isProviderFailure();</span>
+<span class="fc bfc" id="L80" title="All 4 branches covered.">		return manualInputReason != null &amp;&amp; manualInputReason.isProviderFailure();</span>
 	}
 
 	/** Message key of the manual-input reason, e.g. {@code aiDraft.manualReason.TIMEOUT}. */
 	public String manualInputMessageKey() {
-<span class="fc bfc" id="L42" title="All 2 branches covered.">		return manualInputReason == null ? null : &quot;aiDraft.manualReason.&quot; + manualInputReason.name();</span>
+<span class="fc bfc" id="L85" title="All 2 branches covered.">		return manualInputReason == null ? null : &quot;aiDraft.manualReason.&quot; + manualInputReason.name();</span>
+	}
+
+	public boolean severityChanged() {
+<span class="fc bfc" id="L89" title="All 2 branches covered.">		return !Objects.equals(ai.severity(), severity);</span>
+	}
+
+	public boolean categoryChanged() {
+<span class="pc bpc" id="L93" title="1 of 2 branches missed.">		return !Objects.equals(ai.category(), category);</span>
+	}
+
+	/** Same crews in any order count as unchanged. */
+	public boolean crewsChanged() {
+<span class="pc bpc" id="L98" title="1 of 2 branches missed.">		return !Set.copyOf(ai.affectedCrewNames()).equals(Set.copyOf(affectedCrewNames));</span>
+	}
+
+	public boolean immediateActionChanged() {
+<span class="pc bpc" id="L102" title="1 of 2 branches missed.">		return !Objects.equals(ai.immediateAction(), immediateAction);</span>
+	}
+
+	/** A person changed at least one of the AI's proposed values. */
+	public boolean changedByPeople() {
+<span class="pc bpc" id="L107" title="4 of 8 branches missed.">		return severityChanged() || categoryChanged() || crewsChanged() || immediateActionChanged();</span>
 	}
 
 }

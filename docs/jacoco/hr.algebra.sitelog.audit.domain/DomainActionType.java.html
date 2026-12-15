@@ -2,7 +2,7 @@
 
 /**
  * The domain actions recorded by the {@code @AuditedAction} aspect, each tied to the kind of
- * record it changes. Values match {@code ck_domain_action_action} (V7, extended in V10 and V13). Corrective action
+ * record it changes. Values match {@code ck_domain_action_action} (V7, extended in V10, V13 and V14). Corrective action
  * changes are recorded on their incident, so they appear in the incident's timeline.
  */
 <span class="fc" id="L8">public enum DomainActionType {</span>
@@ -28,24 +28,28 @@
 	/** The nightly job marked an action OVERDUE (V13); actor = system, detail = the action's id. */
 <span class="fc" id="L29">	CORRECTIVE_ACTION_OVERDUE(AuditedEntityType.INCIDENT),</span>
 
-	/** Review of an AI incident draft by a safety supervisor (V10). */
+	/** Review of an AI incident draft (V10): &quot;Save draft&quot; by the site manager (V14) or the safety supervisor. */
 <span class="fc" id="L32">	INCIDENT_DRAFT_UPDATED(AuditedEntityType.INCIDENT_DRAFT),</span>
 <span class="fc" id="L33">	INCIDENT_DRAFT_REJECTED(AuditedEntityType.INCIDENT_DRAFT),</span>
-<span class="fc" id="L34">	INCIDENT_DRAFT_ACCEPTED(AuditedEntityType.INCIDENT_DRAFT);</span>
+<span class="fc" id="L34">	INCIDENT_DRAFT_ACCEPTED(AuditedEntityType.INCIDENT_DRAFT),</span>
+	/** The site manager sent his reviewed draft to the safety supervisors (V14). */
+<span class="fc" id="L36">	INCIDENT_DRAFT_SUBMITTED(AuditedEntityType.INCIDENT_DRAFT),</span>
+	/** The site manager discarded his draft before sending it (V14). */
+<span class="fc" id="L38">	INCIDENT_DRAFT_DISCARDED(AuditedEntityType.INCIDENT_DRAFT);</span>
 
 	private final AuditedEntityType entityType;
 
-<span class="fc" id="L38">	DomainActionType(AuditedEntityType entityType) {</span>
-<span class="fc" id="L39">		this.entityType = entityType;</span>
-<span class="fc" id="L40">	}</span>
+<span class="fc" id="L42">	DomainActionType(AuditedEntityType entityType) {</span>
+<span class="fc" id="L43">		this.entityType = entityType;</span>
+<span class="fc" id="L44">	}</span>
 
 	public AuditedEntityType entityType() {
-<span class="fc" id="L43">		return entityType;</span>
+<span class="fc" id="L47">		return entityType;</span>
 	}
 
 	/** Message key of the timeline label, {@code audit.action.&lt;NAME&gt;}. */
 	public String messageKey() {
-<span class="fc" id="L48">		return &quot;audit.action.&quot; + name();</span>
+<span class="fc" id="L52">		return &quot;audit.action.&quot; + name();</span>
 	}
 
 }

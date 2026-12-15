@@ -79,75 +79,76 @@ public class SiteController {
 		}
 <span class="fc" id="L80">		SiteDetails site = siteService.get(id);</span>
 <span class="fc" id="L81">		model.addAttribute(&quot;site&quot;, site);</span>
-<span class="fc bfc" id="L82" title="All 2 branches covered.">		model.addAttribute(&quot;tab&quot;, TABS.contains(tab) ? tab : &quot;overview&quot;);</span>
-<span class="fc" id="L83">		model.addAttribute(&quot;logs&quot;, dailyLogService.listForSite(id,</span>
-<span class="fc" id="L84">				Pages.restrict(pageable, LOG_SORT, Sort.by(Sort.Direction.DESC, &quot;logDate&quot;))));</span>
-<span class="fc" id="L85">		model.addAttribute(&quot;contextTitle&quot;, site.name());</span>
-<span class="fc" id="L86">		return DETAIL_VIEW;</span>
+<span class="fc" id="L82">		model.addAttribute(&quot;tabCounts&quot;, siteService.tabCounts(id));</span>
+<span class="fc bfc" id="L83" title="All 2 branches covered.">		model.addAttribute(&quot;tab&quot;, TABS.contains(tab) ? tab : &quot;overview&quot;);</span>
+<span class="fc" id="L84">		model.addAttribute(&quot;logs&quot;, dailyLogService.listForSite(id,</span>
+<span class="fc" id="L85">				Pages.restrict(pageable, LOG_SORT, Sort.by(Sort.Direction.DESC, &quot;logDate&quot;))));</span>
+<span class="fc" id="L86">		model.addAttribute(&quot;contextTitle&quot;, site.name());</span>
+<span class="fc" id="L87">		return DETAIL_VIEW;</span>
 	}
 
 	@GetMapping(&quot;/new&quot;)
 	public String newForm(Model model) {
-<span class="fc" id="L91">		model.addAttribute(&quot;siteForm&quot;, new SiteForm());</span>
-<span class="fc" id="L92">		return form(model, null);</span>
+<span class="fc" id="L92">		model.addAttribute(&quot;siteForm&quot;, new SiteForm());</span>
+<span class="fc" id="L93">		return form(model, null);</span>
 	}
 
 	@PostMapping
 	public String create(@Validated @ModelAttribute(&quot;siteForm&quot;) SiteForm form, BindingResult result, Model model,
 			RedirectAttributes redirect) {
-<span class="fc bfc" id="L98" title="All 2 branches covered.">		if (!result.hasErrors()) {</span>
+<span class="fc bfc" id="L99" title="All 2 branches covered.">		if (!result.hasErrors()) {</span>
 			try {
-<span class="fc" id="L100">				Long id = siteService.create(form.toCommand());</span>
-<span class="fc" id="L101">				Flash.success(redirect, &quot;site.flash.created&quot;, form.getName());</span>
-<span class="fc" id="L102">				return &quot;redirect:/sites/&quot; + id;</span>
+<span class="fc" id="L101">				Long id = siteService.create(form.toCommand());</span>
+<span class="fc" id="L102">				Flash.success(redirect, &quot;site.flash.created&quot;, form.getName());</span>
+<span class="fc" id="L103">				return &quot;redirect:/sites/&quot; + id;</span>
 			}
-<span class="fc" id="L104">			catch (InvalidFieldException e) {</span>
-<span class="fc" id="L105">				result.rejectValue(e.getField(), e.getMessageKey());</span>
+<span class="fc" id="L105">			catch (InvalidFieldException e) {</span>
+<span class="fc" id="L106">				result.rejectValue(e.getField(), e.getMessageKey());</span>
 			}
 		}
-<span class="fc" id="L108">		return form(model, null);</span>
+<span class="fc" id="L109">		return form(model, null);</span>
 	}
 
 	@GetMapping(&quot;/{id}/edit&quot;)
 	public String editForm(@PathVariable Long id, Model model) {
-<span class="fc" id="L113">		model.addAttribute(&quot;siteForm&quot;, SiteForm.from(siteService.get(id)));</span>
-<span class="fc" id="L114">		return form(model, id);</span>
+<span class="fc" id="L114">		model.addAttribute(&quot;siteForm&quot;, SiteForm.from(siteService.get(id)));</span>
+<span class="fc" id="L115">		return form(model, id);</span>
 	}
 
 	@PostMapping(&quot;/{id}&quot;)
 	public String update(@PathVariable Long id, @Validated @ModelAttribute(&quot;siteForm&quot;) SiteForm form,
 			BindingResult result, Model model, RedirectAttributes redirect) {
-<span class="pc bpc" id="L120" title="1 of 2 branches missed.">		if (!result.hasErrors()) {</span>
+<span class="pc bpc" id="L121" title="1 of 2 branches missed.">		if (!result.hasErrors()) {</span>
 			try {
-<span class="fc" id="L122">				siteService.update(id, form.toCommand());</span>
-<span class="fc" id="L123">				Flash.success(redirect, &quot;site.flash.updated&quot;, form.getName());</span>
-<span class="fc" id="L124">				return &quot;redirect:/sites/&quot; + id;</span>
+<span class="fc" id="L123">				siteService.update(id, form.toCommand());</span>
+<span class="fc" id="L124">				Flash.success(redirect, &quot;site.flash.updated&quot;, form.getName());</span>
+<span class="fc" id="L125">				return &quot;redirect:/sites/&quot; + id;</span>
 			}
-<span class="fc" id="L126">			catch (InvalidFieldException e) {</span>
-<span class="fc" id="L127">				result.rejectValue(e.getField(), e.getMessageKey());</span>
+<span class="fc" id="L127">			catch (InvalidFieldException e) {</span>
+<span class="fc" id="L128">				result.rejectValue(e.getField(), e.getMessageKey());</span>
 			}
 		}
-<span class="fc" id="L130">		return form(model, id);</span>
+<span class="fc" id="L131">		return form(model, id);</span>
 	}
 
 	/** Delete (confirmed in a modal). A site with records stays; the user is told to set an end date. */
 	@PostMapping(&quot;/{id}/delete&quot;)
 	public String delete(@PathVariable Long id, RedirectAttributes redirect) {
 		try {
-<span class="fc" id="L137">			siteService.delete(id);</span>
-<span class="fc" id="L138">			Flash.success(redirect, &quot;site.flash.deleted&quot;);</span>
-<span class="fc" id="L139">			return &quot;redirect:/sites&quot;;</span>
+<span class="fc" id="L138">			siteService.delete(id);</span>
+<span class="fc" id="L139">			Flash.success(redirect, &quot;site.flash.deleted&quot;);</span>
+<span class="fc" id="L140">			return &quot;redirect:/sites&quot;;</span>
 		}
-<span class="fc" id="L141">		catch (DeletionNotAllowedException e) {</span>
-<span class="fc" id="L142">			Flash.error(redirect, e.getMessageKey());</span>
-<span class="fc" id="L143">			return &quot;redirect:/sites/&quot; + id;</span>
+<span class="fc" id="L142">		catch (DeletionNotAllowedException e) {</span>
+<span class="fc" id="L143">			Flash.error(redirect, e.getMessageKey());</span>
+<span class="fc" id="L144">			return &quot;redirect:/sites/&quot; + id;</span>
 		}
 	}
 
 	private String form(Model model, Long siteId) {
-<span class="fc" id="L148">		model.addAttribute(&quot;siteId&quot;, siteId);</span>
-<span class="fc" id="L149">		model.addAttribute(&quot;managers&quot;, siteService.managerOptions());</span>
-<span class="fc" id="L150">		return FORM_VIEW;</span>
+<span class="fc" id="L149">		model.addAttribute(&quot;siteId&quot;, siteId);</span>
+<span class="fc" id="L150">		model.addAttribute(&quot;managers&quot;, siteService.managerOptions());</span>
+<span class="fc" id="L151">		return FORM_VIEW;</span>
 	}
 
 }

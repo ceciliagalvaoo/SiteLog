@@ -11,8 +11,11 @@ import hr.algebra.sitelog.incident.domain.CorrectiveActionStatus;
  *
  * @param assigneeName {@code null} when nobody is assigned (optional relation)
  * @param status       the stored status; the service derives the status shown as of today
+ * @param completionNote  what was done; {@code null} unless DONE
+ * @param completedByName who marked it as done; {@code null} unless DONE (and before V15)
  */
-<span class="fc" id="L15">public record ComplianceActionRow(Long id, String description, Long incidentId, String incidentTitle, Long siteId,</span>
-		String siteCode, String assigneeName, LocalDate dueDate, CorrectiveActionStatus status, Instant completedAt) {
+<span class="fc" id="L17">public record ComplianceActionRow(Long id, String description, Long incidentId, String incidentTitle, Long siteId,</span>
+		String siteCode, String assigneeName, LocalDate dueDate, CorrectiveActionStatus status, Instant completedAt,
+		String completionNote, String completedByName) {
 }
 </pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

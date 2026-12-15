@@ -21,12 +21,16 @@ import io.swagger.v3.oas.annotations.media.Schema;
 		@Schema(description = &quot;As of today: OPEN, DONE, or OVERDUE (also an OPEN action past its due date)&quot;)
 		CorrectiveActionStatus status,
 		@Schema(nullable = true) OffsetDateTime completedAt,
-		@Schema(nullable = true, description = &quot;Done on or before the due date; null unless DONE&quot;) Boolean onTime) {
+		@Schema(nullable = true, description = &quot;Done on or before the due date; null unless DONE&quot;) Boolean onTime,
+		@Schema(nullable = true, description = &quot;What was done; null unless DONE&quot;) String completionNote,
+		@Schema(nullable = true, description = &quot;Who marked it as done; null unless DONE, and for actions completed before completion notes were recorded&quot;)
+		String completedByName) {
 
 	static ComplianceActionResponse of(ComplianceActionItem item) {
-<span class="fc" id="L27">		return new ComplianceActionResponse(item.id(), item.description(), item.incidentId(), item.incidentTitle(),</span>
-<span class="fc" id="L28">				item.siteId(), item.siteCode(), item.assigneeName(), item.dueDate(), item.status(),</span>
-<span class="fc bfc" id="L29" title="All 2 branches covered.">				item.completedAt() == null ? null : item.completedAt().toOffsetDateTime(), item.onTime());</span>
+<span class="fc" id="L30">		return new ComplianceActionResponse(item.id(), item.description(), item.incidentId(), item.incidentTitle(),</span>
+<span class="fc" id="L31">				item.siteId(), item.siteCode(), item.assigneeName(), item.dueDate(), item.status(),</span>
+<span class="fc bfc" id="L32" title="All 2 branches covered.">				item.completedAt() == null ? null : item.completedAt().toOffsetDateTime(), item.onTime(),</span>
+<span class="fc" id="L33">				item.completionNote(), item.completedByName());</span>
 	}
 
 }

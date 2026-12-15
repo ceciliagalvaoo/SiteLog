@@ -10,24 +10,29 @@ import hr.algebra.sitelog.incident.domain.CorrectiveActionStatus;
 /**
  * A corrective action on the incident detail and in its form.
  *
- * @param overdue true when it is OVERDUE, or still OPEN after its due date (before the nightly
- *                job marks it, M4) - the screen shows it as overdue either way
+ * @param overdue         true when it is OVERDUE, or still OPEN after its due date (before the
+ *                        nightly job marks it, M4) - the screen shows it as overdue either way
+ * @param completionNote  what was done; {@code null} unless DONE
+ * @param completedByName who marked it as done; {@code null} unless DONE, and for actions
+ *                        completed before V15 (not recorded then)
  */
-<span class="fc" id="L16">public record CorrectiveActionView(Long id, String description, Long assigneeId, String assigneeName,</span>
-		LocalDate dueDate, CorrectiveActionStatus status, ZonedDateTime completedAt, boolean overdue) {
+<span class="fc" id="L19">public record CorrectiveActionView(Long id, String description, Long assigneeId, String assigneeName,</span>
+		LocalDate dueDate, CorrectiveActionStatus status, ZonedDateTime completedAt, boolean overdue,
+		String completionNote, String completedByName) {
 
 	static CorrectiveActionView of(CorrectiveAction action, LocalDate today, ZoneId zone) {
-<span class="fc bfc" id="L20" title="All 2 branches covered.">		boolean overdue = action.getStatus() == CorrectiveActionStatus.OVERDUE</span>
-<span class="fc bfc" id="L21" title="All 4 branches covered.">				|| (action.getStatus() == CorrectiveActionStatus.OPEN &amp;&amp; action.getDueDate().isBefore(today));</span>
-<span class="fc" id="L22">		return new CorrectiveActionView(action.getId(), action.getDescription(),</span>
-<span class="fc bfc" id="L23" title="All 2 branches covered.">				action.getAssignee() == null ? null : action.getAssignee().getId(),</span>
-<span class="fc bfc" id="L24" title="All 2 branches covered.">				action.getAssignee() == null ? null : action.getAssignee().getFullName(), action.getDueDate(),</span>
-<span class="fc bfc" id="L25" title="All 2 branches covered.">				action.getStatus(), action.getCompletedAt() == null ? null : action.getCompletedAt().atZone(zone),</span>
-				overdue);
+<span class="fc bfc" id="L24" title="All 2 branches covered.">		boolean overdue = action.getStatus() == CorrectiveActionStatus.OVERDUE</span>
+<span class="fc bfc" id="L25" title="All 4 branches covered.">				|| (action.getStatus() == CorrectiveActionStatus.OPEN &amp;&amp; action.getDueDate().isBefore(today));</span>
+<span class="fc" id="L26">		return new CorrectiveActionView(action.getId(), action.getDescription(),</span>
+<span class="fc bfc" id="L27" title="All 2 branches covered.">				action.getAssignee() == null ? null : action.getAssignee().getId(),</span>
+<span class="fc bfc" id="L28" title="All 2 branches covered.">				action.getAssignee() == null ? null : action.getAssignee().getFullName(), action.getDueDate(),</span>
+<span class="fc bfc" id="L29" title="All 2 branches covered.">				action.getStatus(), action.getCompletedAt() == null ? null : action.getCompletedAt().atZone(zone),</span>
+<span class="fc" id="L30">				overdue, action.getCompletionNote(),</span>
+<span class="fc bfc" id="L31" title="All 2 branches covered.">				action.getCompletedBy() == null ? null : action.getCompletedBy().getFullName());</span>
 	}
 
 	public boolean done() {
-<span class="fc bfc" id="L30" title="All 2 branches covered.">		return status == CorrectiveActionStatus.DONE;</span>
+<span class="fc bfc" id="L35" title="All 2 branches covered.">		return status == CorrectiveActionStatus.DONE;</span>
 	}
 
 }

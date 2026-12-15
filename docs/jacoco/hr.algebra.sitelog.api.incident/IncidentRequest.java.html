@@ -3,6 +3,7 @@
 import java.time.OffsetDateTime;
 import java.util.List;
 
+import hr.algebra.sitelog.api.docs.ApiDocs;
 import hr.algebra.sitelog.incident.domain.IncidentCategory;
 import hr.algebra.sitelog.incident.domain.Severity;
 import hr.algebra.sitelog.incident.service.IncidentCommand;
@@ -21,7 +22,7 @@ import jakarta.validation.constraints.Size;
  * {@code errors}, not a 400.
  */
 @Schema(description = &quot;Incident to report on a site&quot;)
-<span class="fc" id="L24">public record IncidentRequest(</span>
+<span class="fc" id="L25">public record IncidentRequest(</span>
 		@NotNull(message = &quot;{validation.incident.occurredAt.required}&quot;)
 		@Schema(description = &quot;When it happened, with its UTC offset; not in the future&quot;, example = &quot;2026-11-24T09:30:00+01:00&quot;)
 		OffsetDateTime occurredAt,
@@ -36,7 +37,7 @@ import jakarta.validation.constraints.Size;
 		String description,
 
 		@NotNull(message = &quot;{validation.incident.severity.required}&quot;)
-		@Schema(description = &quot;HIGH and CRITICAL need the four extra fields and a safety supervisor sign-off&quot;, example = &quot;HIGH&quot;)
+		@Schema(description = ApiDocs.SEVERITY_GUIDE, example = &quot;HIGH&quot;)
 		Severity severity,
 
 		@NotNull(message = &quot;{validation.incident.category.required}&quot;)
@@ -65,7 +66,7 @@ import jakarta.validation.constraints.Size;
 		Boolean authorityNotified) {
 
 	IncidentCommand toCommand() {
-<span class="fc" id="L68">		return IncidentRequests.command(occurredAt, title, description, severity, category, dailyLogId,</span>
+<span class="fc" id="L69">		return IncidentRequests.command(occurredAt, title, description, severity, category, dailyLogId,</span>
 				affectedCrewIds, rootCause, witnesses, medicalTreatment, authorityNotified);
 	}
 

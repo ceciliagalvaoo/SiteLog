@@ -20,21 +20,23 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 /**
- * The supervisor's review panel: one form, two submit buttons.
+ * The draft form - the same fields for the site manager (MANAGER_REVIEW) and for the supervisor
+ * (sent draft), several submit buttons:
  * &lt;ul&gt;
- * &lt;li&gt;&lt;b&gt;Save draft&lt;/b&gt; ({@code POST /assisted-reporting/drafts/{id}}) - only the four draft
- * fields are used; none is required (default group: sizes only).&lt;/li&gt;
- * &lt;li&gt;&lt;b&gt;Sign and create incident&lt;/b&gt; ({@code .../accept}) - also the {@link Accept} group
- * (what an incident cannot exist without) and, for HIGH / CRITICAL, the {@link HighSeverity}
- * group of the incident form (AR2), in the same {@code BindingResult}, so every missing field
- * shows at once.&lt;/li&gt;
+ * &lt;li&gt;&lt;b&gt;Save draft&lt;/b&gt; ({@code POST /assisted-reporting/drafts/{id}}, both) - every field is
+ * stored; none is required (default group: sizes only).&lt;/li&gt;
+ * &lt;li&gt;&lt;b&gt;Send to supervisor&lt;/b&gt; ({@code .../submit}, manager) and &lt;b&gt;Sign and create incident&lt;/b&gt;
+ * ({@code .../accept}, supervisor) - also the {@link Accept} group (what an incident cannot exist
+ * without) and, for HIGH / CRITICAL, the {@link HighSeverity} group of the incident form (AR2), in
+ * the same {@code BindingResult}, so every missing field shows at once. Sending and signing use
+ * the same rules: the supervisor receives a draft she can sign as it is.&lt;/li&gt;
  * &lt;/ul&gt;
  * Field names = {@code IncidentDraftAcceptance} / {@code IncidentCommand} names, so a service
  * {@code InvalidFieldException} or {@code MissingSeverityFieldsException} lands on the field.
  */
-<span class="fc" id="L35">public class DraftReviewForm {</span>
+<span class="fc" id="L37">public class DraftReviewForm {</span>
 
-	/** Validation group of the fields required to sign the draft. */
+	/** Validation group of the fields required to send the draft to the supervisor and to sign it. */
 	public interface Accept {
 	}
 
@@ -46,7 +48,7 @@ import jakarta.validation.constraints.Size;
 	@NotNull(groups = Accept.class, message = &quot;{validation.incident.category.required}&quot;)
 	private IncidentCategory category;
 
-<span class="fc" id="L49">	private List&lt;Long&gt; affectedCrewIds = new ArrayList&lt;&gt;();</span>
+<span class="fc" id="L51">	private List&lt;Long&gt; affectedCrewIds = new ArrayList&lt;&gt;();</span>
 
 	@NotBlank(groups = Accept.class, message = &quot;{validation.aiDraft.immediateAction.required}&quot;)
 	@Size(max = 2000, message = &quot;{validation.size.max}&quot;)
@@ -82,148 +84,164 @@ import jakarta.validation.constraints.Size;
 	private Boolean authorityNotified;
 
 	/**
-	 * The form as the supervisor first sees it: the proposal, and incident fields pre-filled from
-	 * the note (title = its beginning, description = the note, then the immediate action;
-	 * occurred = when the note was written). The supervisor checks and corrects every value
-	 * before signing.
+	 * The form as it is first shown: the draft's current values - the AI's proposal as corrected
+	 * by the site manager - and its incident fields. While nobody has filled in the incident fields
+	 * yet (a new draft, or a draft from before V14) they are suggested from the note: title = its
+	 * beginning, description = the note then the immediate action, occurred = when the note was
+	 * written. The person checks and corrects every value before sending or signing.
 	 * @param immediateActionLine localized &quot;Immediate action: ...&quot; line, or null when there is none
 	 */
 	public static DraftReviewForm from(IncidentDraftView draft, String immediateActionLine) {
-<span class="fc" id="L92">		DraftReviewForm form = new DraftReviewForm();</span>
-<span class="fc" id="L93">		form.severity = draft.severity();</span>
-<span class="fc" id="L94">		form.category = draft.category();</span>
-<span class="fc" id="L95">		form.affectedCrewIds = new ArrayList&lt;&gt;(draft.affectedCrews().stream().map(CrewOption::id).toList());</span>
-<span class="fc" id="L96">		form.immediateAction = draft.immediateAction();</span>
-<span class="fc" id="L97">		form.title = titleFrom(draft.shiftNote());</span>
-<span class="fc" id="L98">		form.occurredAt = draft.createdAt().toLocalDateTime().truncatedTo(ChronoUnit.MINUTES);</span>
-<span class="fc bfc" id="L99" title="All 2 branches covered.">		form.description = immediateActionLine == null ? draft.shiftNote()</span>
-<span class="fc" id="L100">				: draft.shiftNote() + &quot;\n\n&quot; + immediateActionLine;</span>
-<span class="fc" id="L101">		return form;</span>
+<span class="fc" id="L95">		DraftReviewForm form = new DraftReviewForm();</span>
+<span class="fc" id="L96">		IncidentDraftView.Details details = draft.details();</span>
+<span class="fc" id="L97">		form.severity = draft.severity();</span>
+<span class="fc" id="L98">		form.category = draft.category();</span>
+<span class="fc" id="L99">		form.affectedCrewIds = new ArrayList&lt;&gt;(draft.affectedCrews().stream().map(CrewOption::id).toList());</span>
+<span class="fc" id="L100">		form.immediateAction = draft.immediateAction();</span>
+<span class="fc bfc" id="L101" title="All 2 branches covered.">		form.title = details.title() != null ? details.title() : titleFrom(draft.shiftNote());</span>
+<span class="pc bpc" id="L102" title="1 of 2 branches missed.">		form.occurredAt = (details.occurredAt() != null ? details.occurredAt() : draft.createdAt()).toLocalDateTime()</span>
+<span class="fc" id="L103">			.truncatedTo(ChronoUnit.MINUTES);</span>
+<span class="pc bpc" id="L104" title="1 of 2 branches missed.">		if (details.description() != null) {</span>
+<span class="nc" id="L105">			form.description = details.description();</span>
+		}
+		else {
+<span class="fc bfc" id="L108" title="All 2 branches covered.">			form.description = immediateActionLine == null ? draft.shiftNote()</span>
+<span class="fc" id="L109">					: draft.shiftNote() + &quot;\n\n&quot; + immediateActionLine;</span>
+		}
+<span class="fc" id="L111">		form.dailyLogId = details.dailyLogId();</span>
+<span class="fc" id="L112">		form.rootCause = details.rootCause();</span>
+<span class="fc" id="L113">		form.witnesses = details.witnesses();</span>
+<span class="fc" id="L114">		form.medicalTreatment = details.medicalTreatment();</span>
+<span class="fc" id="L115">		form.authorityNotified = details.authorityNotified();</span>
+<span class="fc" id="L116">		return form;</span>
 	}
 
 	/** First sentence (or line) of the note, at most 120 characters. */
 	static String titleFrom(String note) {
-<span class="fc" id="L106">		String flat = note.strip().replaceAll(&quot;\\s+&quot;, &quot; &quot;);</span>
-<span class="fc" id="L107">		int end = flat.length();</span>
-<span class="fc bfc" id="L108" title="All 2 branches covered.">		for (String stop : new String[] { &quot;. &quot;, &quot;! &quot;, &quot;? &quot; }) {</span>
-<span class="fc" id="L109">			int at = flat.indexOf(stop);</span>
-<span class="pc bpc" id="L110" title="1 of 4 branches missed.">			if (at &gt; 0 &amp;&amp; at &lt; end) {</span>
-<span class="fc" id="L111">				end = at;</span>
+<span class="fc" id="L121">		String flat = note.strip().replaceAll(&quot;\\s+&quot;, &quot; &quot;);</span>
+<span class="fc" id="L122">		int end = flat.length();</span>
+<span class="fc bfc" id="L123" title="All 2 branches covered.">		for (String stop : new String[] { &quot;. &quot;, &quot;! &quot;, &quot;? &quot; }) {</span>
+<span class="fc" id="L124">			int at = flat.indexOf(stop);</span>
+<span class="pc bpc" id="L125" title="1 of 4 branches missed.">			if (at &gt; 0 &amp;&amp; at &lt; end) {</span>
+<span class="fc" id="L126">				end = at;</span>
 			}
 		}
-<span class="fc" id="L114">		String sentence = flat.substring(0, end).replaceAll(&quot;[.!?]+$&quot;, &quot;&quot;);</span>
-<span class="pc bpc" id="L115" title="1 of 2 branches missed.">		return sentence.length() &lt;= TITLE_EXCERPT ? sentence : sentence.substring(0, TITLE_EXCERPT - 1).strip() + &quot;…&quot;;</span>
+<span class="fc" id="L129">		String sentence = flat.substring(0, end).replaceAll(&quot;[.!?]+$&quot;, &quot;&quot;);</span>
+<span class="pc bpc" id="L130" title="1 of 2 branches missed.">		return sentence.length() &lt;= TITLE_EXCERPT ? sentence : sentence.substring(0, TITLE_EXCERPT - 1).strip() + &quot;…&quot;;</span>
 	}
 
 	public boolean requiresExtendedFields() {
-<span class="fc bfc" id="L119" title="All 4 branches covered.">		return severity != null &amp;&amp; severity.requiresExtendedFields();</span>
+<span class="fc bfc" id="L134" title="All 4 branches covered.">		return severity != null &amp;&amp; severity.requiresExtendedFields();</span>
 	}
 
-	public IncidentDraftEdit toEdit() {
-<span class="fc" id="L123">		return new IncidentDraftEdit(severity, category, affectedCrewIds, immediateAction);</span>
+	/** Every field, for &quot;Save draft&quot; and &quot;Send to supervisor&quot;. */
+	public IncidentDraftEdit toEdit(ZoneId zone) {
+<span class="fc" id="L139">		return new IncidentDraftEdit(severity, category, affectedCrewIds, immediateAction, title, description,</span>
+<span class="fc bfc" id="L140" title="All 2 branches covered.">				occurredAt == null ? null : occurredAt.atZone(zone).toInstant(), dailyLogId, rootCause, witnesses,</span>
+				medicalTreatment, authorityNotified);
 	}
 
 	public IncidentDraftAcceptance toAcceptance(ZoneId zone) {
-<span class="fc" id="L127">		return new IncidentDraftAcceptance(severity, category, affectedCrewIds, immediateAction, title, description,</span>
-<span class="pc bpc" id="L128" title="1 of 2 branches missed.">				occurredAt == null ? null : occurredAt.atZone(zone).toInstant(), dailyLogId, rootCause, witnesses,</span>
+<span class="fc" id="L145">		return new IncidentDraftAcceptance(severity, category, affectedCrewIds, immediateAction, title, description,</span>
+<span class="pc bpc" id="L146" title="1 of 2 branches missed.">				occurredAt == null ? null : occurredAt.atZone(zone).toInstant(), dailyLogId, rootCause, witnesses,</span>
 				medicalTreatment, authorityNotified);
 	}
 
 	public Severity getSeverity() {
-<span class="fc" id="L133">		return severity;</span>
+<span class="fc" id="L151">		return severity;</span>
 	}
 
 	public void setSeverity(Severity severity) {
-<span class="fc" id="L137">		this.severity = severity;</span>
-<span class="fc" id="L138">	}</span>
+<span class="fc" id="L155">		this.severity = severity;</span>
+<span class="fc" id="L156">	}</span>
 
 	public IncidentCategory getCategory() {
-<span class="fc" id="L141">		return category;</span>
+<span class="fc" id="L159">		return category;</span>
 	}
 
 	public void setCategory(IncidentCategory category) {
-<span class="fc" id="L145">		this.category = category;</span>
-<span class="fc" id="L146">	}</span>
+<span class="fc" id="L163">		this.category = category;</span>
+<span class="fc" id="L164">	}</span>
 
 	public List&lt;Long&gt; getAffectedCrewIds() {
-<span class="fc" id="L149">		return affectedCrewIds;</span>
+<span class="fc" id="L167">		return affectedCrewIds;</span>
 	}
 
 	public void setAffectedCrewIds(List&lt;Long&gt; affectedCrewIds) {
-<span class="pc bpc" id="L153" title="1 of 2 branches missed.">		this.affectedCrewIds = affectedCrewIds == null ? new ArrayList&lt;&gt;() : affectedCrewIds;</span>
-<span class="fc" id="L154">	}</span>
+<span class="pc bpc" id="L171" title="1 of 2 branches missed.">		this.affectedCrewIds = affectedCrewIds == null ? new ArrayList&lt;&gt;() : affectedCrewIds;</span>
+<span class="fc" id="L172">	}</span>
 
 	public String getImmediateAction() {
-<span class="fc" id="L157">		return immediateAction;</span>
+<span class="fc" id="L175">		return immediateAction;</span>
 	}
 
 	public void setImmediateAction(String immediateAction) {
-<span class="fc" id="L161">		this.immediateAction = immediateAction;</span>
-<span class="fc" id="L162">	}</span>
+<span class="fc" id="L179">		this.immediateAction = immediateAction;</span>
+<span class="fc" id="L180">	}</span>
 
 	public String getTitle() {
-<span class="fc" id="L165">		return title;</span>
+<span class="fc" id="L183">		return title;</span>
 	}
 
 	public void setTitle(String title) {
-<span class="fc" id="L169">		this.title = title;</span>
-<span class="fc" id="L170">	}</span>
+<span class="fc" id="L187">		this.title = title;</span>
+<span class="fc" id="L188">	}</span>
 
 	public LocalDateTime getOccurredAt() {
-<span class="fc" id="L173">		return occurredAt;</span>
+<span class="fc" id="L191">		return occurredAt;</span>
 	}
 
 	public void setOccurredAt(LocalDateTime occurredAt) {
-<span class="fc" id="L177">		this.occurredAt = occurredAt;</span>
-<span class="fc" id="L178">	}</span>
+<span class="fc" id="L195">		this.occurredAt = occurredAt;</span>
+<span class="fc" id="L196">	}</span>
 
 	public String getDescription() {
-<span class="fc" id="L181">		return description;</span>
+<span class="fc" id="L199">		return description;</span>
 	}
 
 	public void setDescription(String description) {
-<span class="fc" id="L185">		this.description = description;</span>
-<span class="fc" id="L186">	}</span>
+<span class="fc" id="L203">		this.description = description;</span>
+<span class="fc" id="L204">	}</span>
 
 	public Long getDailyLogId() {
-<span class="fc" id="L189">		return dailyLogId;</span>
+<span class="fc" id="L207">		return dailyLogId;</span>
 	}
 
 	public void setDailyLogId(Long dailyLogId) {
-<span class="nc" id="L193">		this.dailyLogId = dailyLogId;</span>
-<span class="nc" id="L194">	}</span>
+<span class="nc" id="L211">		this.dailyLogId = dailyLogId;</span>
+<span class="nc" id="L212">	}</span>
 
 	public String getRootCause() {
-<span class="fc" id="L197">		return rootCause;</span>
+<span class="fc" id="L215">		return rootCause;</span>
 	}
 
 	public void setRootCause(String rootCause) {
-<span class="nc" id="L201">		this.rootCause = rootCause;</span>
-<span class="nc" id="L202">	}</span>
+<span class="nc" id="L219">		this.rootCause = rootCause;</span>
+<span class="nc" id="L220">	}</span>
 
 	public String getWitnesses() {
-<span class="fc" id="L205">		return witnesses;</span>
+<span class="fc" id="L223">		return witnesses;</span>
 	}
 
 	public void setWitnesses(String witnesses) {
-<span class="nc" id="L209">		this.witnesses = witnesses;</span>
-<span class="nc" id="L210">	}</span>
+<span class="nc" id="L227">		this.witnesses = witnesses;</span>
+<span class="nc" id="L228">	}</span>
 
 	public String getMedicalTreatment() {
-<span class="fc" id="L213">		return medicalTreatment;</span>
+<span class="fc" id="L231">		return medicalTreatment;</span>
 	}
 
 	public void setMedicalTreatment(String medicalTreatment) {
-<span class="nc" id="L217">		this.medicalTreatment = medicalTreatment;</span>
-<span class="nc" id="L218">	}</span>
+<span class="nc" id="L235">		this.medicalTreatment = medicalTreatment;</span>
+<span class="nc" id="L236">	}</span>
 
 	public Boolean getAuthorityNotified() {
-<span class="fc" id="L221">		return authorityNotified;</span>
+<span class="fc" id="L239">		return authorityNotified;</span>
 	}
 
 	public void setAuthorityNotified(Boolean authorityNotified) {
-<span class="nc" id="L225">		this.authorityNotified = authorityNotified;</span>
-<span class="nc" id="L226">	}</span>
+<span class="nc" id="L243">		this.authorityNotified = authorityNotified;</span>
+<span class="nc" id="L244">	}</span>
 
 }
 </pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>

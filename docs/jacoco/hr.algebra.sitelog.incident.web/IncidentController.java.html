@@ -92,124 +92,134 @@ public class IncidentController {
 			Model model) {
 <span class="fc" id="L93">		SiteListItem site = siteService.getSummary(siteId);</span>
 <span class="fc" id="L94">		model.addAttribute(&quot;site&quot;, site);</span>
-<span class="fc" id="L95">		model.addAttribute(&quot;contextTitle&quot;, site.name());</span>
-<span class="fc" id="L96">		return list(siteId, status, severity, pageable, model);</span>
+<span class="fc" id="L95">		model.addAttribute(&quot;tabCounts&quot;, siteService.tabCounts(siteId));</span>
+<span class="fc" id="L96">		model.addAttribute(&quot;contextTitle&quot;, site.name());</span>
+<span class="fc" id="L97">		return list(siteId, status, severity, pageable, model);</span>
 	}
 
 	private String list(Long siteId, IncidentStatus status, Severity severity, Pageable pageable, Model model) {
-<span class="fc" id="L100">		model.addAttribute(&quot;page&quot;, incidentService.list(new IncidentFilter(siteId, status, severity),</span>
-<span class="fc" id="L101">				Pages.restrict(pageable, SORTABLE, DEFAULT_SORT)));</span>
-<span class="fc" id="L102">		model.addAttribute(&quot;status&quot;, status);</span>
-<span class="fc" id="L103">		model.addAttribute(&quot;severity&quot;, severity);</span>
-<span class="fc" id="L104">		model.addAttribute(&quot;statuses&quot;, IncidentStatus.values());</span>
-<span class="fc" id="L105">		model.addAttribute(&quot;severities&quot;, Severity.values());</span>
-<span class="fc bfc" id="L106" title="All 2 branches covered.">		model.addAttribute(&quot;listUrl&quot;, siteId == null ? &quot;/incidents&quot; : &quot;/sites/&quot; + siteId + &quot;/incidents&quot;);</span>
-<span class="fc" id="L107">		return LIST_VIEW;</span>
+<span class="fc" id="L101">		model.addAttribute(&quot;page&quot;, incidentService.list(new IncidentFilter(siteId, status, severity),</span>
+<span class="fc" id="L102">				Pages.restrict(pageable, SORTABLE, DEFAULT_SORT)));</span>
+<span class="fc" id="L103">		model.addAttribute(&quot;status&quot;, status);</span>
+<span class="fc" id="L104">		model.addAttribute(&quot;severity&quot;, severity);</span>
+<span class="fc" id="L105">		model.addAttribute(&quot;statuses&quot;, IncidentStatus.values());</span>
+<span class="fc" id="L106">		model.addAttribute(&quot;severities&quot;, Severity.values());</span>
+<span class="fc bfc" id="L107" title="All 2 branches covered.">		model.addAttribute(&quot;listUrl&quot;, siteId == null ? &quot;/incidents&quot; : &quot;/sites/&quot; + siteId + &quot;/incidents&quot;);</span>
+<span class="fc" id="L108">		return LIST_VIEW;</span>
 	}
 
 	// ------------------------------------------------------------------ report (create)
 
 	@GetMapping(&quot;/sites/{siteId}/incidents/new&quot;)
 	public String newForm(@PathVariable Long siteId, Model model) {
-<span class="fc" id="L114">		List&lt;DailyLogOption&gt; logs = incidentService.dailyLogOptionsForReport(siteId);</span>
-<span class="fc" id="L115">		model.addAttribute(FORM, IncidentForm.blank(clock));</span>
-<span class="fc" id="L116">		return form(model, siteService.getSummary(siteId), logs, null);</span>
+<span class="fc" id="L115">		List&lt;DailyLogOption&gt; logs = incidentService.dailyLogOptionsForReport(siteId);</span>
+<span class="fc" id="L116">		model.addAttribute(FORM, IncidentForm.blank(clock));</span>
+<span class="fc" id="L117">		return form(model, siteService.getSummary(siteId), logs, null);</span>
 	}
 
 	@PostMapping(&quot;/sites/{siteId}/incidents&quot;)
 	public String create(@PathVariable Long siteId, @ModelAttribute(FORM) IncidentForm form, BindingResult result,
 			Model model, RedirectAttributes redirect) {
 		// protected read first: a refused caller gets 403 before any validation detail
-<span class="fc" id="L123">		List&lt;DailyLogOption&gt; logs = incidentService.dailyLogOptionsForReport(siteId);</span>
-<span class="fc" id="L124">		validate(form, result);</span>
-<span class="fc bfc" id="L125" title="All 2 branches covered.">		if (!result.hasErrors()) {</span>
+<span class="fc" id="L124">		List&lt;DailyLogOption&gt; logs = incidentService.dailyLogOptionsForReport(siteId);</span>
+<span class="fc" id="L125">		validate(form, result);</span>
+<span class="fc bfc" id="L126" title="All 2 branches covered.">		if (!result.hasErrors()) {</span>
 			try {
-<span class="fc" id="L127">				Long id = incidentService.report(siteId, form.toCommand(clock.getZone()));</span>
-<span class="fc bfc" id="L128" title="All 2 branches covered.">				Flash.success(redirect, form.requiresExtendedFields() ? &quot;incident.flash.reported.high&quot;</span>
-<span class="fc" id="L129">						: &quot;incident.flash.reported&quot;, form.getTitle());</span>
-<span class="fc" id="L130">				return &quot;redirect:/incidents/&quot; + id;</span>
+<span class="fc" id="L128">				Long id = incidentService.report(siteId, form.toCommand(clock.getZone()));</span>
+<span class="fc bfc" id="L129" title="All 2 branches covered.">				Flash.success(redirect, form.requiresExtendedFields() ? &quot;incident.flash.reported.high&quot;</span>
+<span class="fc" id="L130">						: &quot;incident.flash.reported&quot;, form.getTitle());</span>
+<span class="fc" id="L131">				return &quot;redirect:/incidents/&quot; + id;</span>
 			}
-<span class="fc" id="L132">			catch (InvalidFieldException e) {</span>
-<span class="fc" id="L133">				result.rejectValue(e.getField(), e.getMessageKey());</span>
+<span class="fc" id="L133">			catch (InvalidFieldException e) {</span>
+<span class="fc" id="L134">				result.rejectValue(e.getField(), e.getMessageKey());</span>
 			}
-<span class="fc" id="L135">			catch (MissingSeverityFieldsException e) {</span>
-<span class="fc" id="L136">				rejectMissing(result, e);</span>
-<span class="fc" id="L137">			}</span>
+<span class="fc" id="L136">			catch (MissingSeverityFieldsException e) {</span>
+<span class="fc" id="L137">				rejectMissing(result, e);</span>
+<span class="fc" id="L138">			}</span>
 		}
-<span class="fc" id="L139">		return form(model, siteService.getSummary(siteId), logs, null);</span>
+<span class="fc" id="L140">		return form(model, siteService.getSummary(siteId), logs, null);</span>
 	}
 
 	// ------------------------------------------------------------------ detail and edit
 
 	@GetMapping(&quot;/incidents/{id}&quot;)
 	public String detail(@PathVariable Long id, Model model) {
-<span class="fc" id="L146">		IncidentDetails incident = incidentService.getDetail(id);</span>
-<span class="fc" id="L147">		model.addAttribute(&quot;incident&quot;, incident);</span>
-<span class="fc" id="L148">		model.addAttribute(&quot;contextTitle&quot;, incident.siteName());</span>
-<span class="fc" id="L149">		return DETAIL_VIEW;</span>
+<span class="fc" id="L147">		return detail(model, incidentService, id);</span>
+	}
+
+	/**
+	 * The incident detail page. Also used by {@code CorrectiveActionController} to show the page
+	 * again with the &quot;Mark as done&quot; modal open when its completion note is invalid (no redirect,
+	 * so the field error and the typed text stay; {@code doneActionId} says which modal).
+	 */
+	static String detail(Model model, IncidentService incidentService, Long id) {
+<span class="fc" id="L156">		IncidentDetails incident = incidentService.getDetail(id);</span>
+<span class="fc" id="L157">		model.addAttribute(&quot;incident&quot;, incident);</span>
+<span class="fc" id="L158">		model.addAttribute(&quot;contextTitle&quot;, incident.siteName());</span>
+<span class="fc" id="L159">		return DETAIL_VIEW;</span>
 	}
 
 	@GetMapping(&quot;/incidents/{id}/edit&quot;)
 	public String editForm(@PathVariable Long id, Model model) {
-<span class="fc" id="L154">		IncidentDetails incident = incidentService.getForEdit(id);</span>
-<span class="fc" id="L155">		model.addAttribute(FORM, IncidentForm.from(incident));</span>
-<span class="fc" id="L156">		return editForm(model, incident);</span>
+<span class="fc" id="L164">		IncidentDetails incident = incidentService.getForEdit(id);</span>
+<span class="fc" id="L165">		model.addAttribute(FORM, IncidentForm.from(incident));</span>
+<span class="fc" id="L166">		return editForm(model, incident);</span>
 	}
 
 	@PostMapping(&quot;/incidents/{id}&quot;)
 	public String update(@PathVariable Long id, @ModelAttribute(FORM) IncidentForm form, BindingResult result,
 			Model model, RedirectAttributes redirect) {
-<span class="fc" id="L162">		IncidentDetails incident = incidentService.getForEdit(id);</span>
-<span class="fc" id="L163">		validate(form, result);</span>
-<span class="pc bpc" id="L164" title="1 of 2 branches missed.">		if (!result.hasErrors()) {</span>
+<span class="fc" id="L172">		IncidentDetails incident = incidentService.getForEdit(id);</span>
+<span class="fc" id="L173">		validate(form, result);</span>
+<span class="pc bpc" id="L174" title="1 of 2 branches missed.">		if (!result.hasErrors()) {</span>
 			try {
-<span class="fc" id="L166">				incidentService.update(id, form.getVersion(), form.toCommand(clock.getZone()));</span>
-<span class="fc" id="L167">				Flash.success(redirect, &quot;incident.flash.updated&quot;, form.getTitle());</span>
-<span class="fc" id="L168">				return &quot;redirect:/incidents/&quot; + id;</span>
+<span class="fc" id="L176">				incidentService.update(id, form.getVersion(), form.toCommand(clock.getZone()));</span>
+<span class="fc" id="L177">				Flash.success(redirect, &quot;incident.flash.updated&quot;, form.getTitle());</span>
+<span class="fc" id="L178">				return &quot;redirect:/incidents/&quot; + id;</span>
 			}
-<span class="fc" id="L170">			catch (InvalidFieldException e) {</span>
-<span class="fc" id="L171">				result.rejectValue(e.getField(), e.getMessageKey());</span>
+<span class="fc" id="L180">			catch (InvalidFieldException e) {</span>
+<span class="fc" id="L181">				result.rejectValue(e.getField(), e.getMessageKey());</span>
 			}
-<span class="nc" id="L173">			catch (MissingSeverityFieldsException e) {</span>
-<span class="nc" id="L174">				rejectMissing(result, e);</span>
-<span class="fc" id="L175">			}</span>
+<span class="nc" id="L183">			catch (MissingSeverityFieldsException e) {</span>
+<span class="nc" id="L184">				rejectMissing(result, e);</span>
+<span class="fc" id="L185">			}</span>
 		}
-<span class="fc" id="L177">		return editForm(model, incident);</span>
+<span class="fc" id="L187">		return editForm(model, incident);</span>
 	}
 
 	// ------------------------------------------------------------------ workflow (version = the one on the page)
 
 	@PostMapping(&quot;/incidents/{id}/start-review&quot;)
 	public String startReview(@PathVariable Long id, @RequestParam Long version, RedirectAttributes redirect) {
-<span class="fc" id="L184">		incidentService.startReview(id, version);</span>
-<span class="fc" id="L185">		Flash.success(redirect, &quot;incident.flash.reviewStarted&quot;);</span>
-<span class="fc" id="L186">		return &quot;redirect:/incidents/&quot; + id;</span>
+<span class="fc" id="L194">		incidentService.startReview(id, version);</span>
+<span class="fc" id="L195">		Flash.success(redirect, &quot;incident.flash.reviewStarted&quot;);</span>
+<span class="fc" id="L196">		return &quot;redirect:/incidents/&quot; + id;</span>
 	}
 
 	@PostMapping(&quot;/incidents/{id}/sign-off&quot;)
 	public String signOff(@PathVariable Long id, @RequestParam Long version, RedirectAttributes redirect) {
-<span class="fc" id="L191">		incidentService.signOff(id, version);</span>
-<span class="fc" id="L192">		Flash.success(redirect, &quot;incident.flash.signedOff&quot;);</span>
-<span class="fc" id="L193">		return &quot;redirect:/incidents/&quot; + id;</span>
+<span class="fc" id="L201">		incidentService.signOff(id, version);</span>
+<span class="fc" id="L202">		Flash.success(redirect, &quot;incident.flash.signedOff&quot;);</span>
+<span class="fc" id="L203">		return &quot;redirect:/incidents/&quot; + id;</span>
 	}
 
 	@PostMapping(&quot;/incidents/{id}/close&quot;)
 	public String close(@PathVariable Long id, @RequestParam Long version, RedirectAttributes redirect) {
-<span class="fc" id="L198">		incidentService.close(id, version);</span>
-<span class="fc" id="L199">		Flash.success(redirect, &quot;incident.flash.closed&quot;);</span>
-<span class="fc" id="L200">		return &quot;redirect:/incidents/&quot; + id;</span>
+<span class="fc" id="L208">		incidentService.close(id, version);</span>
+<span class="fc" id="L209">		Flash.success(redirect, &quot;incident.flash.closed&quot;);</span>
+<span class="fc" id="L210">		return &quot;redirect:/incidents/&quot; + id;</span>
 	}
 
 	@PostMapping(&quot;/incidents/{id}/delete&quot;)
 	public String delete(@PathVariable Long id, @RequestParam Long version, RedirectAttributes redirect) {
 		try {
-<span class="fc" id="L206">			Long siteId = incidentService.delete(id, version);</span>
-<span class="fc" id="L207">			Flash.success(redirect, &quot;incident.flash.deleted&quot;);</span>
-<span class="fc" id="L208">			return &quot;redirect:/sites/&quot; + siteId + &quot;/incidents&quot;;</span>
+<span class="fc" id="L216">			Long siteId = incidentService.delete(id, version);</span>
+<span class="fc" id="L217">			Flash.success(redirect, &quot;incident.flash.deleted&quot;);</span>
+<span class="fc" id="L218">			return &quot;redirect:/sites/&quot; + siteId + &quot;/incidents&quot;;</span>
 		}
-<span class="fc" id="L210">		catch (DeletionNotAllowedException e) {</span>
-<span class="fc" id="L211">			Flash.error(redirect, e.getMessageKey());</span>
-<span class="fc" id="L212">			return &quot;redirect:/incidents/&quot; + id;</span>
+<span class="fc" id="L220">		catch (DeletionNotAllowedException e) {</span>
+<span class="fc" id="L221">			Flash.error(redirect, e.getMessageKey());</span>
+<span class="fc" id="L222">			return &quot;redirect:/incidents/&quot; + id;</span>
 		}
 	}
 
@@ -217,34 +227,34 @@ public class IncidentController {
 
 	/** Default constraints always, the {@link HighSeverity} group only for HIGH / CRITICAL. */
 	private void validate(IncidentForm form, BindingResult result) {
-<span class="fc" id="L220">		validator.validate(form, result);</span>
-<span class="fc bfc" id="L221" title="All 2 branches covered.">		if (form.requiresExtendedFields()) {</span>
-<span class="fc" id="L222">			validator.validate(form, result, HighSeverity.class);</span>
+<span class="fc" id="L230">		validator.validate(form, result);</span>
+<span class="fc bfc" id="L231" title="All 2 branches covered.">		if (form.requiresExtendedFields()) {</span>
+<span class="fc" id="L232">			validator.validate(form, result, HighSeverity.class);</span>
 		}
-<span class="fc" id="L224">	}</span>
+<span class="fc" id="L234">	}</span>
 
 	/** The service's AR2 check, shown on the same fields as the form validation would. */
 	private static void rejectMissing(BindingResult result, MissingSeverityFieldsException e) {
-<span class="fc" id="L228">		e.getFields().forEach(field -&gt; result.rejectValue(field, &quot;validation.incident.&quot; + field + &quot;.required&quot;));</span>
-<span class="fc" id="L229">	}</span>
+<span class="fc" id="L238">		e.getFields().forEach(field -&gt; result.rejectValue(field, &quot;validation.incident.&quot; + field + &quot;.required&quot;));</span>
+<span class="fc" id="L239">	}</span>
 
 	private String editForm(Model model, IncidentDetails incident) {
-<span class="fc" id="L232">		model.addAttribute(&quot;incident&quot;, incident);</span>
-<span class="fc" id="L233">		return form(model, siteService.getSummary(incident.siteId()), incidentService.dailyLogOptions(incident.siteId()),</span>
-<span class="fc" id="L234">				incident.id());</span>
+<span class="fc" id="L242">		model.addAttribute(&quot;incident&quot;, incident);</span>
+<span class="fc" id="L243">		return form(model, siteService.getSummary(incident.siteId()), incidentService.dailyLogOptions(incident.siteId()),</span>
+<span class="fc" id="L244">				incident.id());</span>
 	}
 
 	private String form(Model model, SiteListItem site, List&lt;DailyLogOption&gt; logs, Long incidentId) {
-<span class="fc" id="L238">		IncidentForm form = (IncidentForm) model.getAttribute(FORM);</span>
-<span class="fc" id="L239">		model.addAttribute(&quot;site&quot;, site);</span>
-<span class="fc" id="L240">		model.addAttribute(&quot;incidentId&quot;, incidentId);</span>
-<span class="fc bfc" id="L241" title="All 2 branches covered.">		model.addAttribute(&quot;formAction&quot;, incidentId == null ? &quot;/sites/&quot; + site.id() + &quot;/incidents&quot; : &quot;/incidents/&quot; + incidentId);</span>
-<span class="fc" id="L242">		model.addAttribute(&quot;dailyLogs&quot;, logs);</span>
-<span class="pc bpc" id="L243" title="1 of 2 branches missed.">		model.addAttribute(&quot;crews&quot;, crewService.optionsIncluding(form == null ? List.of() : form.getAffectedCrewIds()));</span>
-<span class="fc" id="L244">		model.addAttribute(&quot;severities&quot;, Severity.values());</span>
-<span class="fc" id="L245">		model.addAttribute(&quot;categories&quot;, IncidentCategory.values());</span>
-<span class="fc" id="L246">		model.addAttribute(&quot;contextTitle&quot;, site.name());</span>
-<span class="fc" id="L247">		return FORM_VIEW;</span>
+<span class="fc" id="L248">		IncidentForm form = (IncidentForm) model.getAttribute(FORM);</span>
+<span class="fc" id="L249">		model.addAttribute(&quot;site&quot;, site);</span>
+<span class="fc" id="L250">		model.addAttribute(&quot;incidentId&quot;, incidentId);</span>
+<span class="fc bfc" id="L251" title="All 2 branches covered.">		model.addAttribute(&quot;formAction&quot;, incidentId == null ? &quot;/sites/&quot; + site.id() + &quot;/incidents&quot; : &quot;/incidents/&quot; + incidentId);</span>
+<span class="fc" id="L252">		model.addAttribute(&quot;dailyLogs&quot;, logs);</span>
+<span class="pc bpc" id="L253" title="1 of 2 branches missed.">		model.addAttribute(&quot;crews&quot;, crewService.optionsIncluding(form == null ? List.of() : form.getAffectedCrewIds()));</span>
+<span class="fc" id="L254">		model.addAttribute(&quot;severities&quot;, Severity.values());</span>
+<span class="fc" id="L255">		model.addAttribute(&quot;categories&quot;, IncidentCategory.values());</span>
+<span class="fc" id="L256">		model.addAttribute(&quot;contextTitle&quot;, site.name());</span>
+<span class="fc" id="L257">		return FORM_VIEW;</span>
 	}
 
 }

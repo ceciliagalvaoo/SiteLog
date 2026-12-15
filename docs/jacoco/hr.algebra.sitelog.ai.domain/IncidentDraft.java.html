@@ -23,15 +23,28 @@ import jakarta.persistence.Table;
 
 /**
  * A structured incident proposal made from a site manager's free-text shift note (table
- * {@code incident_draft}, V3 + V8). It is &lt;b&gt;not&lt;/b&gt; an incident: the AI output is only stored
- * here, and only a SAFETY_SUPERVISOR who reviews and signs it turns it into an {@link Incident}
- * (then {@link #markAccepted}); the other way out is {@link #markRejected}.
+ * {@code incident_draft}, V3 + V8 + V14). It is &lt;b&gt;not&lt;/b&gt; an incident: the AI output is only
+ * stored here, two people review it ({@link IncidentDraftStatus}) and only a SAFETY_SUPERVISOR who
+ * signs it turns it into an {@link Incident} ({@link #markAccepted}).
  *
- * &lt;p&gt;Severity, category, crews and immediate action are nullable: they are empty when the model
- * gave no usable value, and the draft is then {@link IncidentDraftStatus#NEEDS_MANUAL_INPUT}
- * with a {@link ManualInputReason}. The database checks the same rules
+ * &lt;p&gt;&lt;b&gt;Two sets of values&lt;/b&gt; (V14):
+ * &lt;ul&gt;
+ * &lt;li&gt;the AI's original proposal - {@code ai_severity}, {@code ai_category},
+ * {@code ai_affected_crews}, {@code ai_immediate_action} and {@code rationale} - written once by
+ * {@link #recordAiProposal} and never changed afterwards, so any screen can show what the model
+ * said;&lt;/li&gt;
+ * &lt;li&gt;the working values - severity, category, crews, immediate action and the incident fields
+ * (title, description, occurred at, daily log, the four AR2 fields) - which the site manager and
+ * then the supervisor edit ({@link #edit}). They start as a copy of the AI's proposal.&lt;/li&gt;
+ * &lt;/ul&gt;
+ * Any value may be empty while the draft is open; a {@link ManualInputReason} says why the AI
+ * could not give a complete proposal. The database checks the state rules
  * ({@code ck_incident_draft_review}, {@code ck_incident_draft_incident},
- * {@code ck_incident_draft_manual_input}).
+ * {@code ck_incident_draft_manual_input}, {@code ck_incident_draft_submitted}).
+ *
+ * &lt;p&gt;No {@code @Version}: every change goes through a {@code SELECT ... FOR UPDATE} of the row
+ * ({@code IncidentDraftRepository.findForReviewById}), so two clicks on &quot;Send&quot; or &quot;Sign&quot; run one
+ * after the other and the second one finds the draft already moved on.
  */
 @Entity
 @Table(name = &quot;incident_draft&quot;)
@@ -44,6 +57,29 @@ public class IncidentDraft extends BaseEntity {
 	@Column(name = &quot;shift_note&quot;, nullable = false)
 	private String shiftNote;
 
+	// ------------------------------------------------------------ the AI's original proposal (V14)
+
+	@Enumerated(EnumType.STRING)
+	@Column(name = &quot;ai_severity&quot;, length = 10)
+	private Severity aiSeverity;
+
+	@Enumerated(EnumType.STRING)
+	@Column(name = &quot;ai_category&quot;, length = 30)
+	private IncidentCategory aiCategory;
+
+<span class="fc" id="L70">	@Convert(converter = CrewNamesConverter.class)</span>
+	@Column(name = &quot;ai_affected_crews&quot;)
+	private List&lt;String&gt; aiAffectedCrewNames = new ArrayList&lt;&gt;();
+
+	@Column(name = &quot;ai_immediate_action&quot;)
+	private String aiImmediateAction;
+
+	/** The model's short explanation of its choice (V8); part of the AI's proposal, never edited. */
+	@Column(name = &quot;rationale&quot;)
+	private String rationale;
+
+	// ------------------------------------------------------------ the working (human-edited) values
+
 	@Enumerated(EnumType.STRING)
 	@Column(name = &quot;severity&quot;, length = 10)
 	private Severity severity;
@@ -53,16 +89,43 @@ public class IncidentDraft extends BaseEntity {
 	private IncidentCategory category;
 
 	/** Names of the affected crews, see {@link CrewNamesConverter}. */
-<span class="fc" id="L56">	@Convert(converter = CrewNamesConverter.class)</span>
+<span class="fc" id="L92">	@Convert(converter = CrewNamesConverter.class)</span>
 	@Column(name = &quot;affected_crews&quot;)
 	private List&lt;String&gt; affectedCrewNames = new ArrayList&lt;&gt;();
 
 	@Column(name = &quot;immediate_action&quot;)
 	private String immediateAction;
 
-	/** The model's short explanation of its choice, for the reviewer (V8). */
-	@Column(name = &quot;rationale&quot;)
-	private String rationale;
+	@Column(name = &quot;title&quot;, length = 200)
+	private String title;
+
+	@Column(name = &quot;description&quot;)
+	private String description;
+
+	@Column(name = &quot;occurred_at&quot;)
+	private Instant occurredAt;
+
+	/**
+	 * Optional daily log of the same site (checked by the service). A plain id, not a relation:
+	 * the draft only proposes the link, the incident created from it holds the real one, and
+	 * deleting a DRAFT daily log clears it ({@code ON DELETE SET NULL}, V14).
+	 */
+	@Column(name = &quot;daily_log_id&quot;)
+	private Long dailyLogId;
+
+	@Column(name = &quot;root_cause&quot;)
+	private String rootCause;
+
+	@Column(name = &quot;witnesses&quot;)
+	private String witnesses;
+
+	@Column(name = &quot;medical_treatment&quot;)
+	private String medicalTreatment;
+
+	@Column(name = &quot;authority_notified&quot;)
+	private Boolean authorityNotified;
+
+	// ------------------------------------------------------------ state
 
 	@Enumerated(EnumType.STRING)
 	@Column(name = &quot;status&quot;, nullable = false, length = 20)
@@ -79,6 +142,15 @@ public class IncidentDraft extends BaseEntity {
 	@Column(name = &quot;created_at&quot;, nullable = false)
 	private Instant createdAt;
 
+	/** The site manager who sent it to the supervisors (V14). */
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = &quot;submitted_by&quot;)
+	private AppUser submittedBy;
+
+	@Column(name = &quot;submitted_at&quot;)
+	private Instant submittedAt;
+
+	/** Who closed the draft: the supervisor (ACCEPTED / REJECTED) or the site manager (DISCARDED). */
 	@ManyToOne(fetch = FetchType.LAZY)
 	@JoinColumn(name = &quot;reviewed_by&quot;)
 	private AppUser reviewedBy;
@@ -91,125 +163,239 @@ public class IncidentDraft extends BaseEntity {
 	@JoinColumn(name = &quot;incident_id&quot;, unique = true)
 	private Incident incident;
 
-<span class="fc" id="L94">	protected IncidentDraft() {</span>
-<span class="fc" id="L95">	}</span>
+<span class="fc" id="L166">	protected IncidentDraft() {</span>
+<span class="fc" id="L167">	}</span>
 
-	/** A new draft starts without a proposal; {@link #propose} or {@link #needsManualInput} completes it. */
-<span class="fc" id="L98">	public IncidentDraft(Site site, String shiftNote, AppUser createdBy, Instant createdAt) {</span>
-<span class="fc" id="L99">		this.site = site;</span>
-<span class="fc" id="L100">		this.shiftNote = shiftNote;</span>
-<span class="fc" id="L101">		this.createdBy = createdBy;</span>
-<span class="fc" id="L102">		this.createdAt = createdAt;</span>
-<span class="fc" id="L103">		this.status = IncidentDraftStatus.NEEDS_MANUAL_INPUT;</span>
-<span class="fc" id="L104">		this.manualInputReason = ManualInputReason.INVALID_OUTPUT;</span>
-<span class="fc" id="L105">	}</span>
+	/** A new draft is the site manager's: MANAGER_REVIEW, no proposal yet ({@link #recordAiProposal}). */
+<span class="fc" id="L170">	public IncidentDraft(Site site, String shiftNote, AppUser createdBy, Instant createdAt) {</span>
+<span class="fc" id="L171">		this.site = site;</span>
+<span class="fc" id="L172">		this.shiftNote = shiftNote;</span>
+<span class="fc" id="L173">		this.createdBy = createdBy;</span>
+<span class="fc" id="L174">		this.createdAt = createdAt;</span>
+<span class="fc" id="L175">		this.status = IncidentDraftStatus.MANAGER_REVIEW;</span>
+<span class="fc" id="L176">	}</span>
 
-	/** A complete, validated proposal: the draft waits for review. */
-	public void propose(Severity severity, IncidentCategory category, List&lt;String&gt; crewNames, String immediateAction,
-			String rationale) {
-<span class="fc" id="L110">		fill(severity, category, crewNames, immediateAction, rationale);</span>
-<span class="fc" id="L111">		this.status = IncidentDraftStatus.PENDING_REVIEW;</span>
-<span class="fc" id="L112">		this.manualInputReason = null;</span>
-<span class="fc" id="L113">	}</span>
+	/**
+	 * Stores what the model proposed - in the AI columns, never changed again, and as the first
+	 * working values. {@code reason} is null for a complete, valid proposal, otherwise it says why
+	 * the manager must complete it (any value may then be null).
+	 */
+	public void recordAiProposal(Severity severity, IncidentCategory category, List&lt;String&gt; crewNames,
+			String immediateAction, String rationale, ManualInputReason reason) {
+<span class="fc" id="L185">		requireWithManager();</span>
+<span class="pc bpc" id="L186" title="1 of 2 branches missed.">		List&lt;String&gt; crews = crewNames == null ? List.of() : List.copyOf(crewNames);</span>
+<span class="fc" id="L187">		this.aiSeverity = severity;</span>
+<span class="fc" id="L188">		this.aiCategory = category;</span>
+<span class="fc" id="L189">		this.aiAffectedCrewNames = new ArrayList&lt;&gt;(crews);</span>
+<span class="fc" id="L190">		this.aiImmediateAction = immediateAction;</span>
+<span class="fc" id="L191">		this.rationale = rationale;</span>
+<span class="fc" id="L192">		this.severity = severity;</span>
+<span class="fc" id="L193">		this.category = category;</span>
+<span class="fc" id="L194">		this.affectedCrewNames = new ArrayList&lt;&gt;(crews);</span>
+<span class="fc" id="L195">		this.immediateAction = immediateAction;</span>
+<span class="fc" id="L196">		this.manualInputReason = reason;</span>
+<span class="fc" id="L197">	}</span>
 
-	/** What could be salvaged (any value may be null) plus the reason the supervisor must complete it. */
-	public void needsManualInput(ManualInputReason reason, Severity severity, IncidentCategory category,
-			List&lt;String&gt; crewNames, String immediateAction, String rationale) {
-<span class="pc bpc" id="L118" title="1 of 2 branches missed.">		if (reason == null) {</span>
-<span class="nc" id="L119">			throw new IllegalArgumentException(&quot;a NEEDS_MANUAL_INPUT draft needs a reason&quot;);</span>
+	/** Replaces every working value (the AI's proposal stays as it is). Only while the draft is open. */
+	public void edit(DraftContent content) {
+<span class="fc" id="L201">		requireOpen();</span>
+<span class="fc" id="L202">		this.severity = content.severity();</span>
+<span class="fc" id="L203">		this.category = content.category();</span>
+<span class="fc" id="L204">		this.affectedCrewNames = new ArrayList&lt;&gt;(content.affectedCrewNames());</span>
+<span class="fc" id="L205">		this.immediateAction = content.immediateAction();</span>
+<span class="fc" id="L206">		this.title = content.title();</span>
+<span class="fc" id="L207">		this.description = content.description();</span>
+<span class="fc" id="L208">		this.occurredAt = content.occurredAt();</span>
+<span class="fc" id="L209">		this.dailyLogId = content.dailyLogId();</span>
+<span class="fc" id="L210">		this.rootCause = content.rootCause();</span>
+<span class="fc" id="L211">		this.witnesses = content.witnesses();</span>
+<span class="fc" id="L212">		this.medicalTreatment = content.medicalTreatment();</span>
+<span class="fc" id="L213">		this.authorityNotified = content.authorityNotified();</span>
+<span class="fc" id="L214">	}</span>
+
+	/** Severity, category and immediate action are all there. */
+	public boolean hasCompleteProposal() {
+<span class="fc bfc" id="L218" title="All 6 branches covered.">		return severity != null &amp;&amp; category != null &amp;&amp; immediateAction != null;</span>
+	}
+
+	/**
+	 * After a supervisor's edit: PENDING_REVIEW when the proposal fields are complete, otherwise
+	 * NEEDS_MANUAL_INPUT with the AI's reason (INCOMPLETE_OUTPUT when the AI's answer was fine).
+	 */
+	public void refreshSupervisorStatus() {
+<span class="fc" id="L226">		requireWithSupervisor();</span>
+<span class="fc bfc" id="L227" title="All 2 branches covered.">		if (hasCompleteProposal()) {</span>
+<span class="fc" id="L228">			this.status = IncidentDraftStatus.PENDING_REVIEW;</span>
 		}
-<span class="fc" id="L121">		fill(severity, category, crewNames, immediateAction, rationale);</span>
-<span class="fc" id="L122">		this.status = IncidentDraftStatus.NEEDS_MANUAL_INPUT;</span>
-<span class="fc" id="L123">		this.manualInputReason = reason;</span>
-<span class="fc" id="L124">	}</span>
+		else {
+<span class="fc" id="L231">			this.status = IncidentDraftStatus.NEEDS_MANUAL_INPUT;</span>
+<span class="fc bfc" id="L232" title="All 2 branches covered.">			if (manualInputReason == null) {</span>
+<span class="fc" id="L233">				this.manualInputReason = ManualInputReason.INCOMPLETE_OUTPUT;</span>
+			}
+		}
+<span class="fc" id="L236">	}</span>
 
-	/** The supervisor signed the draft and the incident was created (M3-09). */
+	/** &quot;Send to supervisor&quot;: MANAGER_REVIEW -&gt; PENDING_REVIEW (the service has checked every field). */
+	public void submit(AppUser manager, Instant at) {
+<span class="fc" id="L240">		requireWithManager();</span>
+<span class="fc" id="L241">		this.submittedBy = manager;</span>
+<span class="fc" id="L242">		this.submittedAt = at;</span>
+<span class="fc" id="L243">		this.status = IncidentDraftStatus.PENDING_REVIEW;</span>
+<span class="fc" id="L244">	}</span>
+
+	/** The site manager withdrew the unsent draft: DISCARDED. */
+	public void discard(AppUser manager, Instant at) {
+<span class="fc" id="L248">		requireWithManager();</span>
+<span class="fc" id="L249">		this.reviewedBy = manager;</span>
+<span class="fc" id="L250">		this.reviewedAt = at;</span>
+<span class="fc" id="L251">		this.status = IncidentDraftStatus.DISCARDED;</span>
+<span class="fc" id="L252">	}</span>
+
+	/** The supervisor signed the draft and the incident was created. */
 	public void markAccepted(Incident createdIncident, AppUser reviewer, Instant at) {
-<span class="fc" id="L128">		requireOpen();</span>
-<span class="fc" id="L129">		this.incident = createdIncident;</span>
-<span class="fc" id="L130">		this.reviewedBy = reviewer;</span>
-<span class="fc" id="L131">		this.reviewedAt = at;</span>
-<span class="fc" id="L132">		this.status = IncidentDraftStatus.ACCEPTED;</span>
-<span class="fc" id="L133">	}</span>
+<span class="fc" id="L256">		requireWithSupervisor();</span>
+<span class="fc" id="L257">		this.incident = createdIncident;</span>
+<span class="fc" id="L258">		this.reviewedBy = reviewer;</span>
+<span class="fc" id="L259">		this.reviewedAt = at;</span>
+<span class="fc" id="L260">		this.status = IncidentDraftStatus.ACCEPTED;</span>
+<span class="fc" id="L261">	}</span>
 
-	/** The supervisor discarded the draft (M3-09). */
+	/** The supervisor discarded the draft. */
 	public void markRejected(AppUser reviewer, Instant at) {
-<span class="fc" id="L137">		requireOpen();</span>
-<span class="fc" id="L138">		this.reviewedBy = reviewer;</span>
-<span class="fc" id="L139">		this.reviewedAt = at;</span>
-<span class="fc" id="L140">		this.status = IncidentDraftStatus.REJECTED;</span>
-<span class="fc" id="L141">	}</span>
-
-	private void fill(Severity severity, IncidentCategory category, List&lt;String&gt; crewNames, String immediateAction,
-			String rationale) {
-<span class="fc" id="L145">		requireOpen();</span>
-<span class="fc" id="L146">		this.severity = severity;</span>
-<span class="fc" id="L147">		this.category = category;</span>
-<span class="pc bpc" id="L148" title="1 of 2 branches missed.">		this.affectedCrewNames = crewNames == null ? new ArrayList&lt;&gt;() : new ArrayList&lt;&gt;(crewNames);</span>
-<span class="fc" id="L149">		this.immediateAction = immediateAction;</span>
-<span class="fc" id="L150">		this.rationale = rationale;</span>
-<span class="fc" id="L151">	}</span>
+<span class="fc" id="L265">		requireWithSupervisor();</span>
+<span class="fc" id="L266">		this.reviewedBy = reviewer;</span>
+<span class="fc" id="L267">		this.reviewedAt = at;</span>
+<span class="fc" id="L268">		this.status = IncidentDraftStatus.REJECTED;</span>
+<span class="fc" id="L269">	}</span>
 
 	private void requireOpen() {
-<span class="pc bpc" id="L154" title="1 of 2 branches missed.">		if (!status.isOpen()) {</span>
-<span class="nc" id="L155">			throw new IllegalStateException(&quot;incident draft &quot; + getId() + &quot; is already &quot; + status);</span>
+<span class="pc bpc" id="L272" title="1 of 2 branches missed.">		if (!status.isOpen()) {</span>
+<span class="nc" id="L273">			throw new IllegalStateException(&quot;incident draft &quot; + getId() + &quot; is already &quot; + status);</span>
 		}
-<span class="fc" id="L157">	}</span>
+<span class="fc" id="L275">	}</span>
+
+	private void requireWithManager() {
+<span class="pc bpc" id="L278" title="1 of 2 branches missed.">		if (!status.isWithManager()) {</span>
+<span class="nc" id="L279">			throw new IllegalStateException(&quot;incident draft &quot; + getId() + &quot; is &quot; + status + &quot;, not with the manager&quot;);</span>
+		}
+<span class="fc" id="L281">	}</span>
+
+	private void requireWithSupervisor() {
+<span class="pc bpc" id="L284" title="1 of 2 branches missed.">		if (!status.isWithSupervisor()) {</span>
+<span class="nc" id="L285">			throw new IllegalStateException(&quot;incident draft &quot; + getId() + &quot; is &quot; + status + &quot;, not with the supervisor&quot;);</span>
+		}
+<span class="fc" id="L287">	}</span>
 
 	public Site getSite() {
-<span class="fc" id="L160">		return site;</span>
+<span class="fc" id="L290">		return site;</span>
 	}
 
 	public String getShiftNote() {
-<span class="fc" id="L164">		return shiftNote;</span>
+<span class="fc" id="L294">		return shiftNote;</span>
+	}
+
+	public Severity getAiSeverity() {
+<span class="fc" id="L298">		return aiSeverity;</span>
+	}
+
+	public IncidentCategory getAiCategory() {
+<span class="fc" id="L302">		return aiCategory;</span>
+	}
+
+	public List&lt;String&gt; getAiAffectedCrewNames() {
+<span class="fc" id="L306">		return List.copyOf(aiAffectedCrewNames);</span>
+	}
+
+	public String getAiImmediateAction() {
+<span class="fc" id="L310">		return aiImmediateAction;</span>
 	}
 
 	public Severity getSeverity() {
-<span class="fc" id="L168">		return severity;</span>
+<span class="fc" id="L314">		return severity;</span>
 	}
 
 	public IncidentCategory getCategory() {
-<span class="fc" id="L172">		return category;</span>
+<span class="fc" id="L318">		return category;</span>
 	}
 
 	public List&lt;String&gt; getAffectedCrewNames() {
-<span class="fc" id="L176">		return List.copyOf(affectedCrewNames);</span>
+<span class="fc" id="L322">		return List.copyOf(affectedCrewNames);</span>
 	}
 
 	public String getImmediateAction() {
-<span class="fc" id="L180">		return immediateAction;</span>
+<span class="fc" id="L326">		return immediateAction;</span>
 	}
 
 	public String getRationale() {
-<span class="fc" id="L184">		return rationale;</span>
+<span class="fc" id="L330">		return rationale;</span>
+	}
+
+	public String getTitle() {
+<span class="fc" id="L334">		return title;</span>
+	}
+
+	public String getDescription() {
+<span class="fc" id="L338">		return description;</span>
+	}
+
+	public Instant getOccurredAt() {
+<span class="fc" id="L342">		return occurredAt;</span>
+	}
+
+	public Long getDailyLogId() {
+<span class="fc" id="L346">		return dailyLogId;</span>
+	}
+
+	public String getRootCause() {
+<span class="fc" id="L350">		return rootCause;</span>
+	}
+
+	public String getWitnesses() {
+<span class="fc" id="L354">		return witnesses;</span>
+	}
+
+	public String getMedicalTreatment() {
+<span class="fc" id="L358">		return medicalTreatment;</span>
+	}
+
+	public Boolean getAuthorityNotified() {
+<span class="fc" id="L362">		return authorityNotified;</span>
 	}
 
 	public IncidentDraftStatus getStatus() {
-<span class="fc" id="L188">		return status;</span>
+<span class="fc" id="L366">		return status;</span>
 	}
 
 	public ManualInputReason getManualInputReason() {
-<span class="fc" id="L192">		return manualInputReason;</span>
+<span class="fc" id="L370">		return manualInputReason;</span>
 	}
 
 	public AppUser getCreatedBy() {
-<span class="fc" id="L196">		return createdBy;</span>
+<span class="fc" id="L374">		return createdBy;</span>
 	}
 
 	public Instant getCreatedAt() {
-<span class="fc" id="L200">		return createdAt;</span>
+<span class="fc" id="L378">		return createdAt;</span>
+	}
+
+	public AppUser getSubmittedBy() {
+<span class="fc" id="L382">		return submittedBy;</span>
+	}
+
+	public Instant getSubmittedAt() {
+<span class="fc" id="L386">		return submittedAt;</span>
 	}
 
 	public AppUser getReviewedBy() {
-<span class="fc" id="L204">		return reviewedBy;</span>
+<span class="fc" id="L390">		return reviewedBy;</span>
 	}
 
 	public Instant getReviewedAt() {
-<span class="fc" id="L208">		return reviewedAt;</span>
+<span class="fc" id="L394">		return reviewedAt;</span>
 	}
 
 	public Incident getIncident() {
-<span class="fc" id="L212">		return incident;</span>
+<span class="fc" id="L398">		return incident;</span>
 	}
 
 }

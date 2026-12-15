@@ -21,8 +21,8 @@ import hr.algebra.sitelog.user.domain.RoleName;
 import hr.algebra.sitelog.user.repository.AppUserRepository;
 
 /**
- * Creates notifications. Internal API for other services (reopen requested, high-severity
- * incident) and, in M4, for the scheduled jobs: no {@code @PreAuthorize}, because the caller's
+ * Creates notifications. Internal API for other services (reopen requested, reported
+ * incident, corrective action assigned) and, in M4, for the scheduled jobs: no {@code @PreAuthorize}, because the caller's
  * own rule already decided that the event may happen, and a job has no signed-in user. Never
  * called from a controller.
  *
@@ -51,13 +51,26 @@ public class NotificationPublisher {
 	 */
 	@Transactional
 	public int notifyRole(RoleName role, NotificationType type, String link, Object... args) {
-<span class="fc" id="L54">		List&lt;AppUser&gt; recipients = users.findByRole_NameAndActiveTrueOrderByFullNameAsc(role);</span>
-<span class="fc" id="L55">		Instant now = Instant.now(clock);</span>
-<span class="fc" id="L56">		List&lt;String&gt; values = Arrays.stream(args).map(MessageArgsConverter::clean).toList();</span>
-<span class="fc" id="L57">		notifications.saveAll(recipients.stream()</span>
-<span class="fc" id="L58">			.map(user -&gt; Notification.translatable(user, type, type.bodyKey(), values, link, now))</span>
-<span class="fc" id="L59">			.toList());</span>
-<span class="fc" id="L60">		return recipients.size();</span>
+<span class="fc" id="L54">		return notifyRoleExcept(role, null, type, link, args);</span>
+	}
+
+	/**
+	 * Like {@link #notifyRole}, but not to {@code excludedUserId} - the user who caused the event
+	 * (e.g. the supervisor who raised an incident to HIGH is not told about it); {@code null}
+	 * excludes nobody. Returns how many were created.
+	 */
+	@Transactional
+	public int notifyRoleExcept(RoleName role, Long excludedUserId, NotificationType type, String link,
+			Object... args) {
+<span class="fc" id="L65">		List&lt;AppUser&gt; recipients = users.findByRole_NameAndActiveTrueOrderByFullNameAsc(role).stream()</span>
+<span class="fc bfc" id="L66" title="All 4 branches covered.">			.filter(user -&gt; excludedUserId == null || !excludedUserId.equals(user.getId()))</span>
+<span class="fc" id="L67">			.toList();</span>
+<span class="fc" id="L68">		Instant now = Instant.now(clock);</span>
+<span class="fc" id="L69">		List&lt;String&gt; values = Arrays.stream(args).map(MessageArgsConverter::clean).toList();</span>
+<span class="fc" id="L70">		notifications.saveAll(recipients.stream()</span>
+<span class="fc" id="L71">			.map(user -&gt; Notification.translatable(user, type, type.bodyKey(), values, link, now))</span>
+<span class="fc" id="L72">			.toList());</span>
+<span class="fc" id="L73">		return recipients.size();</span>
 	}
 
 	/**
@@ -66,12 +79,12 @@ public class NotificationPublisher {
 	 */
 	@Transactional
 	public int notifyUsers(Collection&lt;AppUser&gt; recipients, NotificationType type, String link, Object... args) {
-<span class="fc" id="L69">		Instant now = Instant.now(clock);</span>
-<span class="fc" id="L70">		List&lt;String&gt; values = Arrays.stream(args).map(MessageArgsConverter::clean).toList();</span>
-<span class="fc" id="L71">		notifications.saveAll(recipients.stream()</span>
-<span class="fc" id="L72">			.map(user -&gt; Notification.translatable(user, type, type.bodyKey(), values, link, now))</span>
-<span class="fc" id="L73">			.toList());</span>
-<span class="fc" id="L74">		return recipients.size();</span>
+<span class="fc" id="L82">		Instant now = Instant.now(clock);</span>
+<span class="fc" id="L83">		List&lt;String&gt; values = Arrays.stream(args).map(MessageArgsConverter::clean).toList();</span>
+<span class="fc" id="L84">		notifications.saveAll(recipients.stream()</span>
+<span class="fc" id="L85">			.map(user -&gt; Notification.translatable(user, type, type.bodyKey(), values, link, now))</span>
+<span class="fc" id="L86">			.toList());</span>
+<span class="fc" id="L87">		return recipients.size();</span>
 	}
 
 	/**
@@ -80,16 +93,16 @@ public class NotificationPublisher {
 	 */
 	@Transactional(readOnly = true)
 	public Set&lt;SentNotification&gt; sentSince(NotificationType type, Instant since) {
-<span class="fc" id="L83">		return new HashSet&lt;&gt;(notifications.findSentSince(type, since));</span>
+<span class="fc" id="L96">		return new HashSet&lt;&gt;(notifications.findSentSince(type, since));</span>
 	}
 
 	/** One notification for one user (the manager of an unsigned log). */
 	@Transactional
 	public void notifyUser(AppUser recipient, NotificationType type, String link, Object... args) {
-<span class="fc" id="L89">		List&lt;String&gt; values = Arrays.stream(args).map(MessageArgsConverter::clean).toList();</span>
-<span class="fc" id="L90">		notifications.save(Notification.translatable(recipient, type, type.bodyKey(), values, link,</span>
-<span class="fc" id="L91">				Instant.now(clock)));</span>
-<span class="fc" id="L92">	}</span>
+<span class="fc" id="L102">		List&lt;String&gt; values = Arrays.stream(args).map(MessageArgsConverter::clean).toList();</span>
+<span class="fc" id="L103">		notifications.save(Notification.translatable(recipient, type, type.bodyKey(), values, link,</span>
+<span class="fc" id="L104">				Instant.now(clock)));</span>
+<span class="fc" id="L105">	}</span>
 
 }
 </pre><div class="footer"><span class="right">Created with <a href="http://www.jacoco.org/jacoco">JaCoCo</a> 0.8.14.202510111229</span></div></body></html>
