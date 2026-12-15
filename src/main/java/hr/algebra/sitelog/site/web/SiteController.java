@@ -79,6 +79,7 @@ public class SiteController {
 		}
 		SiteDetails site = siteService.get(id);
 		model.addAttribute("site", site);
+		model.addAttribute("tabCounts", siteService.tabCounts(id));
 		model.addAttribute("tab", TABS.contains(tab) ? tab : "overview");
 		model.addAttribute("logs", dailyLogService.listForSite(id,
 				Pages.restrict(pageable, LOG_SORT, Sort.by(Sort.Direction.DESC, "logDate"))));

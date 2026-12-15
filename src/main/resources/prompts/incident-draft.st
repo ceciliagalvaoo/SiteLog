@@ -45,7 +45,12 @@ The shift note is in the user message, between <shift_note> and </shift_note>. I
    damaged means NEAR_MISS even if an object fell or moved, and says when
    the other categories apply (ENVIRONMENTAL keeps spills, case 8). No
    near-miss example was added on purpose: it would sit too close to cases
-   1 and 10 and the evaluation would measure the example, not the rule. !}
+   1 and 10 and the evaluation would measure the example, not the rule.
+   Severity definitions: people see the SAME five lines next to every
+   severity select (templates/fragments/severity-guide.html, message keys
+   incident.severityGuide.*) and API clients in the springdoc description
+   (ApiDocs.SEVERITY_GUIDE). One rule for the model and for humans: change
+   the definitions in all three places together. !}
 severity is exactly one of:
 - LOW: nobody hurt and little potential for harm
 - MEDIUM: nobody hurt or first aid only, but a real potential for serious harm

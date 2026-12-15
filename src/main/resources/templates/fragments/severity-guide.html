@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<body>
+<!--/*
+  What each severity level means, next to every place where a person chooses a severity: the
+  incident form (report and edit), the site manager's AI draft form and the supervisor's review
+  form. The definitions are the SAME as the ones the AI gets in prompts/incident-draft.st
+  (section 3) and the API clients get in the springdoc description (ApiDocs.SEVERITY_GUIDE): one
+  rule for the model and for the people. Change the three together.
+
+  severityField(label)
+      Inside a <form th:object>: the severity select plus the guide, linked with
+      aria-describedby="severity-guide" (a screen reader reads the definitions with the select).
+      The wrapper carries data-severity-select, so app.js still turns the investigation section
+      amber when High / Critical is chosen. Needs the model attribute severities (Severity[]).
+  guide(id)
+      Only the guide (a definition list), e.g. for a read-only page. Always visible, no JavaScript:
+      four short lines, the tie-break rule and the High / Critical consequence (AR2).
+  Text: incident.severityGuide.* (title, LOW, MEDIUM, HIGH, CRITICAL, tieBreak, consequence);
+  the level names are the severity chips (status.severity.*).
+*/-->
+
+<div th:fragment="severityField(label)" class="severity-field" data-severity-select>
+	<div th:replace="~{fragments/input :: enumSelectFieldDescribed('severity', ${label}, ${severities}, 'status.severity', #{incident.field.severity.empty}, true, 'severity-guide')}"></div>
+	<div th:replace="~{fragments/severity-guide :: guide('severity-guide')}"></div>
+</div>
+
+<div th:fragment="guide(id)" class="severity-guide" th:id="${id}">
+	<p class="severity-guide__title" th:text="#{incident.severityGuide.title}">What the levels mean</p>
+	<dl class="severity-guide__list">
+		<div class="severity-guide__row" th:each="level : ${severities}">
+			<dt><span th:replace="~{fragments/chip :: status('severity', ${level})}"></span></dt>
+			<dd th:text="#{${'incident.severityGuide.' + level}}">Nobody hurt and little potential for harm.</dd>
+		</div>
+	</dl>
+	<p class="severity-guide__note" th:text="#{incident.severityGuide.tieBreak}">When unsure between two levels, choose the higher one.</p>
+	<p class="severity-guide__note" th:text="#{incident.severityGuide.consequence}">High and Critical need the four investigation fields and a safety supervisor sign-off.</p>
+</div>
+</body>
+</html>

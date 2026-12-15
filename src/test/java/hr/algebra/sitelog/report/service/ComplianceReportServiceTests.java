@@ -233,9 +233,10 @@ class ComplianceReportServiceTests {
 	@Test
 	void actionTableDefaultsToEarliestDueDateAndShowsTheStatusAsOfToday() {
 		ComplianceActionRow late = new ComplianceActionRow(1L, "Edge protection", 10L, "Fall", 3L, "ZG-01", null,
-				LocalDate.parse("2026-11-10"), CorrectiveActionStatus.OPEN, null);
+				LocalDate.parse("2026-11-10"), CorrectiveActionStatus.OPEN, null, null, null);
 		ComplianceActionRow doneLate = new ComplianceActionRow(2L, "Toolbox talk", 10L, "Fall", 3L, "ZG-01", "Ana",
-				LocalDate.parse("2026-11-09"), CorrectiveActionStatus.DONE, Instant.parse("2026-11-09T23:30:00Z"));
+				LocalDate.parse("2026-11-09"), CorrectiveActionStatus.DONE, Instant.parse("2026-11-09T23:30:00Z"),
+				"Talk held with the whole crew", "Ana");
 		when(reports.correctiveActions(eq(3L), any(), any(), eq(TODAY), eq("ALL"), any()))
 			.thenAnswer(call -> new PageImpl<>(List.of(late, doneLate), call.getArgument(5, Pageable.class), 2));
 

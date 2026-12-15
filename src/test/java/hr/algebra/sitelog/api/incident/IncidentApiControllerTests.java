@@ -153,7 +153,7 @@ class IncidentApiControllerTests extends WebSliceTest {
 	@Test
 	void report_highWithoutTheExtraFields_is422ListingEveryMissingField() throws Exception {
 		when(incidentService.report(eq(3L), any()))
-			.thenThrow(new MissingSeverityFieldsException(null, List.of("rootCause", "authorityNotified")));
+			.thenThrow(new MissingSeverityFieldsException((Long) null, List.of("rootCause", "authorityNotified")));
 
 		mvc.perform(post("/api/v1/sites/3/incidents").with(csrf()).contentType(MediaType.APPLICATION_JSON)
 			.content(REPORT_BODY))

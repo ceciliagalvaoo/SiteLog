@@ -214,6 +214,7 @@ public class MessageBundleAuditTests {
 		labelled.put("status.log.", LogStatus.class);
 		labelled.put("status.incident.", IncidentStatus.class);
 		labelled.put("status.severity.", Severity.class);
+		labelled.put("incident.severityGuide.", Severity.class);
 		labelled.put("status.action.", CorrectiveActionStatus.class);
 		labelled.put("status.draft.", IncidentDraftStatus.class);
 		labelled.put("status.reopen.", ReopenStatus.class);

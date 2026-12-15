@@ -10,8 +10,11 @@
   Field names: occurredAt (datetime-local, yyyy-MM-ddTHH:mm, sites' zone), title, description,
   severity, category, dailyLogId (optional), affectedCrewIds (checkboxes), rootCause, witnesses,
   medicalTreatment, authorityNotified (Yes / No radios), version (hidden, edit only).
+  Severity: fragments/severity-guide (the select plus what each level means, the same definitions
+  as the AI prompt), spanning the whole row of the grid.
   AR2: root cause, witnesses, medical treatment and authority notified are required for HIGH and
-  CRITICAL (validation group HighSeverity + the service check). The "Investigation" section is
+  CRITICAL (validation group HighSeverity + the service check). The "Investigation" section
+  (fragments/investigation, shared with the AI draft forms) is
   always in the form; for High / Critical it turns amber ("Investigation required") and shows the
   required markers. The server renders that state from the submitted severity; app.js only
   updates it while the user changes the select. Field errors appear on each missing field.
@@ -64,9 +67,8 @@
 					<p class="control control--readonly" th:text="${site.code} + ' · ' + ${site.name}">ZG-01 · Residential Complex Lanište</p>
 				</div>
 				<div th:replace="~{fragments/input :: enumSelectField('category', #{incident.field.category}, ${categories}, 'incident.category', #{incident.field.category.empty}, true)}"></div>
-				<div data-severity-select>
-					<div th:replace="~{fragments/input :: enumSelectField('severity', #{incident.field.severity}, ${severities}, 'status.severity', #{incident.field.severity.empty}, true)}"></div>
-				</div>
+				<!--/* severity select + what each level means (same definitions as the AI prompt) */-->
+				<div th:replace="~{fragments/severity-guide :: severityField(#{incident.field.severity})}"></div>
 			</div>
 			<div th:replace="~{fragments/input :: textareaField('description', #{incident.field.description}, #{incident.field.description.placeholder}, true)}"></div>
 
@@ -97,56 +99,8 @@
 			</div>
 		</section>
 
-		<!--/* 2 - investigation: required for High / Critical (AR2) */-->
-		<section class="card investigation" data-investigation aria-labelledby="investigation-title"
-		         th:classappend="${highSeverity} ? 'investigation--required'">
-			<div class="investigation__head">
-				<span class="notice__icon" aria-hidden="true"><svg th:replace="~{fragments/icon :: icon('alert')}"></svg></span>
-				<div>
-					<h2 id="investigation-title" class="investigation__title">
-						<span class="investigation__text--required" th:text="#{incident.form.investigation.required}">Investigation required</span>
-						<span class="investigation__text--optional" th:text="#{incident.form.card.severity}">Investigation</span>
-					</h2>
-					<p class="investigation__hint">
-						<span class="investigation__text--required" th:text="#{incident.form.investigation.required.hint}">High and Critical incidents need these details and a safety supervisor sign-off.</span>
-						<span class="investigation__text--optional" th:text="#{incident.form.investigation.optional.hint}">Optional for Low and Medium incidents. Required when the severity is High or Critical.</span>
-					</p>
-				</div>
-			</div>
-			<div class="investigation__body">
-				<div class="field" th:classappend="${#fields.hasErrors('rootCause')} ? 'field--error'">
-					<label class="field__label" for="rootCause"><span th:text="#{incident.field.rootCause}">Root cause</span><span class="field__req" aria-hidden="true">*</span></label>
-					<textarea class="control" rows="4" th:field="*{rootCause}" th:placeholder="#{incident.field.rootCause.placeholder}"
-					          th:attr="aria-invalid=${#fields.hasErrors('rootCause')} ? 'true', aria-describedby=${#fields.hasErrors('rootCause')} ? 'rootCause-error'"></textarea>
-					<p class="field__error" id="rootCause-error" th:if="${#fields.hasErrors('rootCause')}" th:errors="*{rootCause}">Root cause is required</p>
-				</div>
-				<div class="form-grid form-grid--2">
-					<div class="field" th:classappend="${#fields.hasErrors('witnesses')} ? 'field--error'">
-						<label class="field__label" for="witnesses"><span th:text="#{incident.field.witnesses}">Witnesses</span><span class="field__req" aria-hidden="true">*</span></label>
-						<input class="control" type="text" th:field="*{witnesses}" th:placeholder="#{incident.field.witnesses.placeholder}"
-						       th:attr="aria-invalid=${#fields.hasErrors('witnesses')} ? 'true', aria-describedby=${#fields.hasErrors('witnesses')} ? 'witnesses-error'">
-						<p class="field__error" id="witnesses-error" th:if="${#fields.hasErrors('witnesses')}" th:errors="*{witnesses}">Enter witnesses or "None"</p>
-					</div>
-					<div class="field" th:classappend="${#fields.hasErrors('medicalTreatment')} ? 'field--error'">
-						<label class="field__label" for="medicalTreatment"><span th:text="#{incident.field.medicalTreatment}">Medical treatment</span><span class="field__req" aria-hidden="true">*</span></label>
-						<input class="control" type="text" th:field="*{medicalTreatment}" th:placeholder="#{incident.field.medicalTreatment.placeholder}"
-						       th:attr="aria-invalid=${#fields.hasErrors('medicalTreatment')} ? 'true', aria-describedby=${#fields.hasErrors('medicalTreatment')} ? 'medicalTreatment-error'">
-						<p class="field__error" id="medicalTreatment-error" th:if="${#fields.hasErrors('medicalTreatment')}" th:errors="*{medicalTreatment}">Enter treatment or "None"</p>
-					</div>
-				</div>
-				<fieldset class="field" th:classappend="${#fields.hasErrors('authorityNotified')} ? 'field--error'"
-				          th:attr="aria-describedby=${#fields.hasErrors('authorityNotified')} ? 'authorityNotified-error'">
-					<legend class="field__label"><span th:text="#{incident.field.authorityNotified.question}">Authority notified?</span><span class="field__req" aria-hidden="true">*</span></legend>
-					<div class="segmented">
-						<input class="segmented__input" type="radio" th:field="*{authorityNotified}" value="true">
-						<label class="segmented__option" th:for="${#ids.prev('authorityNotified')}" th:text="#{common.yes}">Yes</label>
-						<input class="segmented__input" type="radio" th:field="*{authorityNotified}" value="false">
-						<label class="segmented__option" th:for="${#ids.prev('authorityNotified')}" th:text="#{common.no}">No</label>
-					</div>
-					<p class="field__error" id="authorityNotified-error" th:if="${#fields.hasErrors('authorityNotified')}" th:errors="*{authorityNotified}">Select Yes or No</p>
-				</fieldset>
-			</div>
-		</section>
+		<!--/* 2 - investigation: required for High / Critical (AR2), shared with the AI draft forms */-->
+		<section th:replace="~{fragments/investigation :: section('investigation-title', 2, ${highSeverity})}"></section>
 
 		<div class="form-actions form-actions--sticky">
 			<a class="btn btn--secondary" th:href="${isNew} ? @{/sites/{id}/incidents(id=${site.id})} : @{/incidents/{id}(id=${incidentId})}" th:text="#{common.cancel}">Cancel</a>

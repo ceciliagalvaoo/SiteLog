@@ -92,6 +92,7 @@ public class IncidentController {
 			Model model) {
 		SiteListItem site = siteService.getSummary(siteId);
 		model.addAttribute("site", site);
+		model.addAttribute("tabCounts", siteService.tabCounts(siteId));
 		model.addAttribute("contextTitle", site.name());
 		return list(siteId, status, severity, pageable, model);
 	}
@@ -143,6 +144,15 @@ public class IncidentController {
 
 	@GetMapping("/incidents/{id}")
 	public String detail(@PathVariable Long id, Model model) {
+		return detail(model, incidentService, id);
+	}
+
+	/**
+	 * The incident detail page. Also used by {@code CorrectiveActionController} to show the page
+	 * again with the "Mark as done" modal open when its completion note is invalid (no redirect,
+	 * so the field error and the typed text stay; {@code doneActionId} says which modal).
+	 */
+	static String detail(Model model, IncidentService incidentService, Long id) {
 		IncidentDetails incident = incidentService.getDetail(id);
 		model.addAttribute("incident", incident);
 		model.addAttribute("contextTitle", incident.siteName());

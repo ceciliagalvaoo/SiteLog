@@ -102,7 +102,7 @@ class IncidentAccessTests {
 
 	private static CorrectiveActionView action(Long assigneeId) {
 		return new CorrectiveActionView(1L, "Fix the guard rail", assigneeId, assigneeId == null ? null : "Someone",
-				LocalDate.parse("2026-12-10"), CorrectiveActionStatus.OPEN, null, false);
+				LocalDate.parse("2026-12-10"), CorrectiveActionStatus.OPEN, null, false, null, null);
 	}
 
 }

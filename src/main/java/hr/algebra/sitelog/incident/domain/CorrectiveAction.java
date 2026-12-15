@@ -45,6 +45,18 @@ public class CorrectiveAction extends BaseEntity {
 	@Column(name = "completed_at")
 	private Instant completedAt;
 
+	/**
+	 * What was done, required when DONE and only then ({@code ck_corrective_action_completion_note},
+	 * V15; actions completed before V15 carry a neutral backfilled text).
+	 */
+	@Column(name = "completion_note", length = 2000)
+	private String completionNote;
+
+	/** Who marked it as done; {@code null} for actions completed before V15 (never recorded). */
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = "completed_by")
+	private AppUser completedBy;
+
 	protected CorrectiveAction() {
 	}
 
@@ -98,6 +110,22 @@ public class CorrectiveAction extends BaseEntity {
 	}
 
 	public void setCompletedAt(Instant completedAt) {
+		this.completedAt = completedAt;
+	}
+
+	public String getCompletionNote() {
+		return completionNote;
+	}
+
+	public AppUser getCompletedBy() {
+		return completedBy;
+	}
+
+	/** OPEN / OVERDUE -> DONE: the status, when, by whom and the note in one step (the CHECKs need all of them). */
+	public void complete(String completionNote, AppUser completedBy, Instant completedAt) {
+		this.status = CorrectiveActionStatus.DONE;
+		this.completionNote = completionNote;
+		this.completedBy = completedBy;
 		this.completedAt = completedAt;
 	}
 

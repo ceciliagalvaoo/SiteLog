@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<body>
+<!--/*
+  Tab bar of a site (Figma pp. 29-33): Overview, Daily logs, Incidents, Compliance. One fragment
+  for the three pages that show it, so the bar is the same everywhere:
+    site/detail.html          (current 'overview' or 'logs')
+    incident/list.html        (current 'incidents', the per-site list)
+    report/compliance.html    (current 'compliance', the site's report)
+
+  siteTabs(siteId, current, counts)
+    siteId  - id of the site
+    current - 'overview' | 'logs' | 'incidents' | 'compliance' (gets aria-current="page")
+    counts  - SiteTabCounts from SiteService.tabCounts: the TOTAL daily logs and incidents of the
+              site, never the size of a filtered list, so the numbers do not change with the tab
+              or with the status / severity filter of the incident list.
+*/-->
+<nav th:fragment="siteTabs(siteId, current, counts)" class="tabs" th:aria-label="#{site.detail.tabs}">
+	<a class="tabs__link" th:href="@{/sites/{id}(id=${siteId})}" th:aria-current="${current == 'overview'} ? 'page'"
+	   th:text="#{site.tab.overview}">Overview</a>
+	<a class="tabs__link" th:href="@{/sites/{id}(id=${siteId}, tab='logs')}" th:aria-current="${current == 'logs'} ? 'page'">
+		<span th:text="#{site.tab.logs}">Daily logs</span>
+		<span class="tabs__count" th:text="${counts.dailyLogs}">4</span>
+	</a>
+	<a class="tabs__link" th:href="@{/sites/{id}/incidents(id=${siteId})}" th:aria-current="${current == 'incidents'} ? 'page'">
+		<span th:text="#{site.tab.incidents}">Incidents</span>
+		<span class="tabs__count" th:text="${counts.incidents}">3</span>
+	</a>
+	<a class="tabs__link" th:href="@{/sites/{id}/compliance(id=${siteId})}" th:aria-current="${current == 'compliance'} ? 'page'"
+	   th:text="#{site.tab.compliance}">Compliance</a>
+</nav>
+</body>
+</html>

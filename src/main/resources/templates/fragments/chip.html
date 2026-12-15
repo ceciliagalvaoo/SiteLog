@@ -17,7 +17,8 @@
      user     ACTIVE, INACTIVE                                   teal, grey
      role     ADMIN, SITE_MANAGER, SAFETY_SUPERVISOR, INSPECTOR  purple, blue, yellow, neutral
      site     ACTIVE, FINISHED                                   teal, grey
-     draft    PENDING_REVIEW, NEEDS_MANUAL_INPUT, ACCEPTED, REJECTED  lavender, amber, green, grey
+     draft    MANAGER_REVIEW, PENDING_REVIEW, NEEDS_MANUAL_INPUT,    blue, lavender, amber,
+              ACCEPTED, REJECTED, DISCARDED                         green, grey, grey
      reopen   PENDING, APPROVED, REJECTED                       amber, green, grey
   Examples:
      <span th:replace="~{fragments/chip :: status('log', ${log.status})}"></span>

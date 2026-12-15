@@ -254,18 +254,27 @@ class ReopenAndIncidentFlowTests {
 		Long actionId = as(SUPERVISOR, () -> actionService.create(incidentId, v2,
 				new CorrectiveActionCommand("Install guard rails", managerId, LocalDate.now().plusDays(3))));
 		Long v3 = as(SUPERVISOR, () -> incidentService.getDetail(incidentId)).version();
+		assertThat(count("select count(*) from notification n join app_user u on u.id = n.recipient_id "
+				+ "where u.email = ? and n.type = 'CORRECTIVE_ACTION_ASSIGNED' and n.link = ?", MANAGER,
+				"/incidents/" + incidentId))
+			.as("the assignee is told about the new action").isEqualTo(1);
 		assertThat(v3).as("a child change bumps the incident version").isGreaterThan(v2);
 		assertThatThrownBy(() -> as(SUPERVISOR, () -> incidentService.close(incidentId, v3)))
 			.isInstanceOf(InvalidTransitionException.class);
 
 		// the assignee (a site manager) marks his action as done
-		as(MANAGER, () -> actionService.markDone(incidentId, actionId, v3));
+		as(MANAGER, () -> actionService.markDone(incidentId, actionId, v3, "  Guard rails installed on every level  "));
 		Long v4 = as(SUPERVISOR, () -> incidentService.getDetail(incidentId)).version();
 		as(SUPERVISOR, () -> incidentService.close(incidentId, v4));
 
 		IncidentDetails closed = as(INSPECTOR, () -> incidentService.getDetail(incidentId));
 		assertThat(closed.status()).isEqualTo(IncidentStatus.CLOSED);
 		assertThat(closed.signedOffByName()).isEqualTo("Ivana Babić");
+		assertThat(closed.correctiveActions()).singleElement().satisfies(action -> {
+			assertThat(action.completionNote()).isEqualTo("Guard rails installed on every level");
+			assertThat(action.completedByName()).isEqualTo("Marko Kovačević");
+			assertThat(action.completedAt()).isNotNull();
+		});
 		assertThat(closed.timeline()).extracting(DomainActionView::action).containsExactly(
 				DomainActionType.INCIDENT_REPORTED, DomainActionType.INCIDENT_REVIEW_STARTED,
 				DomainActionType.INCIDENT_SIGNED_OFF, DomainActionType.CORRECTIVE_ACTION_ADDED,

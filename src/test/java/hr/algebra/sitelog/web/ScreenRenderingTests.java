@@ -267,9 +267,17 @@ class ScreenRenderingTests {
 		return id("select d.id from incident_draft d join site s on s.id = d.site_id where s.code = '" + siteCode + "'");
 	}
 
-	/** The ST-01 seed draft as the provider would have left it: no answer at all (Figma 26). */
+	/** A seed draft moved back to the site manager (V14: MANAGER_REVIEW, not sent), in the rolled-back transaction. */
+	private long unsentDraft(String siteCode) {
+		long draft = draftId(siteCode);
+		jdbc.update("update incident_draft set status = 'MANAGER_REVIEW', submitted_by = null, submitted_at = null "
+				+ "where id = ?", draft);
+		return draft;
+	}
+
+	/** The ST-01 seed draft, not sent, as the provider would have left it: no answer at all (Figma 26). */
 	private long providerFailedDraft() {
-		long draft = draftId("ST-01");
+		long draft = unsentDraft("ST-01");
 		jdbc.update("update incident_draft set manual_input_reason = 'TIMEOUT' where id = ?", draft);
 		return draft;
 	}
@@ -282,8 +290,8 @@ class ScreenRenderingTests {
 		long manual = draftId("ST-01");
 		for (String page : List.of("/assisted-reporting", "/assisted-reporting?siteId=" + siteId("ZG-01"),
 				"/assisted-reporting/drafts", "/assisted-reporting/drafts?status=ACCEPTED",
-				"/assisted-reporting/drafts?status=REJECTED", "/assisted-reporting/drafts/" + accepted,
-				"/assisted-reporting/drafts/" + pending)) {
+				"/assisted-reporting/drafts?status=REJECTED", "/assisted-reporting/drafts?status=DISCARDED",
+				"/assisted-reporting/drafts/" + accepted, "/assisted-reporting/drafts/" + pending)) {
 			assertRendersWithoutMissingKeys(page, lang, MANAGER);
 		}
 		for (String page : List.of("/assisted-reporting", "/assisted-reporting/drafts",
@@ -291,6 +299,10 @@ class ScreenRenderingTests {
 				"/assisted-reporting/drafts/" + manual)) {
 			assertRendersWithoutMissingKeys(page, lang, SUPERVISOR);
 		}
+		// V14: the manager's form on his unsent draft, read-only for the supervisor
+		long unsent = unsentDraft("ZG-02");
+		assertRendersWithoutMissingKeys("/assisted-reporting/drafts/" + unsent, lang, MANAGER);
+		assertRendersWithoutMissingKeys("/assisted-reporting/drafts/" + unsent, lang, SUPERVISOR);
 		long failed = providerFailedDraft();
 		assertRendersWithoutMissingKeys("/assisted-reporting/drafts/" + failed, lang, SPLIT_MANAGER);
 		assertRendersWithoutMissingKeys("/assisted-reporting/drafts/" + failed, lang, SUPERVISOR);
@@ -326,23 +338,69 @@ class ScreenRenderingTests {
 	}
 
 	@Test
-	void pendingDraftShowsTheAiSuggestionAsNotYetAnIncident() throws Exception {
+	void sentDraftShowsWhoSentItAndTheAiSuggestionAsNotYetAnIncident() throws Exception {
 		mvc.perform(get("/assisted-reporting/drafts/{id}", draftId("ZG-02")))
 			.andExpect(status().isOk())
 			.andExpect(content().string(containsString("AI suggestion")))
-			.andExpect(content().string(containsString("It is not an incident until a safety supervisor signs it.")))
+			.andExpect(content().string(containsString("kept unchanged")))
+			.andExpect(content().string(containsString("Sent by Marko")))
 			.andExpect(content().string(containsString("Needs supervisor signature")))
 			.andExpect(content().string(containsString("chip--draft-pending_review")))
 			.andExpect(content().string(containsString("chip--severity-medium")))
 			.andExpect(content().string(containsString("Babić Concrete")))
 			.andExpect(content().string(containsString("Area closed and pallet restacked.")))
-			.andExpect(content().string(containsString("Waiting for a safety supervisor")));
+			.andExpect(content().string(containsString("Waiting for a safety supervisor")))
+			// already sent: the site manager has no form any more
+			.andExpect(content().string(not(containsString("id=\"draft-review-form\""))));
+	}
+
+	@Test
+	void unsentDraftGivesTheSiteManagerTheFormWithTheSeverityGuideAndTheInvestigation() throws Exception {
+		long draft = unsentDraft("ZG-02");
+		mvc.perform(get("/assisted-reporting/drafts/{id}", draft))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("chip--draft-manager_review")))
+			.andExpect(content().string(containsString("id=\"draft-review-form\"")))
+			.andExpect(content().string(containsString("Send to supervisor")))
+			.andExpect(content().string(containsString("/assisted-reporting/drafts/" + draft + "/submit")))
+			.andExpect(content().string(containsString("/assisted-reporting/drafts/" + draft + "/discard")))
+			.andExpect(content().string(containsString("Not sent yet")))
+			.andExpect(content().string(containsString("aria-describedby=\"severity-guide\"")))
+			.andExpect(content().string(containsString("An injury that needs medical treatment beyond first aid")))
+			.andExpect(content().string(containsString("data-investigation")))
+			.andExpect(content().string(not(containsString("Sign and create incident"))));
 	}
 
 	@Test
 	@WithUserDetails(SUPERVISOR)
+	void unsentDraftIsReadOnlyForTheSupervisor() throws Exception {
+		mvc.perform(get("/assisted-reporting/drafts/{id}", unsentDraft("ZG-02")))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("With the site manager")))
+			.andExpect(content().string(not(containsString("id=\"draft-review-form\""))))
+			.andExpect(content().string(not(containsString("Sign and create incident"))));
+	}
+
+	@Test
+	@WithUserDetails(SUPERVISOR)
+	void sentDraftIsPreFilledForTheSupervisor_withWhatTheManagerChanged() throws Exception {
+		long draft = draftId("ZG-02");
+		jdbc.update("update incident_draft set severity = 'HIGH', title = 'Blocks fell next to the crew', "
+				+ "root_cause = 'Pallet not strapped' where id = ?", draft);
+		mvc.perform(get("/assisted-reporting/drafts/{id}", draft))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("Sent by Marko")))
+			.andExpect(content().string(containsString("Changed to: High")))
+			.andExpect(content().string(containsString("value=\"Blocks fell next to the crew\"")))
+			.andExpect(content().string(containsString("Pallet not strapped")))
+			.andExpect(content().string(containsString("investigation--required")))
+			.andExpect(content().string(containsString("Sign and create incident")));
+	}
+
+	@Test
+	@WithUserDetails(SPLIT_MANAGER)
 	void needsManualInputMarksTheFieldsTheModelDidNotGive() throws Exception {
-		mvc.perform(get("/assisted-reporting/drafts/{id}", draftId("ST-01")))
+		mvc.perform(get("/assisted-reporting/drafts/{id}", unsentDraft("ST-01")))
 			.andExpect(status().isOk())
 			.andExpect(content().string(containsString("Needs manual input")))
 			.andExpect(content().string(containsString("The AI could not fill in every field.")))
@@ -357,22 +415,22 @@ class ScreenRenderingTests {
 		long draft = providerFailedDraft();
 		mvc.perform(get("/assisted-reporting/drafts/{id}", draft))
 			.andExpect(status().isOk())
-			.andExpect(content().string(containsString("ai-state--error")))
 			.andExpect(content().string(containsString("AI service unavailable")))
 			.andExpect(content().string(containsString("The AI service did not answer in time.")))
 			.andExpect(content().string(containsString("href=\"/sites/" + siteId("ST-01") + "/incidents/new\"")))
+			.andExpect(content().string(containsString("id=\"draft-review-form\"")))
 			.andExpect(content().string(not(containsString("AI suggestion"))));
 	}
 
 	@Test
 	@WithUserDetails(SUPERVISOR)
-	void providerUnavailableLetsTheSupervisorFillInTheDraft() throws Exception {
+	void providerUnavailableUnsentDraftIsReadOnlyForTheSupervisor() throws Exception {
 		long draft = providerFailedDraft();
 		mvc.perform(get("/assisted-reporting/drafts/{id}", draft))
 			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("ai-state--error")))
 			.andExpect(content().string(containsString("AI service unavailable")))
-			.andExpect(content().string(containsString("id=\"draft-review-form\"")))
-			// the supervisor manages no site: no manual form link
+			.andExpect(content().string(not(containsString("id=\"draft-review-form\""))))
 			.andExpect(content().string(not(containsString("/incidents/new\""))));
 	}
 
@@ -407,7 +465,8 @@ class ScreenRenderingTests {
 	}
 
 	@Test
-	void draftListShowsTheOpenDraftsAndTheEmptyFilterState() throws Exception {
+	@WithUserDetails(SUPERVISOR)
+	void draftListShowsTheSentDraftsAndTheEmptyFilterState() throws Exception {
 		mvc.perform(get("/assisted-reporting/drafts"))
 			.andExpect(status().isOk())
 			.andExpect(content().string(containsString("table--drafts")))
@@ -418,6 +477,30 @@ class ScreenRenderingTests {
 			.andExpect(status().isOk())
 			.andExpect(content().string(containsString("No drafts to show.")))
 			.andExpect(content().string(containsString("No draft has this status.")));
+	}
+
+	@Test
+	void draftListOfTheSiteManagerShowsHisUnsentDrafts_andTheSupervisorsQueueDoesNot() throws Exception {
+		mvc.perform(get("/assisted-reporting/drafts"))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("My drafts to send")))
+			.andExpect(content().string(not(containsString("Pallet of blocks tipped"))));
+		unsentDraft("ZG-02");
+		mvc.perform(get("/assisted-reporting/drafts"))
+			.andExpect(content().string(containsString("Pallet of blocks tipped")))
+			.andExpect(content().string(containsString("chip--draft-manager_review")));
+		mvc.perform(get("/assisted-reporting/drafts").with(user(userDetailsService.loadUserByUsername(SUPERVISOR))))
+			.andExpect(content().string(not(containsString("Pallet of blocks tipped"))));
+	}
+
+	@Test
+	void incidentFormShowsWhatEachSeverityMeans() throws Exception {
+		mvc.perform(get("/sites/{id}/incidents/new", siteId("ZG-01")).cookie(new Cookie("lang", "hr")))
+			.andExpect(status().isOk())
+			.andExpect(content().string(containsString("data-severity-select")))
+			.andExpect(content().string(containsString("aria-describedby=\"severity-guide\"")))
+			.andExpect(content().string(containsString("Što znače razine")))
+			.andExpect(content().string(containsString("Ako niste sigurni između dvije razine, odaberite višu.")));
 	}
 
 	// ------------------------------------------------------------------ M4-01: compliance report (Figma 27, 33)

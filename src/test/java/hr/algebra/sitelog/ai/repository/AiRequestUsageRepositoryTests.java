@@ -66,17 +66,21 @@ class AiRequestUsageRepositoryTests {
 	}
 
 	@Test
-	void draft_roundTripsTheV8ColumnsAndTheCrewNames() {
+	void draft_roundTripsTheV8AndV14ColumnsAndTheCrewNames() {
 		var site = sites.findAll().getFirst();
 		var author = users.getReferenceById(userId("manager@sitelog.test"));
 		IncidentDraft draft = new IncidentDraft(site, "Forklift hit a rack.", author, java.time.Instant.now());
-		draft.needsManualInput(ManualInputReason.UNKNOWN_CREW, Severity.MEDIUM, IncidentCategory.MACHINERY,
-				List.of("Elektro Novak", "Babić Concrete"), "Machine stopped.", "A crew that is not registered.");
+		draft.recordAiProposal(Severity.MEDIUM, IncidentCategory.MACHINERY, List.of("Elektro Novak", "Babić Concrete"),
+				"Machine stopped.", "A crew that is not registered.", ManualInputReason.UNKNOWN_CREW);
 		Long id = drafts.saveAndFlush(draft).getId();
 		entityManager.clear();
 
 		IncidentDraft loaded = drafts.findDetailById(id).orElseThrow();
-		assertThat(loaded.getStatus()).isEqualTo(IncidentDraftStatus.NEEDS_MANUAL_INPUT);
+		assertThat(loaded.getStatus()).isEqualTo(IncidentDraftStatus.MANAGER_REVIEW);
+		assertThat(loaded.getSubmittedBy()).isNull();
+		assertThat(loaded.getAiSeverity()).isEqualTo(Severity.MEDIUM);
+		assertThat(loaded.getAiAffectedCrewNames()).containsExactly("Elektro Novak", "Babić Concrete");
+		assertThat(loaded.getAiImmediateAction()).isEqualTo("Machine stopped.");
 		assertThat(loaded.getManualInputReason()).isEqualTo(ManualInputReason.UNKNOWN_CREW);
 		assertThat(loaded.getAffectedCrewNames()).containsExactly("Elektro Novak", "Babić Concrete");
 		assertThat(loaded.getRationale()).isEqualTo("A crew that is not registered.");
@@ -91,6 +95,25 @@ class AiRequestUsageRepositoryTests {
 		assertThat(all).extracting(IncidentDraft::getStatus).contains(IncidentDraftStatus.PENDING_REVIEW);
 		assertThat(all).filteredOn(d -> d.getStatus() == IncidentDraftStatus.NEEDS_MANUAL_INPUT)
 			.allSatisfy(d -> assertThat(d.getManualInputReason()).isNotNull());
+	}
+
+	/** V14 backfill: drafts from before the manager's review count as sent by their author when created. */
+	@Test
+	void seedDrafts_afterV14_wereSentByTheirAuthor_andKeepTheAiProposal() {
+		// the three V4 rows (written on 28-30 Oct 2026, before V14)
+		assertThat(jdbc.queryForObject("""
+				select count(*) from incident_draft
+				where created_at < '2026-11-01' and submitted_by = created_by and submitted_at = created_at""",
+				Long.class)).isEqualTo(3L);
+		// the accepted one can no longer change: its AI columns and its signed incident fields
+		assertThat(jdbc.queryForMap("""
+				select d.ai_severity, d.ai_category, d.ai_affected_crews, d.title = i.title as same_title
+				from incident_draft d join incident i on i.id = d.incident_id
+				where d.created_at < '2026-11-01' and d.status = 'ACCEPTED'"""))
+			.containsEntry("ai_severity", "LOW")
+			.containsEntry("ai_category", "SLIP_TRIP")
+			.containsEntry("ai_affected_crews", "Elektro Novak")
+			.containsEntry("same_title", true);
 	}
 
 }

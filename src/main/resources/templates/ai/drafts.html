@@ -3,14 +3,17 @@
   AI incident drafts (review queue). No own Figma frame: built from the incidents list (p. 15)
   and the assisted reporting chips (Figma 22-26 family) - see docs/design-rationale.md.
   Route: GET /assisted-reporting/drafts?status=&siteId=&page=&sort=createdAt,desc
-         (no status = the open drafts: PENDING_REVIEW and NEEDS_MANUAL_INPUT).
+         (no status = the caller's to-do list: a SITE_MANAGER's drafts not sent yet, MANAGER_REVIEW
+         on his sites; for every other role the drafts sent for review, PENDING_REVIEW and
+         NEEDS_MANUAL_INPUT. An unsent draft is never in the supervisor's default list.)
   Model: page (Page<IncidentDraftListItem>: id, siteId, siteCode, shiftNoteExcerpt, severity,
          category, status, manualInputReason, createdByName, createdAt ZonedDateTime),
          status (selected IncidentDraftStatus or null), siteId (Long or null),
          statuses (IncidentDraftStatus[]).
   Each row links to GET /assisted-reporting/drafts/{id} (the whole row is the link). Severity /
   category may be null (NEEDS_MANUAL_INPUT): shown as "Not proposed". Chips: status('draft', ...),
-  status('severity', ...). Every signed-in user reads the list (the menu entry of the safety
+  status('severity', ...); the severity column shows the current value (as reviewed by people).
+  Every signed-in user reads the list (the menu entry of the safety
   supervisor, inspector and admin); the SITE_MANAGER also gets "New shift note".
 */-->
 <html xmlns:th="http://www.thymeleaf.org"
@@ -47,7 +50,7 @@
 		<label class="field">
 			<span class="field__label" th:text="#{aiDraft.field.status}">Status</span>
 			<select class="control" name="status">
-				<option value="" th:text="#{aiDraft.list.openOnly}">Open (to review)</option>
+				<option value="" th:text="${canWrite} ? #{aiDraft.list.myDrafts} : #{aiDraft.list.openOnly}">Open (to review)</option>
 				<option th:each="s : ${statuses}" th:value="${s}" th:selected="${s == status}"
 				        th:text="#{${'status.draft.' + s}}">AI draft</option>
 			</select>

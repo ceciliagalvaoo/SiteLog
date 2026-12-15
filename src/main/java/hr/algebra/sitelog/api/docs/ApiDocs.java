@@ -9,6 +9,20 @@ public final class ApiDocs {
 
 	public static final String PROBLEM_JSON = "application/problem+json";
 
+	/**
+	 * What each severity level means: the same definitions as the AI prompt
+	 * ({@code prompts/incident-draft.st}, section 3) and the screens' severity guide
+	 * ({@code fragments/severity-guide.html}, keys {@code incident.severityGuide.*}). One rule for
+	 * the model, the people and the API clients - change the three together.
+	 */
+	public static final String SEVERITY_GUIDE = "LOW: nobody hurt and little potential for harm. "
+			+ "MEDIUM: nobody hurt or first aid only, but a real potential for serious harm. "
+			+ "HIGH: an injury that needs medical treatment beyond first aid, or lost working time. "
+			+ "CRITICAL: a life-threatening injury, a fatality, a hospital admission, or several people injured. "
+			+ "When unsure between two levels, choose the higher one. "
+			+ "HIGH and CRITICAL need root cause, witnesses, medical treatment and authority notified, "
+			+ "and a safety supervisor sign-off.";
+
 	public static final String BAD_REQUEST = """
 			{"type":"about:blank","title":"Bad Request","status":400,
 			 "detail":"The request has invalid fields; see the errors list.","instance":"/api/v1/sites",
@@ -136,13 +150,18 @@ public final class ApiDocs {
 
 	public static final String CONFLICT_DRAFT_DECIDED = """
 			{"type":"about:blank","title":"Conflict","status":409,
-			 "detail":"This draft has already been accepted or rejected.",
+			 "detail":"This draft is already closed (accepted, rejected or discarded).",
 			 "instance":"/api/v1/incident-drafts/7/accept","code":"aiDraft.flash.alreadyDecided"}""";
+
+	public static final String CONFLICT_DRAFT_ALREADY_SENT = """
+			{"type":"about:blank","title":"Conflict","status":409,
+			 "detail":"This draft has already been sent to a safety supervisor. Only a supervisor can change it now.",
+			 "instance":"/api/v1/incident-drafts/7/submit","code":"aiDraft.flash.alreadySent"}""";
 
 	public static final String UNPROCESSABLE_DRAFT_SEVERITY = """
 			{"type":"about:blank","title":"Unprocessable Content","status":422,
 			 "detail":"High and Critical incidents need root cause, witnesses, medical treatment and authority notification.",
-			 "instance":"/api/v1/incident-drafts/7/accept","code":"incident.flash.missingFields",
+			 "instance":"/api/v1/incident-drafts/7/submit","code":"incident.flash.missingFields",
 			 "errors":[{"field":"rootCause","code":"validation.incident.rootCause.required","message":"Root cause is required"},
 			           {"field":"witnesses","code":"validation.incident.witnesses.required","message":"Enter witnesses or \\"None\\""}]}""";
 

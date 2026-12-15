@@ -156,6 +156,19 @@ class DailyLogApiControllerTests extends WebSliceTest {
 	}
 
 	@Test
+	void create_beforeTheSiteStartDate_is422OnLogDate() throws Exception {
+		when(dailyLogService.create(eq(3L), any()))
+			.thenThrow(new InvalidFieldException("logDate", DailyLogService.DATE_BEFORE_SITE_START));
+
+		mvc.perform(post("/api/v1/sites/3/daily-logs").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+			.content(CREATE_BODY))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.code").value(DailyLogService.DATE_BEFORE_SITE_START))
+			.andExpect(jsonPath("$.errors[0].field").value("logDate"))
+			.andExpect(jsonPath("$.errors[0].message").value("Date cannot be before the site's start date"));
+	}
+
+	@Test
 	void create_duplicateDate_is422() throws Exception {
 		when(dailyLogService.create(eq(3L), any()))
 			.thenThrow(new InvalidFieldException("logDate", DailyLogService.DATE_DUPLICATE));

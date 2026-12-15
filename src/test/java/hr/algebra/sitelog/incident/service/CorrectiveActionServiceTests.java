@@ -9,8 +9,12 @@ import static hr.algebra.sitelog.support.TestEntities.site;
 import static hr.algebra.sitelog.support.TestEntities.user;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -19,6 +23,9 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -33,11 +40,14 @@ import hr.algebra.sitelog.incident.domain.Incident;
 import hr.algebra.sitelog.incident.domain.IncidentStatus;
 import hr.algebra.sitelog.incident.domain.Severity;
 import hr.algebra.sitelog.incident.repository.IncidentRepository;
+import hr.algebra.sitelog.notification.domain.NotificationType;
+import hr.algebra.sitelog.notification.service.NotificationPublisher;
 import hr.algebra.sitelog.site.domain.Site;
 import hr.algebra.sitelog.support.TestEntities;
 import hr.algebra.sitelog.user.domain.AppUser;
 import hr.algebra.sitelog.user.domain.RoleName;
 import hr.algebra.sitelog.user.repository.AppUserRepository;
+import hr.algebra.sitelog.user.service.CurrentUserProvider;
 
 /** Corrective actions: due date, assignee, DONE is final, closed incident, version of the incident. */
 @ExtendWith(MockitoExtension.class)
@@ -51,6 +61,12 @@ class CorrectiveActionServiceTests {
 	@Mock
 	AppUserRepository users;
 
+	@Mock
+	CurrentUserProvider currentUser;
+
+	@Mock
+	NotificationPublisher notifications;
+
 	private CorrectiveActionService service;
 
 	private final AppUser manager = manager(7L);
@@ -63,7 +79,8 @@ class CorrectiveActionServiceTests {
 
 	@BeforeEach
 	void setUp() {
-		service = new CorrectiveActionService(incidents, users, TestEntities.fixedClock());
+		service = new CorrectiveActionService(incidents, users, currentUser, notifications, TestEntities.fixedClock());
+		lenient().when(currentUser.currentUserId()).thenReturn(supervisor.getId());
 		incident = incident(INCIDENT_ID, site, Severity.HIGH, IncidentStatus.SIGNED_OFF, manager, 5);
 		lenient().when(incidents.findForChildUpdateById(INCIDENT_ID)).thenReturn(Optional.of(incident));
 		lenient().when(incidents.findDetailById(INCIDENT_ID)).thenReturn(Optional.of(incident));
@@ -189,20 +206,113 @@ class CorrectiveActionServiceTests {
 	}
 
 	@Test
-	void markDone_setsDoneAndTheCompletionTime() {
+	void markDone_setsDoneTheCompletionTimeTheTrimmedNoteAndWhoCompletedIt() {
 		CorrectiveAction action = action(1L, incident, CorrectiveActionStatus.OVERDUE, TODAY.minusDays(1), manager);
+		when(currentUser.currentUserId()).thenReturn(7L);
+		when(users.getReferenceById(7L)).thenReturn(manager);
 
-		service.markDone(INCIDENT_ID, 1L, 5L);
+		service.markDone(INCIDENT_ID, 1L, 5L, "  Toe boards fitted on level 2  ");
 
 		assertThat(action.getStatus()).isEqualTo(CorrectiveActionStatus.DONE);
 		assertThat(action.getCompletedAt()).isEqualTo(NOW);
+		assertThat(action.getCompletionNote()).isEqualTo("Toe boards fitted on level 2");
+		assertThat(action.getCompletedBy()).isSameAs(manager);
+		assertThat(CorrectiveActionView.of(action, TODAY, TestEntities.ZONE)).satisfies(view -> {
+			assertThat(view.completionNote()).isEqualTo("Toe boards fitted on level 2");
+			assertThat(view.completedByName()).isEqualTo(manager.getFullName());
+		});
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = { "   ", "\n\t" })
+	void markDone_withoutACompletionNote_isAFieldErrorAndChangesNothing(String note) {
+		CorrectiveAction action = action(1L, incident, CorrectiveActionStatus.OPEN, TODAY, manager);
+
+		assertThatThrownBy(() -> service.markDone(INCIDENT_ID, 1L, 5L, note))
+			.isInstanceOfSatisfying(InvalidFieldException.class, e -> {
+				assertThat(e.getField()).isEqualTo("completionNote");
+				assertThat(e.getMessageKey()).isEqualTo(CorrectiveActionService.COMPLETION_NOTE_REQUIRED);
+			});
+		assertThat(action.getStatus()).isEqualTo(CorrectiveActionStatus.OPEN);
+		assertThat(action.getCompletionNote()).isNull();
+	}
+
+	@Test
+	void markDone_withATooLongNote_isAFieldError() {
+		action(1L, incident, CorrectiveActionStatus.OPEN, TODAY, manager);
+		String note = "x".repeat(CorrectiveActionService.COMPLETION_NOTE_MAX + 1);
+
+		assertThatThrownBy(() -> service.markDone(INCIDENT_ID, 1L, 5L, note))
+			.isInstanceOfSatisfying(InvalidFieldException.class, e -> assertThat(e.getMessageKey())
+				.isEqualTo(CorrectiveActionService.COMPLETION_NOTE_TOO_LONG));
+	}
+
+	@Test
+	void checkMayComplete_findsTheActionOfTheIncident_orIsNotFound() {
+		action(1L, incident, CorrectiveActionStatus.OPEN, TODAY, manager);
+
+		service.checkMayComplete(INCIDENT_ID, 1L);
+		assertThatThrownBy(() -> service.checkMayComplete(INCIDENT_ID, 2L)).isInstanceOf(NotFoundException.class);
+		when(incidents.findDetailById(99L)).thenReturn(Optional.empty());
+		assertThatThrownBy(() -> service.checkMayComplete(99L, 1L)).isInstanceOf(NotFoundException.class);
 	}
 
 	@Test
 	void markDone_twice_isRefused() {
 		action(1L, incident, CorrectiveActionStatus.DONE, TODAY, manager);
 
-		assertThatThrownBy(() -> service.markDone(INCIDENT_ID, 1L, 5L)).isInstanceOf(InvalidTransitionException.class);
+		assertThatThrownBy(() -> service.markDone(INCIDENT_ID, 1L, 5L, "Again"))
+			.isInstanceOf(InvalidTransitionException.class);
+	}
+
+	// ------------------------------------------------------------------ assignee notification
+
+	@Test
+	void create_withAnAssignee_notifiesTheAssigneeWithALinkToTheIncident() {
+		when(users.findWithRoleById(7L)).thenReturn(Optional.of(manager));
+
+		service.create(INCIDENT_ID, 5L, command(7L, TODAY.plusDays(3)));
+
+		verify(notifications).notifyUser(manager, NotificationType.CORRECTIVE_ACTION_ASSIGNED,
+				"/incidents/" + INCIDENT_ID, site.getCode(), incident.getTitle(), "Install toe boards",
+				TODAY.plusDays(3));
+	}
+
+	@Test
+	void create_withoutAssignee_orAssignedToTheCallerHimself_notifiesNobody() {
+		when(users.findWithRoleById(9L)).thenReturn(Optional.of(supervisor));
+
+		service.create(INCIDENT_ID, 5L, command(null, TODAY));
+		service.create(INCIDENT_ID, 5L, command(9L, TODAY));
+
+		verifyNoInteractions(notifications);
+	}
+
+	@Test
+	void update_toAnotherAssignee_notifiesTheNewOne_butAnUnchangedAssigneeIsNotNotifiedAgain() {
+		AppUser other = user(8L, "Luka Matic", RoleName.SITE_MANAGER, true);
+		CorrectiveAction action = action(1L, incident, CorrectiveActionStatus.OPEN, TODAY.plusDays(2), manager);
+		when(users.findWithRoleById(8L)).thenReturn(Optional.of(other));
+
+		service.update(INCIDENT_ID, 1L, 5L, command(7L, TODAY.plusDays(4)));
+		verifyNoInteractions(notifications);
+
+		service.update(INCIDENT_ID, 1L, 5L, command(8L, TODAY.plusDays(4)));
+		assertThat(action.getAssignee()).isSameAs(other);
+		verify(notifications).notifyUser(eq(other), eq(NotificationType.CORRECTIVE_ACTION_ASSIGNED),
+				eq("/incidents/" + INCIDENT_ID), any(Object[].class));
+	}
+
+	@Test
+	void update_fromNoAssigneeToOne_notifiesIt() {
+		action(1L, incident, CorrectiveActionStatus.OPEN, TODAY.plusDays(2), null);
+		when(users.findWithRoleById(7L)).thenReturn(Optional.of(manager));
+
+		service.update(INCIDENT_ID, 1L, 5L, command(7L, TODAY.plusDays(2)));
+
+		verify(notifications).notifyUser(eq(manager), eq(NotificationType.CORRECTIVE_ACTION_ASSIGNED),
+				eq("/incidents/" + INCIDENT_ID), any(Object[].class));
 	}
 
 	@Test

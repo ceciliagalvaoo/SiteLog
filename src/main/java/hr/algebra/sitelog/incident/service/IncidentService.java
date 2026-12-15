@@ -56,8 +56,9 @@ import hr.algebra.sitelog.user.service.CurrentUserProvider;
  *
  * <ul>
  * <li><b>Report</b> - the SITE_MANAGER of the site ({@code @siteAccess}); optional link to a
- * daily log of the same site; affected crews must be active. A HIGH / CRITICAL report notifies
- * every active safety supervisor (HIGH_SEVERITY_INCIDENT).</li>
+ * daily log of the same site; affected crews must be active; the date inside the site's period.
+ * Every report notifies every active safety supervisor: HIGH_SEVERITY_INCIDENT for HIGH /
+ * CRITICAL, INCIDENT_REPORTED for LOW / MEDIUM (decision of 15 Dec 2026).</li>
  * <li><b>Required fields by severity</b> - HIGH / CRITICAL need root cause, witnesses, medical
  * treatment and authority notified, checked on report, on every change and again at sign-off
  * ({@link MissingSeverityFieldsException}, 422). The form checks the same with a validation
@@ -99,6 +100,10 @@ public class IncidentService {
 	public static final String DELETE_BLOCKED = "incident.flash.deleteBlocked";
 
 	public static final String OCCURRED_FUTURE = "validation.incident.occurredAt.future";
+
+	public static final String OCCURRED_BEFORE_SITE_START = "validation.incident.occurredAt.beforeSiteStart";
+
+	public static final String OCCURRED_AFTER_SITE_END = "validation.incident.occurredAt.afterSiteEnd";
 
 	public static final String DAILY_LOG_INVALID = "validation.incident.dailyLog.invalid";
 
@@ -194,9 +199,7 @@ public class IncidentService {
 		apply(incident, command);
 		requireSeverityFields(incident);
 		Incident saved = incidents.save(incident);
-		if (saved.getSeverity().requiresExtendedFields()) {
-			notifyHighSeverity(saved);
-		}
+		notifyReported(saved);
 		return saved.getId();
 	}
 
@@ -210,7 +213,9 @@ public class IncidentService {
 	 * <p>Same rules as {@link #report} and {@link #signOff}, nothing weaker: date not in the
 	 * future, daily log of the same site, active crews, and for HIGH / CRITICAL every AR2 field
 	 * ({@link MissingSeverityFieldsException}, 422) - checked before anything is stored. A HIGH /
-	 * CRITICAL incident still notifies the supervisors, as a reported one does.
+	 * CRITICAL incident still notifies the other supervisors (HIGH_SEVERITY_INCIDENT); a LOW /
+	 * MEDIUM one notifies nobody: the supervisor who signed it is the one who would be told, and
+	 * the team already got AI_DRAFT_SUBMITTED when the draft was sent.
 	 * @param reportedById the author of the shift note (the draft's {@code created_by})
 	 * @return the id of the new incident
 	 */
@@ -353,17 +358,37 @@ public class IncidentService {
 		return currentUser.currentUser().hasRole(RoleName.SAFETY_SUPERVISOR);
 	}
 
-	/** Fields shared by report and update: date check, daily log link, crews, AR2 fields. */
+	/** Fields shared by report and update: date checks, daily log link, crews, AR2 fields. */
 	private void apply(Incident incident, IncidentCommand command) {
-		if (command.occurredAt() != null && command.occurredAt().isAfter(Instant.now(clock))) {
-			throw new InvalidFieldException("occurredAt", OCCURRED_FUTURE);
-		}
+		checkOccurredAt(incident.getSite(), command.occurredAt());
 		incident.setDailyLog(dailyLogFor(incident.getSite().getId(), command.dailyLogId()));
 		syncCrews(incident, command.affectedCrewIds());
 		incident.setRootCause(IncidentRules.blankToNull(command.rootCause()));
 		incident.setWitnesses(IncidentRules.blankToNull(command.witnesses()));
 		incident.setMedicalTreatment(IncidentRules.blankToNull(command.medicalTreatment()));
 		incident.setAuthorityNotified(command.authorityNotified());
+	}
+
+	/**
+	 * When it happened: not in the future, and on a day of the site's period (in the sites' time
+	 * zone) - the same rule as for daily logs, because the compliance report counts the incidents
+	 * of a site in a period and an incident cannot happen on a site that has not started or has
+	 * already finished. Applies to report, edit and the incident created from an AI draft.
+	 */
+	private void checkOccurredAt(Site site, Instant occurredAt) {
+		if (occurredAt == null) {
+			return;
+		}
+		if (occurredAt.isAfter(Instant.now(clock))) {
+			throw new InvalidFieldException("occurredAt", OCCURRED_FUTURE);
+		}
+		LocalDate day = LocalDate.ofInstant(occurredAt, clock.getZone());
+		if (site.startsAfter(day)) {
+			throw new InvalidFieldException("occurredAt", OCCURRED_BEFORE_SITE_START);
+		}
+		if (site.endsBefore(day)) {
+			throw new InvalidFieldException("occurredAt", OCCURRED_AFTER_SITE_END);
+		}
 	}
 
 	private DailyLog dailyLogFor(Long siteId, Long dailyLogId) {
@@ -399,8 +424,27 @@ public class IncidentService {
 		}
 	}
 
+	/**
+	 * A new report reaches every safety supervisor, whatever its severity: HIGH / CRITICAL with the
+	 * urgent HIGH_SEVERITY_INCIDENT text, LOW / MEDIUM with INCIDENT_REPORTED (review it, add
+	 * corrective actions or raise the severity). Who may sign / close does not change (AR2).
+	 */
+	private void notifyReported(Incident incident) {
+		if (incident.getSeverity().requiresExtendedFields()) {
+			notifyHighSeverity(incident);
+		}
+		else {
+			notifySupervisors(incident, NotificationType.INCIDENT_REPORTED);
+		}
+	}
+
 	private void notifyHighSeverity(Incident incident) {
-		notifications.notifyRole(RoleName.SAFETY_SUPERVISOR, NotificationType.HIGH_SEVERITY_INCIDENT,
+		notifySupervisors(incident, NotificationType.HIGH_SEVERITY_INCIDENT);
+	}
+
+	/** Every active safety supervisor except the signed-in user who caused the event. */
+	private void notifySupervisors(Incident incident, NotificationType type) {
+		notifications.notifyRoleExcept(RoleName.SAFETY_SUPERVISOR, currentUser.currentUserId(), type,
 				"/incidents/" + incident.getId(), incident.getSite().getCode(), incident.getSeverity().name(),
 				incident.getTitle());
 	}

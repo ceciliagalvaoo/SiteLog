@@ -58,6 +58,7 @@ public class ComplianceReportController {
 		SiteListItem site = siteService.getSummary(siteId);
 		filter.setSiteId(siteId);
 		model.addAttribute("site", site);
+		model.addAttribute("tabCounts", siteService.tabCounts(siteId));
 		model.addAttribute("contextTitle", site.name());
 		return render(filter, result, ActionFilter.fromParam(actions), pageable, "/sites/" + siteId + "/compliance",
 				model);

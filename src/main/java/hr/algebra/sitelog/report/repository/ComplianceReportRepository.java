@@ -145,7 +145,7 @@ public interface ComplianceReportRepository extends Repository<Site, Long> {
 	 * the {@link Pageable} (property names of {@code CorrectiveAction}, alias {@code ca}), filtered by
 	 * the status as of today ({@code ALL}, {@code OPEN}, {@code DONE},
 	 * {@code OVERDUE} - the same rule as {@link #correctiveActionCounts}); {@code siteId = null}
-	 * means every site. Assignee is a left join (optional relation).
+	 * means every site. Assignee and completer are left joins (optional relations).
 	 */
 	default Page<ComplianceActionRow> correctiveActions(Long siteId, Instant from, Instant toExclusive,
 			LocalDate today, String filter, Pageable pageable) {
@@ -168,11 +168,13 @@ public interface ComplianceReportRepository extends Repository<Site, Long> {
 
 	String ACTION_ROWS = """
 			select new hr.algebra.sitelog.report.repository.ComplianceActionRow(
-			    ca.id, ca.description, i.id, i.title, s.id, s.code, a.fullName, ca.dueDate, ca.status, ca.completedAt)
+			    ca.id, ca.description, i.id, i.title, s.id, s.code, a.fullName, ca.dueDate, ca.status, ca.completedAt,
+			    ca.completionNote, cb.fullName)
 			from CorrectiveAction ca
 			join ca.incident i
 			join i.site s
 			left join ca.assignee a
+			left join ca.completedBy cb
 			where i.occurredAt >= :from and i.occurredAt < :toExclusive""";
 
 	String ACTION_ROW_COUNT = """

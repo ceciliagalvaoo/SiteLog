@@ -105,7 +105,9 @@ public class SiteApiController {
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.FORBIDDEN)))
 	@ApiResponse(responseCode = "404", description = "No site with this id",
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.NOT_FOUND)))
-	@ApiResponse(responseCode = "422", description = "Code already used, or the manager is not an active site manager",
+	@ApiResponse(responseCode = "422", description = """
+			Code already used, the manager is not an active site manager, or the new period leaves out \
+			existing records (start date after the earliest daily log / incident, end date before the latest)""",
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.UNPROCESSABLE_SITE)))
 	public SiteResponse update(@PathVariable Long id, @Validated @RequestBody SiteRequest request) {
 		siteService.update(id, request.toCommand());

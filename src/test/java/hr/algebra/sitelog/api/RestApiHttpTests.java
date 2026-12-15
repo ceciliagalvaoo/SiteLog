@@ -45,8 +45,11 @@ class RestApiHttpTests {
 
 	static final String TEST_SITE = "API-T1";
 
-	/** Far in the past: no seed log uses it and it is never "in the future". */
-	static final String TEST_DATE = "2001-01-15";
+	/**
+	 * In the past, no seed log uses it, and inside the period of the manager's first seed site
+	 * (ZG-01 starts on 2 Mar 2026): since V15 a log must be dated within its site's period.
+	 */
+	static final String TEST_DATE = "2026-03-03";
 
 	static final String TEST_INCIDENT = "API test incident";
 
@@ -157,14 +160,17 @@ class RestApiHttpTests {
 		Client manager = signedIn("manager@sitelog.test");
 		long siteId = jdbc.queryForObject("""
 				select s.id from site s join app_user u on u.id = s.manager_id
-				where u.email = 'manager@sitelog.test' order by s.id limit 1""", Long.class);
+				where u.email = 'manager@sitelog.test'
+				  and s.start_date <= ?::date and (s.end_date is null or s.end_date >= ?::date)
+				  and not exists (select 1 from daily_log d where d.site_id = s.id and d.log_date = ?::date)
+				order by s.id limit 1""", Long.class, TEST_DATE, TEST_DATE, TEST_DATE);
 		long crewId = jdbc.queryForObject("select id from crew where active order by id limit 1", Long.class);
 
 		HttpResponse<String> created = manager.send("POST", "/api/v1/sites/" + siteId + "/daily-logs", """
 				{"logDate":"%s","weather":"SUNNY","workEntries":[{"description":"API entry",
 				  "crewAssignments":[{"crewId":%d,"hoursWorked":8,"workerCount":3}]}]}""".formatted(TEST_DATE, crewId));
 
-		assertThat(created.statusCode()).isEqualTo(201);
+		assertThat(created.statusCode()).as(created.body()).isEqualTo(201);
 		assertThat(created.body()).contains("\"status\":\"DRAFT\"", "\"version\":0");
 		String path = URI.create(created.headers().firstValue("Location").orElseThrow()).getPath();
 
@@ -215,7 +221,10 @@ class RestApiHttpTests {
 		Client supervisor = signedIn("supervisor@sitelog.test");
 		long siteId = jdbc.queryForObject("""
 				select s.id from site s join app_user u on u.id = s.manager_id
-				where u.email = 'manager@sitelog.test' order by s.id limit 1""", Long.class);
+				where u.email = 'manager@sitelog.test'
+				  and s.start_date <= ?::date and (s.end_date is null or s.end_date >= ?::date)
+				  and not exists (select 1 from daily_log d where d.site_id = s.id and d.log_date = ?::date)
+				order by s.id limit 1""", Long.class, TEST_DATE, TEST_DATE, TEST_DATE);
 		String occurredAt = OffsetDateTime.now(ZoneOffset.UTC).minusDays(1).truncatedTo(ChronoUnit.MINUTES).toString();
 		String report = """
 				{"occurredAt":"%s","title":"%s","description":"Worker slipped on the wet deck",
@@ -267,10 +276,15 @@ class RestApiHttpTests {
 		assertThat(close.statusCode()).isEqualTo(409);
 		assertThat(close.body()).contains("\"code\":\"incident.flash.close.openActions\"");
 
-		HttpResponse<String> done = supervisor.send("POST", actionPath + "/done",
+		HttpResponse<String> noNote = supervisor.send("POST", actionPath + "/done",
 				"{\"incidentVersion\":" + afterAction + "}");
+		assertThat(noNote.statusCode()).as("the completion note is required").isEqualTo(400);
+		assertThat(noNote.body()).contains("\"field\":\"completionNote\"");
+
+		HttpResponse<String> done = supervisor.send("POST", actionPath + "/done",
+				"{\"incidentVersion\":" + afterAction + ",\"completionNote\":\"Rails installed\"}");
 		assertThat(done.statusCode()).isEqualTo(200);
-		assertThat(done.body()).contains("\"status\":\"DONE\"");
+		assertThat(done.body()).contains("\"status\":\"DONE\"").contains("\"completionNote\":\"Rails installed\"");
 		HttpResponse<String> current = supervisor.get(path);
 		HttpResponse<String> closed = supervisor.send("POST", path + "/close", versionBody(current));
 		assertThat(closed.statusCode()).isEqualTo(200);

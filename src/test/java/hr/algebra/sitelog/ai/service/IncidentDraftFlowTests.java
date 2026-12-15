@@ -3,6 +3,9 @@ package hr.algebra.sitelog.ai.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Locale;
 
 import org.junit.jupiter.api.Test;
@@ -26,8 +29,9 @@ import hr.algebra.sitelog.support.RunAs;
 /**
  * Shift note -> draft end to end on PostgreSQL with the real security and the stub extractor
  * (tests never run with the {@code ai} profile). Proves that a draft is all that is stored -
- * no incident appears without the supervisor's sign-off - and that the cap holds on the
- * persisted counter. The limit is lowered to 3 for this class.
+ * no incident appears without the supervisor's sign-off - that the draft is the site manager's
+ * until he sends it (V14: not in the supervisors' queue, 403 for them, only his own sites), and
+ * that the cap holds on the persisted counter. The limit is lowered to 3 for this class.
  */
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(properties = "sitelog.ai.daily-request-limit=3")
@@ -45,6 +49,9 @@ class IncidentDraftFlowTests {
 
 	@Autowired
 	IncidentDraftService drafts;
+
+	@Autowired
+	IncidentDraftReviewService review;
 
 	@Autowired
 	IncidentDraftExtractor extractor;
@@ -73,7 +80,8 @@ class IncidentDraftFlowTests {
 		IncidentDraftView draft = RunAs.user(users, MANAGER, () -> drafts.createFromShiftNote(siteId("ZG-01"),
 				"A worker of " + crew + " fell from the scaffold, ambulance called.", Locale.ENGLISH));
 
-		assertThat(draft.status()).isEqualTo(IncidentDraftStatus.PENDING_REVIEW);
+		assertThat(draft.status()).isEqualTo(IncidentDraftStatus.MANAGER_REVIEW);
+		assertThat(draft.ai().severity()).isEqualTo(Severity.CRITICAL);
 		assertThat(draft.severity()).isEqualTo(Severity.CRITICAL);
 		assertThat(draft.category()).isEqualTo(IncidentCategory.FALL_FROM_HEIGHT);
 		assertThat(draft.affectedCrewNames()).containsExactly(crew);
@@ -81,21 +89,58 @@ class IncidentDraftFlowTests {
 		assertThat(draft.incidentId()).isNull();
 		assertThat(count("incident")).isEqualTo(incidentsBefore);
 		assertThat(jdbc.queryForObject("select status from incident_draft where id = ?", String.class, draft.id()))
-			.isEqualTo("PENDING_REVIEW");
+			.isEqualTo("MANAGER_REVIEW");
 
 		IncidentDraftView reloaded = RunAs.user(users, SUPERVISOR, () -> drafts.get(draft.id()));
 		assertThat(reloaded).isEqualTo(draft);
+		// not sent: in the manager's queue, not in the supervisors'
 		assertThat(RunAs.user(users, SUPERVISOR, () -> drafts.list(null, null, PageRequest.of(0, 50))))
+			.extracting(IncidentDraftListItem::id)
+			.doesNotContain(draft.id());
+		assertThat(RunAs.user(users, MANAGER, () -> drafts.list(null, null, PageRequest.of(0, 50))))
 			.extracting(IncidentDraftListItem::id)
 			.contains(draft.id());
 	}
 
 	@Test
-	void noteWithoutIncident_isNeedsManualInput() {
+	void managerSendsTheDraft_thenOnlyTheSupervisorsSignatureCreatesTheIncident() {
+		long incidentsBefore = count("incident");
+		Long site = siteId("ZG-02");
+		IncidentDraftView draft = RunAs.user(users, MANAGER, () -> drafts.createFromShiftNote(site,
+				"Flow test: a bucket fell next to a worker, nobody hurt.", Locale.ENGLISH));
+		Long id = draft.id();
+		IncidentDraftEdit edit = new IncidentDraftEdit(Severity.MEDIUM, IncidentCategory.STRUCK_BY_OBJECT, List.of(),
+				"Area closed.", "Flow test: bucket fell", "A bucket fell from level 3.",
+				Instant.now().minus(1, ChronoUnit.HOURS), null, null, null, null, null);
+
+		// the supervisor has no right on it yet; another site's manager neither
+		assertThatThrownBy(() -> RunAs.user(users, SUPERVISOR, () -> review.reject(id)))
+			.isInstanceOf(AccessDeniedException.class);
+		assertThatThrownBy(() -> RunAs.user(users, SPLIT_MANAGER, () -> review.submit(id, edit)))
+			.isInstanceOf(AccessDeniedException.class);
+
+		RunAs.user(users, MANAGER, () -> review.submit(id, edit));
+		IncidentDraftView sent = RunAs.user(users, SUPERVISOR, () -> drafts.get(id));
+
+		assertThat(sent.status()).isEqualTo(IncidentDraftStatus.PENDING_REVIEW);
+		assertThat(sent.submittedByName()).isNotNull();
+		assertThat(sent.severity()).isEqualTo(Severity.MEDIUM);
+		assertThat(sent.ai()).isEqualTo(draft.ai());
+		assertThat(count("incident")).isEqualTo(incidentsBefore);
+		assertThat(RunAs.user(users, SUPERVISOR, () -> drafts.list(null, null, PageRequest.of(0, 50))))
+			.extracting(IncidentDraftListItem::id)
+			.contains(id);
+
+		RunAs.user(users, SUPERVISOR, () -> review.reject(id));
+		assertThat(count("incident")).isEqualTo(incidentsBefore);
+	}
+
+	@Test
+	void noteWithoutIncident_staysWithTheManager_withTheReason() {
 		IncidentDraftView draft = RunAs.user(users, MANAGER, () -> drafts.createFromShiftNote(siteId("ZG-01"),
 				"Concrete poured on level 2 as planned.", Locale.ENGLISH));
 
-		assertThat(draft.status()).isEqualTo(IncidentDraftStatus.NEEDS_MANUAL_INPUT);
+		assertThat(draft.status()).isEqualTo(IncidentDraftStatus.MANAGER_REVIEW);
 		assertThat(draft.manualInputReason()).isEqualTo(ManualInputReason.NO_INCIDENT_DETECTED);
 	}
 

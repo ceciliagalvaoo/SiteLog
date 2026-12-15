@@ -20,21 +20,23 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 /**
- * The supervisor's review panel: one form, two submit buttons.
+ * The draft form - the same fields for the site manager (MANAGER_REVIEW) and for the supervisor
+ * (sent draft), several submit buttons:
  * <ul>
- * <li><b>Save draft</b> ({@code POST /assisted-reporting/drafts/{id}}) - only the four draft
- * fields are used; none is required (default group: sizes only).</li>
- * <li><b>Sign and create incident</b> ({@code .../accept}) - also the {@link Accept} group
- * (what an incident cannot exist without) and, for HIGH / CRITICAL, the {@link HighSeverity}
- * group of the incident form (AR2), in the same {@code BindingResult}, so every missing field
- * shows at once.</li>
+ * <li><b>Save draft</b> ({@code POST /assisted-reporting/drafts/{id}}, both) - every field is
+ * stored; none is required (default group: sizes only).</li>
+ * <li><b>Send to supervisor</b> ({@code .../submit}, manager) and <b>Sign and create incident</b>
+ * ({@code .../accept}, supervisor) - also the {@link Accept} group (what an incident cannot exist
+ * without) and, for HIGH / CRITICAL, the {@link HighSeverity} group of the incident form (AR2), in
+ * the same {@code BindingResult}, so every missing field shows at once. Sending and signing use
+ * the same rules: the supervisor receives a draft she can sign as it is.</li>
  * </ul>
  * Field names = {@code IncidentDraftAcceptance} / {@code IncidentCommand} names, so a service
  * {@code InvalidFieldException} or {@code MissingSeverityFieldsException} lands on the field.
  */
 public class DraftReviewForm {
 
-	/** Validation group of the fields required to sign the draft. */
+	/** Validation group of the fields required to send the draft to the supervisor and to sign it. */
 	public interface Accept {
 	}
 
@@ -82,22 +84,35 @@ public class DraftReviewForm {
 	private Boolean authorityNotified;
 
 	/**
-	 * The form as the supervisor first sees it: the proposal, and incident fields pre-filled from
-	 * the note (title = its beginning, description = the note, then the immediate action;
-	 * occurred = when the note was written). The supervisor checks and corrects every value
-	 * before signing.
+	 * The form as it is first shown: the draft's current values - the AI's proposal as corrected
+	 * by the site manager - and its incident fields. While nobody has filled in the incident fields
+	 * yet (a new draft, or a draft from before V14) they are suggested from the note: title = its
+	 * beginning, description = the note then the immediate action, occurred = when the note was
+	 * written. The person checks and corrects every value before sending or signing.
 	 * @param immediateActionLine localized "Immediate action: ..." line, or null when there is none
 	 */
 	public static DraftReviewForm from(IncidentDraftView draft, String immediateActionLine) {
 		DraftReviewForm form = new DraftReviewForm();
+		IncidentDraftView.Details details = draft.details();
 		form.severity = draft.severity();
 		form.category = draft.category();
 		form.affectedCrewIds = new ArrayList<>(draft.affectedCrews().stream().map(CrewOption::id).toList());
 		form.immediateAction = draft.immediateAction();
-		form.title = titleFrom(draft.shiftNote());
-		form.occurredAt = draft.createdAt().toLocalDateTime().truncatedTo(ChronoUnit.MINUTES);
-		form.description = immediateActionLine == null ? draft.shiftNote()
-				: draft.shiftNote() + "\n\n" + immediateActionLine;
+		form.title = details.title() != null ? details.title() : titleFrom(draft.shiftNote());
+		form.occurredAt = (details.occurredAt() != null ? details.occurredAt() : draft.createdAt()).toLocalDateTime()
+			.truncatedTo(ChronoUnit.MINUTES);
+		if (details.description() != null) {
+			form.description = details.description();
+		}
+		else {
+			form.description = immediateActionLine == null ? draft.shiftNote()
+					: draft.shiftNote() + "\n\n" + immediateActionLine;
+		}
+		form.dailyLogId = details.dailyLogId();
+		form.rootCause = details.rootCause();
+		form.witnesses = details.witnesses();
+		form.medicalTreatment = details.medicalTreatment();
+		form.authorityNotified = details.authorityNotified();
 		return form;
 	}
 
@@ -119,8 +134,11 @@ public class DraftReviewForm {
 		return severity != null && severity.requiresExtendedFields();
 	}
 
-	public IncidentDraftEdit toEdit() {
-		return new IncidentDraftEdit(severity, category, affectedCrewIds, immediateAction);
+	/** Every field, for "Save draft" and "Send to supervisor". */
+	public IncidentDraftEdit toEdit(ZoneId zone) {
+		return new IncidentDraftEdit(severity, category, affectedCrewIds, immediateAction, title, description,
+				occurredAt == null ? null : occurredAt.atZone(zone).toInstant(), dailyLogId, rootCause, witnesses,
+				medicalTreatment, authorityNotified);
 	}
 
 	public IncidentDraftAcceptance toAcceptance(ZoneId zone) {

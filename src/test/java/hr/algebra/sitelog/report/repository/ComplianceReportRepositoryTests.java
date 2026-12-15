@@ -292,9 +292,13 @@ class ComplianceReportRepositoryTests {
 	private void action(Incident incident, String dueDate, CorrectiveActionStatus status, String completedAt,
 			AppUser assignee) {
 		CorrectiveAction action = new CorrectiveAction("Action due " + dueDate, LocalDate.parse(dueDate));
-		action.setStatus(status);
 		action.setAssignee(assignee);
-		action.setCompletedAt(completedAt == null ? null : Instant.parse(completedAt));
+		if (status == CorrectiveActionStatus.DONE) {
+			action.complete("Done for the report test", assignee, Instant.parse(completedAt));
+		}
+		else {
+			action.setStatus(status);
+		}
 		incident.addCorrectiveAction(action);
 	}
 

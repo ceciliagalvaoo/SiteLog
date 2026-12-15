@@ -478,6 +478,7 @@ select.control {
 .chip--draft-needs_manual_input { color: var(--chip-amber-fg); background: var(--chip-amber-bg); border-color: var(--chip-amber-bd); }
 .chip--incident-reported,
 .chip--action-open,
+.chip--draft-manager_review,
 .chip--role-site_manager { color: var(--chip-blue-fg); background: var(--chip-blue-bg); border-color: var(--chip-blue-bd); }
 .chip--incident-under_review,
 .chip--severity-medium,
@@ -489,7 +490,8 @@ select.control {
 .chip--incident-closed,
 .chip--user-inactive,
 .chip--site-finished,
-.chip--draft-rejected { color: var(--chip-grey-fg); background: var(--chip-grey-bg); border-color: var(--chip-grey-bd); }
+.chip--draft-rejected,
+.chip--draft-discarded { color: var(--chip-grey-fg); background: var(--chip-grey-bg); border-color: var(--chip-grey-bd); }
 .chip--reopen-pending { color: var(--chip-amber-fg); background: var(--chip-amber-bg); border-color: var(--chip-amber-bd); }
 .chip--reopen-approved { color: var(--chip-green-fg); background: var(--chip-green-bg); border-color: var(--chip-green-bd); }
 .chip--reopen-rejected { color: var(--chip-grey-fg); background: var(--chip-grey-bg); border-color: var(--chip-grey-bd); }
@@ -1160,6 +1162,22 @@ fieldset.ai-suggestion > legend + * { clear: both; }
 .notice--neutral .notice__icon { background: var(--chip-grey-fg); }
 .ai-actions { padding-top: var(--space-1); }
 
+/* AI draft reviewed by the site manager, then the supervisor (V14) */
+.ai-sent { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--color-text-label); }
+.ai-suggestion__facts dd.ai-change { margin-top: var(--space-1); font-size: var(--text-xs); font-weight: var(--weight-semibold); color: var(--chip-amber-fg); }
+.ai-suggestion__reason { font-size: var(--text-sm); }
+
+/* severity guide (fragments/severity-guide): what each level means, next to the select */
+.severity-field { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--space-4); align-items: start; }
+.severity-guide { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius); background: var(--color-surface-muted); font-size: var(--text-xs); color: var(--color-text-muted); min-width: 0; }
+.severity-guide__title { font-weight: var(--weight-bold); text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-text-eyebrow); }
+/* one grid for all rows: the chip column is as wide as the widest chip (CRITICAL), so no chip
+   overlaps its definition and every definition starts at the same x */
+.severity-guide__list { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); column-gap: var(--space-3); row-gap: var(--space-2); align-items: center; }
+.severity-guide__row { display: contents; }
+.severity-guide__row dt { margin: 0; }
+.severity-guide__row dd { margin: 0; color: var(--color-text-body); overflow-wrap: anywhere; }
+
 /* drafts list: the whole row is the link (as the incidents list) */
 .table--drafts tr { position: relative; }
 .table--drafts .cell-title a::after { content: ""; position: absolute; inset: 0; }
@@ -1258,6 +1276,10 @@ fieldset.ai-suggestion > legend + * { clear: both; }
 /* tables of the report */
 .cell__code { display: block; font-size: var(--text-xs); letter-spacing: 0.06em; color: var(--color-text-eyebrow); }
 .cell__sub { display: block; font-size: var(--text-xs); color: var(--color-text-muted); }
+/* completion note of a DONE corrective action (incident detail, compliance report): regular weight
+   under a bold action title, line breaks of the note kept */
+.cell__sub { font-weight: var(--weight-regular); }
+.cell__note { white-space: pre-line; overflow-wrap: anywhere; margin-top: 0.25rem; }
 .cell--alert { color: var(--color-error) !important; font-weight: var(--weight-bold); }
 .table--report-sites td:not(.cell--title), .table--report-sites thead th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 .row--total th, .row--total td { background: var(--color-surface-muted); border-top: 1px solid var(--color-border); }

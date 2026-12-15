@@ -4,6 +4,7 @@ import static hr.algebra.sitelog.support.TestEntities.TODAY;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.Mockito.doThrow;
@@ -23,6 +24,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.LocalDate;
 import java.util.List;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -45,6 +47,7 @@ import hr.algebra.sitelog.site.service.SiteCommand;
 import hr.algebra.sitelog.site.service.SiteDetails;
 import hr.algebra.sitelog.site.service.SiteListItem;
 import hr.algebra.sitelog.site.service.SiteService;
+import hr.algebra.sitelog.site.service.SiteTabCounts;
 import hr.algebra.sitelog.site.service.SiteStatusFilter;
 import hr.algebra.sitelog.support.WebSliceConfig;
 import hr.algebra.sitelog.support.WebSliceTest;
@@ -57,6 +60,12 @@ class SiteControllerTests extends WebSliceTest {
 
 	@MockitoBean
 	SiteService siteService;
+
+	/** Totals of the shared site tab bar (fragments/site-tabs.html). */
+	@BeforeEach
+	void siteTabCounts() {
+		when(siteService.tabCounts(anyLong())).thenReturn(new SiteTabCounts(4, 7));
+	}
 
 	@MockitoBean
 	DailyLogService dailyLogService;
@@ -126,7 +135,8 @@ class SiteControllerTests extends WebSliceTest {
 			.andExpect(status().isOk())
 			.andExpect(view().name(SiteController.DETAIL_VIEW))
 			.andExpect(model().attribute("tab", "overview"))
-			.andExpect(model().attribute("contextTitle", "Tower A"));
+			.andExpect(model().attribute("contextTitle", "Tower A"))
+			.andExpect(content().string(containsString("<span class=\"tabs__count\">7</span>")));
 	}
 
 	@Test

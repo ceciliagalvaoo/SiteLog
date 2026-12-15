@@ -105,6 +105,10 @@ public interface DailyLogRepository extends JpaRepository<DailyLog, Long> {
 
 	long countBySite_IdAndStatus(Long siteId, LogStatus status);
 
+	/** Earliest log date of a site (a new site period must still contain it), empty when it has no logs. */
+	@Query("select min(d.logDate) from DailyLog d where d.site.id = :siteId")
+	Optional<LocalDate> findFirstLogDateBySiteId(@Param("siteId") Long siteId);
+
 	/** Latest log date of a site (shown on the site detail), empty when the site has no logs. */
 	@Query("select max(d.logDate) from DailyLog d where d.site.id = :siteId")
 	Optional<LocalDate> findLastLogDateBySiteId(@Param("siteId") Long siteId);

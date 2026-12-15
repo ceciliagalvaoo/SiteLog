@@ -150,8 +150,12 @@ class ComplianceReportQueryCountTests {
 
 	private static CorrectiveAction action(LocalDate due, CorrectiveActionStatus status, Instant completedAt) {
 		CorrectiveAction action = new CorrectiveAction("Action", due);
-		action.setStatus(status);
-		action.setCompletedAt(completedAt);
+		if (status == CorrectiveActionStatus.DONE) {
+			action.complete("Done on time", null, completedAt);
+		}
+		else {
+			action.setStatus(status);
+		}
 		return action;
 	}
 

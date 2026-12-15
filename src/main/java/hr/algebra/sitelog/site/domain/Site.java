@@ -111,4 +111,17 @@ public class Site extends BaseEntity {
 		this.manager = manager;
 	}
 
+	/**
+	 * Is {@code day} before the site's start date? Daily logs and incidents must happen inside the
+	 * site's period (the compliance report counts expected days from it).
+	 */
+	public boolean startsAfter(LocalDate day) {
+		return startDate.isAfter(day);
+	}
+
+	/** Is {@code day} after the site's end date? Always false while the site has no end date. */
+	public boolean endsBefore(LocalDate day) {
+		return endDate != null && endDate.isBefore(day);
+	}
+
 }

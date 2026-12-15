@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.flash;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.model;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
@@ -34,7 +35,9 @@ import hr.algebra.sitelog.incident.domain.Severity;
 import hr.algebra.sitelog.incident.service.CorrectiveActionCommand;
 import hr.algebra.sitelog.incident.service.CorrectiveActionService;
 import hr.algebra.sitelog.incident.service.CorrectiveActionView;
+import hr.algebra.sitelog.incident.service.IncidentAccess;
 import hr.algebra.sitelog.incident.service.IncidentHeader;
+import hr.algebra.sitelog.incident.service.IncidentService;
 import hr.algebra.sitelog.support.WebSliceConfig;
 import hr.algebra.sitelog.support.WebSliceTest;
 import hr.algebra.sitelog.user.service.UserOption;
@@ -46,6 +49,14 @@ class CorrectiveActionControllerTests extends WebSliceTest {
 
 	@MockitoBean
 	CorrectiveActionService actionService;
+
+	/** Renders the incident detail again when the "Mark as done" note is invalid. */
+	@MockitoBean
+	IncidentService incidentService;
+
+	/** The detail template asks {@code @incidentAccess} for non-supervisors (not part of the slice). */
+	@MockitoBean(name = "incidentAccess")
+	IncidentAccess incidentAccess;
 
 	@BeforeEach
 	void incident() {
@@ -99,7 +110,7 @@ class CorrectiveActionControllerTests extends WebSliceTest {
 	@Test
 	void editForm_andUpdate() throws Exception {
 		when(actionService.get(30L, 1L)).thenReturn(new CorrectiveActionView(1L, "Toe boards", 7L, "Marko",
-				LocalDate.of(2026, 11, 20), CorrectiveActionStatus.OPEN, null, false));
+				LocalDate.of(2026, 11, 20), CorrectiveActionStatus.OPEN, null, false, null, null));
 
 		mvc.perform(get("/incidents/30/corrective-actions/1/edit"))
 			.andExpect(status().isOk())
@@ -127,18 +138,63 @@ class CorrectiveActionControllerTests extends WebSliceTest {
 	@Test
 	@WithMockUser(roles = "SITE_MANAGER")
 	void markDone_byTheAssignee_redirectsWithAFlash() throws Exception {
-		mvc.perform(post("/incidents/30/corrective-actions/1/done").with(csrf()).param("version", "6"))
+		mvc.perform(post("/incidents/30/corrective-actions/1/done").with(csrf()).param("version", "6")
+			.param("completionNote", "Toe boards fitted"))
 			.andExpect(redirectedUrl("/incidents/30"))
 			.andExpect(flash().attribute(Flash.SUCCESS, "correctiveAction.flash.done"));
-		verify(actionService).markDone(30L, 1L, 6L);
+		verify(actionService).markDone(30L, 1L, 6L, "Toe boards fitted");
+	}
+
+	@Test
+	void markDone_withoutANote_showsTheIncidentAgainWithThatModalOpenAndTheError() throws Exception {
+		when(incidentService.getDetail(30L)).thenReturn(IncidentControllerTests.details(Severity.HIGH,
+				IncidentStatus.SIGNED_OFF, List.of()));
+
+		mvc.perform(post("/incidents/30/corrective-actions/1/done").with(csrf()).param("version", "6")
+			.param("completionNote", "  "))
+			.andExpect(status().isOk())
+			.andExpect(view().name(IncidentController.DETAIL_VIEW))
+			.andExpect(model().attribute("doneActionId", 1L))
+			.andExpect(model().attributeHasFieldErrorCode(CorrectiveActionController.DONE_FORM, "completionNote",
+					"NotBlank"))
+			.andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"done-modal-1\"")))
+			.andExpect(content().string(org.hamcrest.Matchers.containsString("data-open-on-load=\"true\"")))
+			.andExpect(content().string(org.hamcrest.Matchers.containsString("id=\"completionNote-1-error\"")));
+		verify(actionService, never()).markDone(any(), any(), any(), any());
+	}
+
+	@Test
+	void markDone_whenTheServiceRefusesTheNote_showsTheFieldError() throws Exception {
+		when(incidentService.getDetail(30L)).thenReturn(IncidentControllerTests.details(Severity.HIGH,
+				IncidentStatus.SIGNED_OFF, List.of()));
+		doThrow(new InvalidFieldException("completionNote", CorrectiveActionService.COMPLETION_NOTE_TOO_LONG))
+			.when(actionService).markDone(30L, 1L, 6L, "Done");
+
+		mvc.perform(post("/incidents/30/corrective-actions/1/done").with(csrf()).param("version", "6")
+			.param("completionNote", "Done"))
+			.andExpect(status().isOk())
+			.andExpect(model().attributeHasFieldErrorCode(CorrectiveActionController.DONE_FORM, "completionNote",
+					CorrectiveActionService.COMPLETION_NOTE_TOO_LONG));
+	}
+
+	@Test
+	@WithMockUser(roles = "INSPECTOR")
+	void markDone_bySomeoneElseWithAnEmptyNote_is403_notAValidationError() throws Exception {
+		doThrow(new AccessDeniedException("no")).when(actionService).checkMayComplete(30L, 1L);
+
+		mvc.perform(post("/incidents/30/corrective-actions/1/done").with(csrf()).param("version", "6")
+			.param("completionNote", ""))
+			.andExpect(status().isForbidden());
+		verify(actionService, never()).markDone(any(), any(), any(), any());
 	}
 
 	@Test
 	@WithMockUser(roles = "INSPECTOR")
 	void markDone_bySomeoneElse_is403() throws Exception {
-		doThrow(new AccessDeniedException("no")).when(actionService).markDone(30L, 1L, 6L);
+		doThrow(new AccessDeniedException("no")).when(actionService).markDone(30L, 1L, 6L, "Done");
 
-		mvc.perform(post("/incidents/30/corrective-actions/1/done").with(csrf()).param("version", "6"))
+		mvc.perform(post("/incidents/30/corrective-actions/1/done").with(csrf()).param("version", "6")
+			.param("completionNote", "Done"))
 			.andExpect(status().isForbidden());
 	}
 

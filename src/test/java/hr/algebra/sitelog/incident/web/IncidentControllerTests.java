@@ -59,6 +59,7 @@ import hr.algebra.sitelog.incident.service.IncidentListItem;
 import hr.algebra.sitelog.incident.service.IncidentService;
 import hr.algebra.sitelog.site.service.SiteListItem;
 import hr.algebra.sitelog.site.service.SiteService;
+import hr.algebra.sitelog.site.service.SiteTabCounts;
 import hr.algebra.sitelog.support.WebSliceConfig;
 import hr.algebra.sitelog.support.WebSliceTest;
 
@@ -78,6 +79,12 @@ class IncidentControllerTests extends WebSliceTest {
 	@MockitoBean
 	SiteService siteService;
 
+	/** Totals of the shared site tab bar (fragments/site-tabs.html). */
+	@BeforeEach
+	void siteTabCounts() {
+		when(siteService.tabCounts(anyLong())).thenReturn(new SiteTabCounts(4, 7));
+	}
+
 	@MockitoBean
 	CrewService crewService;
 
@@ -92,13 +99,13 @@ class IncidentControllerTests extends WebSliceTest {
 		when(crewService.optionsIncluding(any())).thenReturn(List.of(new CrewOption(3L, "Kovac Formwork", "Formwork", true)));
 	}
 
-	private static IncidentDetails details(Severity severity, IncidentStatus status, List<String> missing) {
+	static IncidentDetails details(Severity severity, IncidentStatus status, List<String> missing) {
 		return new IncidentDetails(ID, SITE_ID, "ZG-01", "Tower A", 12L, LocalDate.of(2026, 11, 14),
 				NOW.atZone(ZONE), "Fall from slab edge", "A worker fell", severity, IncidentCategory.FALL_FROM_HEIGHT,
 				status, "Edge open", "Ivan", "First aid", true, "Marko Kovacevic", null, null, 4L,
 				List.of(new CrewOption(3L, "Kovac Formwork", "Formwork", true)),
 				List.of(new CorrectiveActionView(1L, "Reinstall edge protection", 7L, "Marko Kovacevic",
-						LocalDate.of(2026, 11, 20), CorrectiveActionStatus.OPEN, null, false)),
+						LocalDate.of(2026, 11, 20), CorrectiveActionStatus.OPEN, null, false, null, null)),
 				missing, List.of(DomainActionView.of(DomainActionType.INCIDENT_REPORTED, "Marko Kovacevic",
 						NOW.atZone(ZONE))));
 	}
@@ -141,7 +148,11 @@ class IncidentControllerTests extends WebSliceTest {
 		mvc.perform(get("/sites/{id}/incidents", SITE_ID))
 			.andExpect(status().isOk())
 			.andExpect(model().attribute("listUrl", "/sites/1/incidents"))
-			.andExpect(content().string(containsString("No incidents")));
+			.andExpect(model().attribute("tabCounts", new SiteTabCounts(4, 7)))
+			.andExpect(content().string(containsString("No incidents")))
+			// the tab bar shows the site's totals (4 logs, 7 incidents), not the 0 rows of this list
+			.andExpect(content().string(containsString("<span class=\"tabs__count\">4</span>")))
+			.andExpect(content().string(containsString("<span class=\"tabs__count\">7</span>")));
 		verify(incidentService).list(eq(IncidentFilter.forSite(SITE_ID)), any());
 	}
 
@@ -248,7 +259,7 @@ class IncidentControllerTests extends WebSliceTest {
 	@Test
 	void create_serviceSeverityCheck_landsOnTheFields() throws Exception {
 		when(incidentService.report(eq(SITE_ID), any()))
-			.thenThrow(new MissingSeverityFieldsException(null, List.of("witnesses")));
+			.thenThrow(new MissingSeverityFieldsException((Long) null, List.of("witnesses")));
 
 		mvc.perform(lowForm(post("/sites/{id}/incidents", SITE_ID)))
 			.andExpect(status().isOk())

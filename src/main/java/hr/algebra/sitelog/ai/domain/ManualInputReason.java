@@ -1,12 +1,15 @@
 package hr.algebra.sitelog.ai.domain;
 
 /**
- * Why a draft is {@link IncidentDraftStatus#NEEDS_MANUAL_INPUT}. Values match
+ * Why the AI could not give a complete, valid proposal. Values match
  * {@code ck_incident_draft_manual_input_reason} in V8; the screen shows the message
- * {@code aiDraft.manualReason.<NAME>}.
+ * {@code aiDraft.manualReason.<NAME>}. Since V14 the reason is recorded when the draft is created
+ * (still MANAGER_REVIEW: the site manager sees it and completes the draft) and kept afterwards as a
+ * fact about the AI's answer; a NEEDS_MANUAL_INPUT draft always has one.
  *
- * <p>The first three are provider failures (no proposal at all, the supervisor fills in the
- * whole form); the others mean the model answered but the answer could not be used as it is.
+ * <p>The first three are provider failures (no proposal at all, the site manager fills in the
+ * whole form or uses the manual incident form); the others mean the model answered but the answer
+ * could not be used as it is.
  */
 public enum ManualInputReason {
 	/** The provider could not be reached or answered with an error (5xx, bad key, network). */

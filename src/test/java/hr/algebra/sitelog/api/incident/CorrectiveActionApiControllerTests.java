@@ -163,16 +163,53 @@ class CorrectiveActionApiControllerTests extends WebSliceTest {
 	void markDone_is200_andADoneActionIs409() throws Exception {
 		incidentAtVersion(4);
 		mvc.perform(post(BASE + "/5/done").with(csrf()).contentType(MediaType.APPLICATION_JSON)
-			.content("{\"incidentVersion\":3}"))
+			.content("{\"incidentVersion\":3,\"completionNote\":\"Mats installed\"}"))
 			.andExpect(status().isOk());
-		verify(actionService).markDone(12L, 5L, 3L);
+		verify(actionService).markDone(12L, 5L, 3L, "Mats installed");
 
 		doThrow(new InvalidTransitionException(CorrectiveActionService.ACTION_DONE, "done")).when(actionService)
-			.markDone(12L, 5L, 4L);
+			.markDone(12L, 5L, 4L, "Again");
 		mvc.perform(post(BASE + "/5/done").with(csrf()).contentType(MediaType.APPLICATION_JSON)
-			.content("{\"incidentVersion\":4}"))
+			.content("{\"incidentVersion\":4,\"completionNote\":\"Again\"}"))
 			.andExpect(status().isConflict())
 			.andExpect(jsonPath("$.code").value(CorrectiveActionService.ACTION_DONE));
+	}
+
+	@Test
+	void markDone_withoutACompletionNote_is400_andTheServiceIsNotCalled() throws Exception {
+		incidentAtVersion(3);
+		mvc.perform(post(BASE + "/5/done").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+			.content("{\"incidentVersion\":3,\"completionNote\":\"   \"}"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.errors[0].field").value("completionNote"))
+			.andExpect(jsonPath("$.errors[0].code").value("validation.correctiveAction.completionNote.required"));
+		mvc.perform(post(BASE + "/5/done").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+			.content("{\"incidentVersion\":3,\"completionNote\":\"" + "x".repeat(2001) + "\"}"))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.errors[0].field").value("completionNote"));
+		verify(actionService, never()).markDone(anyLong(), anyLong(), anyLong(), any());
+	}
+
+	@Test
+	void markDone_whenTheServiceRefusesTheNote_is422() throws Exception {
+		incidentAtVersion(3);
+		doThrow(new InvalidFieldException("completionNote", CorrectiveActionService.COMPLETION_NOTE_TOO_LONG))
+			.when(actionService).markDone(12L, 5L, 3L, "Done");
+		mvc.perform(post(BASE + "/5/done").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+			.content("{\"incidentVersion\":3,\"completionNote\":\"Done\"}"))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.errors[0].field").value("completionNote"));
+	}
+
+	@Test
+	void aDoneAction_carriesItsCompletionNoteAndCompleter() throws Exception {
+		when(actionService.getAction(12L, 6L))
+			.thenReturn(new VersionedCorrectiveAction(action(6L, CorrectiveActionStatus.DONE), 7L));
+		mvc.perform(get(BASE + "/6"))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("DONE"))
+			.andExpect(jsonPath("$.completionNote").value("Mats installed at every stair landing"))
+			.andExpect(jsonPath("$.completedByName").value("Ivana Babic"));
 	}
 
 }

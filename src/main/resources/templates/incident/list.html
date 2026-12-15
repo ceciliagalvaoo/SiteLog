@@ -5,7 +5,8 @@
   tabs link here, so the page shows the site header and the tab bar with "Incidents" current).
   Model: page (Page<IncidentListItem>), status / severity (current filters or null),
          statuses, severities (enum values for the filter selects), listUrl (base URL of this list),
-         site (SiteListItem, only on the per-site list), contextTitle.
+         site (SiteListItem, only on the per-site list), tabCounts (SiteTabCounts, per-site list
+         only: the totals of the shared tab bar, fragments/site-tabs.html), contextTitle.
   Filters: status and severity (GET, so the filtered list can be bookmarked; the pager keeps them).
   Rows: title (the whole row is the link) + site code / reporter, occurred at, category,
   severity chip, status chip. Below 640 px the table becomes stacked cards (table--stack).
@@ -46,15 +47,9 @@
 	</div>
 
 	<!--/* per-site list: the site detail tab bar, "Incidents" current (p. 32) */-->
-	<nav class="tabs" th:if="${site != null}" th:aria-label="#{site.detail.tabs}">
-		<a class="tabs__link" th:href="@{/sites/{id}(id=${site.id})}" th:text="#{site.tab.overview}">Overview</a>
-		<a class="tabs__link" th:href="@{/sites/{id}(id=${site.id}, tab='logs')}" th:text="#{site.tab.logs}">Daily logs</a>
-		<a class="tabs__link" th:href="@{/sites/{id}/incidents(id=${site.id})}" aria-current="page">
-			<span th:text="#{site.tab.incidents}">Incidents</span>
-			<span class="tabs__count" th:text="${page.totalElements}">3</span>
-		</a>
-		<a class="tabs__link" th:href="@{/sites/{id}/compliance(id=${site.id})}" th:text="#{site.tab.compliance}">Compliance</a>
-	</nav>
+	<th:block th:if="${site != null}">
+		<nav th:replace="~{fragments/site-tabs :: siteTabs(${site.id}, 'incidents', ${tabCounts})}"></nav>
+	</th:block>
 
 	<form class="filter-bar" method="get" th:action="@{${listUrl}}" role="search" th:aria-label="#{incident.filter.label}">
 		<label class="field">

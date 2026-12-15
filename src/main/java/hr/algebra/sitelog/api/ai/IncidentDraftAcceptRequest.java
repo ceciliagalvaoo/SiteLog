@@ -4,6 +4,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 
 import hr.algebra.sitelog.ai.service.IncidentDraftAcceptance;
+import hr.algebra.sitelog.api.docs.ApiDocs;
 import hr.algebra.sitelog.incident.domain.IncidentCategory;
 import hr.algebra.sitelog.incident.domain.Severity;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -12,7 +13,8 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 /**
- * Body of {@code POST /api/v1/incident-drafts/{id}/accept}: what the supervisor signs. As in
+ * Body of {@code POST /api/v1/incident-drafts/{id}/accept}: what the supervisor signs - normally
+ * the values the site manager sent (see {@code GET /{id}}), corrected where needed. As in
  * {@code IncidentRequest}, the four AR2 fields are not {@code @NotBlank}: whether they are
  * required depends on the severity, so a HIGH / CRITICAL acceptance without them is a 422 with
  * the missing fields, not a 400.
@@ -20,7 +22,7 @@ import jakarta.validation.constraints.Size;
 @Schema(description = "The reviewed draft and the incident fields the supervisor signs")
 public record IncidentDraftAcceptRequest(
 		@NotNull(message = "{validation.incident.severity.required}")
-		@Schema(example = "HIGH") Severity severity,
+		@Schema(description = ApiDocs.SEVERITY_GUIDE, example = "HIGH") Severity severity,
 
 		@NotNull(message = "{validation.incident.category.required}")
 		@Schema(example = "FALL_FROM_HEIGHT") IncidentCategory category,

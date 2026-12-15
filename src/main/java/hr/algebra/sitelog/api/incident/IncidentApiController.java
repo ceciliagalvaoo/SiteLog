@@ -114,7 +114,7 @@ public class IncidentApiController {
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.FORBIDDEN)))
 	@ApiResponse(responseCode = "404", description = "No site with this id",
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.NOT_FOUND)))
-	@ApiResponse(responseCode = "422", description = "Missing HIGH / CRITICAL fields, future date, daily log of another site, inactive crew",
+	@ApiResponse(responseCode = "422", description = "Missing HIGH / CRITICAL fields, future date, date outside the site period, daily log of another site, inactive crew",
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = {
 					@ExampleObject(name = "missing severity fields", value = ApiDocs.UNPROCESSABLE_SEVERITY),
 					@ExampleObject(name = "future date", value = ApiDocs.UNPROCESSABLE_INCIDENT) }))
@@ -153,7 +153,7 @@ public class IncidentApiController {
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.NOT_FOUND)))
 	@ApiResponse(responseCode = "409", description = "Stale version, signed off / closed, or under review by a supervisor",
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.CONFLICT_INCIDENT_VERSION)))
-	@ApiResponse(responseCode = "422", description = "Missing HIGH / CRITICAL fields, severity lowered by a manager, future date",
+	@ApiResponse(responseCode = "422", description = "Missing HIGH / CRITICAL fields, severity lowered by a manager, future date, date outside the site period",
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.UNPROCESSABLE_SEVERITY)))
 	public IncidentResponse update(@PathVariable Long id, @Validated @RequestBody IncidentUpdateRequest request) {
 		incidentService.update(id, request.version(), request.toCommand());

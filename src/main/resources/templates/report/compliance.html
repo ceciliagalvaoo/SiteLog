@@ -13,6 +13,7 @@
     filter        ComplianceFilterForm (siteId, from, to) - the form object, with its field errors
     sites         List<ReportSiteOption(id, code, name)> - global page only (Site select)
     site          SiteListItem (id, code, name, ...) - site tab only (header, breadcrumbs, tabs)
+    tabCounts     SiteTabCounts (total daily logs / incidents of the tab bar) - site tab only
     contextTitle  site name (site tab only)
     actionFilter  ActionFilter (ALL | OPEN | DONE | OVERDUE) - current segment of the action table
     actionFilters ActionFilter.values()
@@ -30,7 +31,8 @@
                              onTimePercent Integer or null when nothing is done)
     actions       Page<ComplianceActionItem(id, description, incidentId, incidentTitle, siteId, siteCode,
                   assigneeName|null, dueDate, status (as of today: OPEN|DONE|OVERDUE),
-                  completedAt ZonedDateTime|null, onTime Boolean|null)>, absent with errors
+                  completedAt ZonedDateTime|null, onTime Boolean|null, completionNote String|null,
+                  completedByName String|null)>, absent with errors
     filterUrl     context-relative URL of this page with the applied period (+ siteId): base of
                   the All / Open / Done / Overdue links (add &actions=...)
     pageUrl       the same with &actions=...: base of the pager
@@ -89,12 +91,9 @@
 	</div>
 
 	<!--/* site tab: the site detail tab bar with "Compliance" current (p. 33) */-->
-	<nav class="tabs" th:if="${site != null}" th:aria-label="#{site.detail.tabs}">
-		<a class="tabs__link" th:href="@{/sites/{id}(id=${site.id})}" th:text="#{site.tab.overview}">Overview</a>
-		<a class="tabs__link" th:href="@{/sites/{id}(id=${site.id}, tab='logs')}" th:text="#{site.tab.logs}">Daily logs</a>
-		<a class="tabs__link" th:href="@{/sites/{id}/incidents(id=${site.id})}" th:text="#{site.tab.incidents}">Incidents</a>
-		<a class="tabs__link" th:href="@{/sites/{id}/compliance(id=${site.id})}" aria-current="page" th:text="#{site.tab.compliance}">Compliance</a>
-	</nav>
+	<th:block th:if="${site != null}">
+		<nav th:replace="~{fragments/site-tabs :: siteTabs(${site.id}, 'compliance', ${tabCounts})}"></nav>
+	</th:block>
 
 	<!--/* filters (Figma: Site | From | To | Apply filters); Site only on the global page */-->
 	<form class="report-filter" method="get" role="search" th:object="${filter}" novalidate
@@ -291,7 +290,11 @@
 					<thead th:replace="~{fragments/table-row :: header(${ {'report.compliance.col.action', 'report.compliance.col.incident', 'report.compliance.col.assignee', 'report.compliance.col.dueDate', 'common.status'} })}"></thead>
 					<tbody>
 					<tr th:each="a : ${actions}">
-						<td class="cell--title cell--strong" th:attr="data-label=#{report.compliance.col.action}" th:text="${a.description}">Replace damaged edge protection</td>
+						<td class="cell--title cell--strong" th:attr="data-label=#{report.compliance.col.action}">
+							<span th:text="${a.description}">Replace damaged edge protection</span>
+							<span class="cell__sub cell__note" th:if="${a.completionNote != null}"
+							      th:text="${a.completedByName != null} ? #{report.compliance.completionNote.by(${a.completionNote}, ${a.completedByName})} : #{correctiveAction.completionNote.shown(${a.completionNote})}">Note: Edge protection replaced (Ivana Babić)</span>
+						</td>
 						<td th:attr="data-label=#{report.compliance.col.incident}">
 							<span class="report-cell-stack">
 								<a class="report-incident" th:href="@{/incidents/{id}(id=${a.incidentId})}" th:text="#{report.compliance.incidentRef(${a.incidentId}, ${a.incidentTitle})}">INC-1042 · Fall from slab edge</a>

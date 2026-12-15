@@ -21,8 +21,8 @@ import hr.algebra.sitelog.user.domain.RoleName;
 import hr.algebra.sitelog.user.repository.AppUserRepository;
 
 /**
- * Creates notifications. Internal API for other services (reopen requested, high-severity
- * incident) and, in M4, for the scheduled jobs: no {@code @PreAuthorize}, because the caller's
+ * Creates notifications. Internal API for other services (reopen requested, reported
+ * incident, corrective action assigned) and, in M4, for the scheduled jobs: no {@code @PreAuthorize}, because the caller's
  * own rule already decided that the event may happen, and a job has no signed-in user. Never
  * called from a controller.
  *
@@ -51,7 +51,20 @@ public class NotificationPublisher {
 	 */
 	@Transactional
 	public int notifyRole(RoleName role, NotificationType type, String link, Object... args) {
-		List<AppUser> recipients = users.findByRole_NameAndActiveTrueOrderByFullNameAsc(role);
+		return notifyRoleExcept(role, null, type, link, args);
+	}
+
+	/**
+	 * Like {@link #notifyRole}, but not to {@code excludedUserId} - the user who caused the event
+	 * (e.g. the supervisor who raised an incident to HIGH is not told about it); {@code null}
+	 * excludes nobody. Returns how many were created.
+	 */
+	@Transactional
+	public int notifyRoleExcept(RoleName role, Long excludedUserId, NotificationType type, String link,
+			Object... args) {
+		List<AppUser> recipients = users.findByRole_NameAndActiveTrueOrderByFullNameAsc(role).stream()
+			.filter(user -> excludedUserId == null || !excludedUserId.equals(user.getId()))
+			.toList();
 		Instant now = Instant.now(clock);
 		List<String> values = Arrays.stream(args).map(MessageArgsConverter::clean).toList();
 		notifications.saveAll(recipients.stream()

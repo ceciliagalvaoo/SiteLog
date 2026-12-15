@@ -23,6 +23,9 @@
   enumSelectField(field, label, values, messagePrefix, emptyLabel, required)
       values: enum constants (e.g. ${T(...).values()} is not allowed - pass them from the model),
       option text = #{messagePrefix + '.' + VALUE}, e.g. 'weather' -> weather.CLOUDY
+  enumSelectFieldDescribed(field, label, values, messagePrefix, emptyLabel, required, describedBy)
+      the same, plus the id of a help text on the page that explains the choices; it is added to
+      aria-describedby (after the error, when there is one), e.g. the severity guide
   checkboxField(field, label)
 
   Fragment names end in "Field" on purpose: a selector like "select" would also match every
@@ -83,6 +86,21 @@
 		        th:text="#{${messagePrefix + '.' + value}}">Cloudy</option>
 	</select>
 	<p class="field__error" th:if="${hasError}" th:id="${fid + '-error'}" th:errors="*{__${field}__}">Select Yes or No</p>
+</div>
+
+<div th:fragment="enumSelectFieldDescribed(field, label, values, messagePrefix, emptyLabel, required, describedBy)" class="field"
+     th:with="fid=${#strings.replace(#strings.replace(field, '[', ''), ']', '')}, hasError=${#fields.hasErrors(field)}"
+     th:classappend="${hasError} ? 'field--error'">
+	<label class="field__label" th:for="${fid}">
+		<span th:text="${label}">Severity</span><span class="field__req" th:if="${required}" aria-hidden="true">*</span>
+	</label>
+	<select class="control" th:field="*{__${field}__}" th:required="${required}"
+	        th:attr="aria-invalid=${hasError} ? 'true', aria-describedby=${hasError} ? ${fid + '-error ' + describedBy} : ${describedBy}">
+		<option th:if="${emptyLabel != null}" value="" th:text="${emptyLabel}">Select severity</option>
+		<option th:each="value : ${values}" th:value="${value}"
+		        th:text="#{${messagePrefix + '.' + value}}">High</option>
+	</select>
+	<p class="field__error" th:if="${hasError}" th:id="${fid + '-error'}" th:errors="*{__${field}__}">Select a severity</p>
 </div>
 
 <div th:fragment="checkboxField(field, label)" class="field">

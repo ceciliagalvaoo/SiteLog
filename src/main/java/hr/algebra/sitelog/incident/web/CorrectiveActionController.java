@@ -19,9 +19,10 @@ import hr.algebra.sitelog.common.exception.InvalidFieldException;
 import hr.algebra.sitelog.common.web.Flash;
 import hr.algebra.sitelog.incident.service.CorrectiveActionService;
 import hr.algebra.sitelog.incident.service.IncidentHeader;
+import hr.algebra.sitelog.incident.service.IncidentService;
 
 /**
- * Corrective action form (add / edit), "mark as done" and delete. Every POST carries the
+ * Corrective action form (add / edit), "mark as done" (with its completion note) and delete. Every POST carries the
  * incident version shown on the page and ends in a redirect to the incident (PRG).
  */
 @Controller
@@ -32,15 +33,22 @@ public class CorrectiveActionController {
 
 	static final String FORM = "correctiveActionForm";
 
+	/** Model name of the "Mark as done" modal's form (the incident detail reads it back on an error). */
+	static final String DONE_FORM = "doneForm";
+
 	/** Default due date of a new action: one week from today. */
 	static final int DEFAULT_DUE_DAYS = 7;
 
 	private final CorrectiveActionService actionService;
 
+	private final IncidentService incidentService;
+
 	private final Clock clock;
 
-	public CorrectiveActionController(CorrectiveActionService actionService, Clock clock) {
+	public CorrectiveActionController(CorrectiveActionService actionService, IncidentService incidentService,
+			Clock clock) {
 		this.actionService = actionService;
+		this.incidentService = incidentService;
 		this.clock = clock;
 	}
 
@@ -93,13 +101,29 @@ public class CorrectiveActionController {
 		return form(model, incident, actionId);
 	}
 
-	/** Mark as done: a supervisor or the action's assignee. */
+	/**
+	 * Mark as done (modal on the incident detail): a supervisor or the action's assignee, with the
+	 * required completion note. An invalid note shows the incident again with that action's modal
+	 * open and the error (no redirect), like the reopen reason of a daily log.
+	 */
 	@PostMapping("/{actionId}/done")
-	public String markDone(@PathVariable Long incidentId, @PathVariable Long actionId, @RequestParam Long version,
+	public String markDone(@PathVariable Long incidentId, @PathVariable Long actionId,
+			@Validated @ModelAttribute(DONE_FORM) CorrectiveActionDoneForm form, BindingResult result, Model model,
 			RedirectAttributes redirect) {
-		actionService.markDone(incidentId, actionId, version);
-		Flash.success(redirect, "correctiveAction.flash.done");
-		return "redirect:/incidents/" + incidentId;
+		// protected read first: a refused caller gets 403 before any validation detail
+		actionService.checkMayComplete(incidentId, actionId);
+		if (!result.hasErrors()) {
+			try {
+				actionService.markDone(incidentId, actionId, form.getVersion(), form.getCompletionNote());
+				Flash.success(redirect, "correctiveAction.flash.done");
+				return "redirect:/incidents/" + incidentId;
+			}
+			catch (InvalidFieldException e) {
+				result.rejectValue(e.getField(), e.getMessageKey());
+			}
+		}
+		model.addAttribute("doneActionId", actionId);
+		return IncidentController.detail(model, incidentService, incidentId);
 	}
 
 	@PostMapping("/{actionId}/delete")

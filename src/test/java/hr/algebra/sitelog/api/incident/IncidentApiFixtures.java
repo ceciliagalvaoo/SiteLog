@@ -40,7 +40,9 @@ final class IncidentApiFixtures {
 
 	static CorrectiveActionView action(Long id, CorrectiveActionStatus status) {
 		return new CorrectiveActionView(id, "Install anti-slip mats", 7L, "Marko Kovacevic", LocalDate.of(2026, 12, 1),
-				status, status == CorrectiveActionStatus.DONE ? OCCURRED.plusDays(2) : null, false);
+				status, status == CorrectiveActionStatus.DONE ? OCCURRED.plusDays(2) : null, false,
+				status == CorrectiveActionStatus.DONE ? "Mats installed at every stair landing" : null,
+				status == CorrectiveActionStatus.DONE ? "Ivana Babic" : null);
 	}
 
 	static IncidentDetails incident(Long id, Severity severity, IncidentStatus status, long version,

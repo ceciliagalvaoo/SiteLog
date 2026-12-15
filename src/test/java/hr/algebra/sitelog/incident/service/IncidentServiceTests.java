@@ -19,8 +19,11 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
@@ -134,7 +137,7 @@ class IncidentServiceTests {
 	// ------------------------------------------------------------------ report
 
 	@Test
-	void report_aLowIncident_savesItWithoutTheExtraFieldsAndSendsNoNotification() {
+	void report_aLowIncident_savesItWithoutTheExtraFields_andNotifiesTheSupervisorsWithTheReportedText() {
 		signedInAs(manager);
 		when(sites.findById(SITE_ID)).thenReturn(Optional.of(site));
 		when(incidents.save(any())).thenAnswer(inv -> withId(inv.getArgument(0), ID));
@@ -147,6 +150,45 @@ class IncidentServiceTests {
 		assertThat(saved.getValue().getStatus()).isEqualTo(IncidentStatus.REPORTED);
 		assertThat(saved.getValue().getReportedBy()).isSameAs(manager);
 		assertThat(saved.getValue().getWitnesses()).as("blank text is stored as null").isNull();
+		verify(notifications).notifyRoleExcept(RoleName.SAFETY_SUPERVISOR, manager.getId(),
+				NotificationType.INCIDENT_REPORTED, "/incidents/30", "ZG-01", "LOW", "Scaffold tube dropped");
+		verifyNoMoreInteractions(notifications);
+	}
+
+	@Test
+	void report_aMediumIncident_alsoNotifiesWithTheReportedText_notTheHighSeverityOne() {
+		signedInAs(manager);
+		when(sites.findById(SITE_ID)).thenReturn(Optional.of(site));
+		when(incidents.save(any())).thenAnswer(inv -> withId(inv.getArgument(0), ID));
+
+		service.report(SITE_ID, command(Severity.MEDIUM, false, null, List.of()));
+
+		verify(notifications).notifyRoleExcept(RoleName.SAFETY_SUPERVISOR, manager.getId(),
+				NotificationType.INCIDENT_REPORTED, "/incidents/30", "ZG-01", "MEDIUM", "Scaffold tube dropped");
+		verify(notifications, never()).notifyRoleExcept(any(), any(), eq(NotificationType.HIGH_SEVERITY_INCIDENT),
+				any(), any(Object[].class));
+	}
+
+	@Test
+	void report_beforeTheSiteStartDate_orAfterItsEndDate_inTheSitesZone_isAFieldError() {
+		signedInAs(manager);
+		when(sites.findById(SITE_ID)).thenReturn(Optional.of(site));
+		site.setStartDate(LocalDate.of(2026, 11, 15));
+		// 14 Nov 22:30 UTC is 14 Nov 23:30 in Zagreb: the day before the start
+		IncidentCommand early = new IncidentCommand(Instant.parse("2026-11-14T22:30:00Z"), "t", "d", Severity.LOW,
+				IncidentCategory.OTHER, null, List.of(), null, null, null, null);
+		assertThatThrownBy(() -> service.report(SITE_ID, early))
+			.isInstanceOfSatisfying(InvalidFieldException.class, e -> {
+				assertThat(e.getField()).isEqualTo("occurredAt");
+				assertThat(e.getMessageKey()).isEqualTo(IncidentService.OCCURRED_BEFORE_SITE_START);
+			});
+
+		site.setStartDate(LocalDate.of(2026, 1, 1));
+		site.setEndDate(LocalDate.of(2026, 11, 14));
+		assertThatThrownBy(() -> service.report(SITE_ID, command(Severity.LOW, false, null, List.of())))
+			.isInstanceOfSatisfying(InvalidFieldException.class,
+					e -> assertThat(e.getMessageKey()).isEqualTo(IncidentService.OCCURRED_AFTER_SITE_END));
+		verify(incidents, never()).save(any());
 		verifyNoInteractions(notifications);
 	}
 
@@ -179,8 +221,8 @@ class IncidentServiceTests {
 		assertThat(saved.getValue().getDailyLog()).isSameAs(log);
 		assertThat(saved.getValue().getAffectedCrews()).containsExactly(crew);
 		assertThat(saved.getValue().getAuthorityNotified()).isFalse();
-		verify(notifications).notifyRole(RoleName.SAFETY_SUPERVISOR, NotificationType.HIGH_SEVERITY_INCIDENT,
-				"/incidents/30", "ZG-01", "CRITICAL", "Scaffold tube dropped");
+		verify(notifications).notifyRoleExcept(RoleName.SAFETY_SUPERVISOR, manager.getId(),
+				NotificationType.HIGH_SEVERITY_INCIDENT, "/incidents/30", "ZG-01", "CRITICAL", "Scaffold tube dropped");
 	}
 
 	@Test
@@ -246,8 +288,9 @@ class IncidentServiceTests {
 		assertThat(incident.getSignedOffBy()).isSameAs(supervisor);
 		assertThat(incident.getSignedOffAt()).isEqualTo(NOW);
 		assertThat(incident.getReportedBy()).isSameAs(manager);
-		verify(notifications).notifyRole(RoleName.SAFETY_SUPERVISOR, NotificationType.HIGH_SEVERITY_INCIDENT,
-				"/incidents/30", "ZG-01", "HIGH", "Scaffold tube dropped");
+		// the other supervisors are told; the one who signed it is excluded
+		verify(notifications).notifyRoleExcept(RoleName.SAFETY_SUPERVISOR, supervisor.getId(),
+				NotificationType.HIGH_SEVERITY_INCIDENT, "/incidents/30", "ZG-01", "HIGH", "Scaffold tube dropped");
 	}
 
 	@Test
@@ -307,8 +350,8 @@ class IncidentServiceTests {
 		assertThat(incident.getSeverity()).isEqualTo(Severity.HIGH);
 		assertThat(incident.getTitle()).isEqualTo("Scaffold tube dropped");
 		assertThat(incident.getAffectedCrews()).as("an already listed crew may stay").containsExactly(keptInactive);
-		verify(notifications).notifyRole(RoleName.SAFETY_SUPERVISOR, NotificationType.HIGH_SEVERITY_INCIDENT,
-				"/incidents/30", "ZG-01", "HIGH", "Scaffold tube dropped");
+		verify(notifications).notifyRoleExcept(RoleName.SAFETY_SUPERVISOR, manager.getId(),
+				NotificationType.HIGH_SEVERITY_INCIDENT, "/incidents/30", "ZG-01", "HIGH", "Scaffold tube dropped");
 	}
 
 	@Test

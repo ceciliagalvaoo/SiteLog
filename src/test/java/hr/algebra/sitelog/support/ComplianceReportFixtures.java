@@ -54,10 +54,11 @@ public final class ComplianceReportFixtures {
 	public static PageImpl<ComplianceActionItem> actions(Pageable pageable) {
 		return new PageImpl<>(List.of(new ComplianceActionItem(9L, "Replace damaged edge protection", 1042L,
 				"Fall from slab edge", 3L, "ZG-01", "Jordan Lee", LocalDate.parse("2026-11-16"),
-				CorrectiveActionStatus.OPEN, null, null),
+				CorrectiveActionStatus.OPEN, null, null, null, null),
 				new ComplianceActionItem(10L, "Complete toolbox talk", 1036L, "Back strain", 3L, "ZG-01", null,
 						LocalDate.parse("2026-11-10"), CorrectiveActionStatus.DONE,
-						ZonedDateTime.of(2026, 11, 9, 14, 0, 0, 0, TestEntities.ZONE), true)),
+						ZonedDateTime.of(2026, 11, 9, 14, 0, 0, 0, TestEntities.ZONE), true,
+						"Toolbox talk held with the formwork crew", "Ivana Babic")),
 				pageable, 2);
 	}
 

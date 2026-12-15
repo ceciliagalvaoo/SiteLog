@@ -9,8 +9,12 @@ import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import hr.algebra.sitelog.incident.domain.Incident;
 import hr.algebra.sitelog.incident.domain.Severity;
 
-/** Checks shared by the incident and corrective action services. */
-final class IncidentRules {
+/**
+ * Checks shared by the incident and corrective action services. Public only for
+ * {@link #missingSeverityFields(Severity, String, String, String, Boolean)}, which the AI draft
+ * review also applies ("Send to supervisor"), so a draft and an incident follow one AR2 rule.
+ */
+public final class IncidentRules {
 
 	/** Property names of the AR2 fields, in form order (also the names of the form fields). */
 	static final List<String> SEVERITY_FIELDS = List.of("rootCause", "witnesses", "medicalTreatment",
@@ -23,7 +27,7 @@ final class IncidentRules {
 	 * AR2: which of the extra fields a HIGH / CRITICAL incident still lacks (blank text counts as
 	 * missing, like {@code ck_incident_severity_fields}); always empty for LOW / MEDIUM.
 	 */
-	static List<String> missingSeverityFields(Severity severity, String rootCause, String witnesses,
+	public static List<String> missingSeverityFields(Severity severity, String rootCause, String witnesses,
 			String medicalTreatment, Boolean authorityNotified) {
 		List<String> missing = new ArrayList<>();
 		if (severity == null || !severity.requiresExtendedFields()) {

@@ -2,8 +2,13 @@ package hr.algebra.sitelog.site.service;
 
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.stream.Stream;
 
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -48,6 +53,10 @@ public class SiteService {
 	public static final String MANAGER_INVALID = "validation.site.manager.invalid";
 
 	public static final String DELETE_BLOCKED = "site.flash.deleteBlocked";
+
+	public static final String START_AFTER_RECORDS = "validation.site.startDate.afterRecords";
+
+	public static final String END_BEFORE_RECORDS = "validation.site.endDate.beforeRecords";
 
 	private static final EnumSet<LogStatus> AWAITING_SIGN_OFF = EnumSet.of(LogStatus.DRAFT, LogStatus.REOPENED);
 
@@ -117,6 +126,15 @@ public class SiteService {
 				dailyLogs.findLastLogDateBySiteId(id).orElse(null));
 	}
 
+	/**
+	 * Counters of the site tab bar, the same on the overview, the incidents tab and the compliance
+	 * tab: every daily log and every incident of the site (two {@code count} queries, independent
+	 * of any list filter). Any signed-in user, like the pages that show them.
+	 */
+	public SiteTabCounts tabCounts(Long siteId) {
+		return new SiteTabCounts(dailyLogs.countBySite_Id(siteId), incidents.countBySite_Id(siteId));
+	}
+
 	/** The site without KPIs (header of the daily log pages). */
 	public SiteListItem getSummary(Long id) {
 		Site site = sites.findWithManagerById(id).orElseThrow(() -> new NotFoundException(Site.class, id));
@@ -162,6 +180,10 @@ public class SiteService {
 		if (sites.existsByCodeIgnoreCaseAndIdNot(command.code(), id)) {
 			throw new InvalidFieldException("code", CODE_DUPLICATE);
 		}
+		if (!command.startDate().equals(site.getStartDate())
+				|| !Objects.equals(command.endDate(), site.getEndDate())) {
+			requirePeriodCoversRecords(id, command.startDate(), command.endDate());
+		}
 		site.setCode(command.code());
 		site.setName(command.name());
 		site.setAddress(command.address());
@@ -179,6 +201,33 @@ public class SiteService {
 			throw new DeletionNotAllowedException(DELETE_BLOCKED, "site " + id + " has records");
 		}
 		sites.delete(site);
+	}
+
+	/**
+	 * A changed period must still contain every daily log and incident of the site: the start
+	 * date cannot move after the earliest record, the end date not before the latest one (the
+	 * same rule {@code DailyLogService} and {@code IncidentService} apply to new records). Only
+	 * checked when the period changes, so renaming a site never fails because of records written
+	 * before this rule existed. {@code trg_site_period} (V15) repeats it for daily logs.
+	 */
+	private void requirePeriodCoversRecords(Long siteId, LocalDate startDate, LocalDate endDate) {
+		ZoneId zone = clock.getZone();
+		Optional<LocalDate> firstIncident = incidents.findFirstOccurredAtBySiteId(siteId)
+			.map(at -> LocalDate.ofInstant(at, zone));
+		Optional<LocalDate> lastIncident = incidents.findLastOccurredAtBySiteId(siteId)
+			.map(at -> LocalDate.ofInstant(at, zone));
+		Optional<LocalDate> earliest = Stream.of(dailyLogs.findFirstLogDateBySiteId(siteId), firstIncident)
+			.flatMap(Optional::stream)
+			.min(Comparator.naturalOrder());
+		Optional<LocalDate> latest = Stream.of(dailyLogs.findLastLogDateBySiteId(siteId), lastIncident)
+			.flatMap(Optional::stream)
+			.max(Comparator.naturalOrder());
+		if (earliest.isPresent() && startDate.isAfter(earliest.get())) {
+			throw new InvalidFieldException("startDate", START_AFTER_RECORDS);
+		}
+		if (endDate != null && latest.isPresent() && endDate.isBefore(latest.get())) {
+			throw new InvalidFieldException("endDate", END_BEFORE_RECORDS);
+		}
 	}
 
 	/** The manager must be an active SITE_MANAGER (a CHECK constraint cannot look at another table). */

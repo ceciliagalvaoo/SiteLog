@@ -57,6 +57,10 @@ public class DailyLogService {
 
 	public static final String DATE_FUTURE = "validation.dailyLog.date.future";
 
+	public static final String DATE_BEFORE_SITE_START = "validation.dailyLog.date.beforeSiteStart";
+
+	public static final String DATE_AFTER_SITE_END = "validation.dailyLog.date.afterSiteEnd";
+
 	public static final String DELETE_NOT_DRAFT = "dailyLog.flash.deleteBlocked.status";
 
 	public static final String DELETE_LINKED = "dailyLog.flash.deleteBlocked.linked";
@@ -134,7 +138,7 @@ public class DailyLogService {
 	@Transactional
 	public Long create(Long siteId, DailyLogCommand command) {
 		Site site = sites.findById(siteId).orElseThrow(() -> new NotFoundException(Site.class, siteId));
-		checkDate(command.logDate());
+		checkDate(site, command.logDate());
 		if (dailyLogs.existsBySite_IdAndLogDate(siteId, command.logDate())) {
 			throw new InvalidFieldException("logDate", DATE_DUPLICATE);
 		}
@@ -154,7 +158,7 @@ public class DailyLogService {
 		dailyLogs.findDetailById(id);
 		DailyLogRules.requireVersion(log, expectedVersion);
 		DailyLogRules.requireEditable(log);
-		checkDate(command.logDate());
+		checkDate(log.getSite(), command.logDate());
 		if (dailyLogs.existsBySite_IdAndLogDateAndIdNot(log.getSite().getId(), command.logDate(), id)) {
 			throw new InvalidFieldException("logDate", DATE_DUPLICATE);
 		}
@@ -205,10 +209,23 @@ public class DailyLogService {
 		log.setSignedOffAt(Instant.now(clock));
 	}
 
-	/** A log records work that happened: its date cannot be after today (in the sites' zone). */
-	private void checkDate(LocalDate logDate) {
+	/**
+	 * A log records work that happened on the site: its date cannot be after today (in the sites'
+	 * zone) and must lie inside the site's period - on or after its start date and, when the site
+	 * has an end date, on or before it. Otherwise the compliance report, which counts the expected
+	 * days from that period, would skip the site or show more logs than expected days. Checked on
+	 * every save (create and update, screen and API); {@code trg_daily_log_site_period} (V15) is
+	 * the database's second layer.
+	 */
+	private void checkDate(Site site, LocalDate logDate) {
 		if (logDate.isAfter(LocalDate.now(clock))) {
 			throw new InvalidFieldException("logDate", DATE_FUTURE);
+		}
+		if (site.startsAfter(logDate)) {
+			throw new InvalidFieldException("logDate", DATE_BEFORE_SITE_START);
+		}
+		if (site.endsBefore(logDate)) {
+			throw new InvalidFieldException("logDate", DATE_AFTER_SITE_END);
 		}
 	}
 

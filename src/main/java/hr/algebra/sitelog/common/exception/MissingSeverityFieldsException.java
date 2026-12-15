@@ -15,7 +15,15 @@ public class MissingSeverityFieldsException extends DomainException {
 	private final transient List<String> fields;
 
 	public MissingSeverityFieldsException(Long incidentId, List<String> fields) {
-		super(MESSAGE_KEY, "incident " + incidentId + " is missing " + fields);
+		this("incident " + incidentId, fields);
+	}
+
+	/**
+	 * @param subject what lacks the fields, for the log, e.g. {@code "incident draft 7"} (an AI
+	 * draft sent to the supervisor follows the same AR2 rule)
+	 */
+	public MissingSeverityFieldsException(String subject, List<String> fields) {
+		super(MESSAGE_KEY, subject + " is missing " + fields);
 		this.fields = List.copyOf(fields);
 	}
 

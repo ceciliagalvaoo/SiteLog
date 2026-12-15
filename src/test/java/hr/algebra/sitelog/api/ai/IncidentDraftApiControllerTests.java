@@ -54,7 +54,10 @@ import hr.algebra.sitelog.incident.service.IncidentService;
 import hr.algebra.sitelog.support.WebSliceConfig;
 import hr.algebra.sitelog.support.WebSliceTest;
 
-/** {@code /api/v1/incident-drafts}: 201 + Location, 429 / 422 / 409 / 403 ProblemDetail, accept -> the incident. */
+/**
+ * {@code /api/v1/incident-drafts}: 201 + Location, 429 / 422 / 409 / 403 ProblemDetail, the site
+ * manager's save / submit / discard (V14), accept -> the incident.
+ */
 @WebMvcTest(IncidentDraftApiController.class)
 @Import(WebSliceConfig.class)
 @WithMockUser(roles = "SITE_MANAGER")
@@ -79,7 +82,11 @@ class IncidentDraftApiControllerTests extends WebSliceTest {
 		return new IncidentDraftView(DRAFT_ID, 1L, "ZG-01", "Tower A", "Worker slipped on the wet stairs.", Severity.LOW,
 				IncidentCategory.SLIP_TRIP, List.of("Elektro Novak"),
 				List.of(new CrewOption(3L, "Elektro Novak", "Electrical", true)), "Stairs dried.", "No injury.", status,
-				null, "Marko Kovacevic", NOW.atZone(ZONE), null, null, null);
+				null, "Marko Kovacevic", NOW.atZone(ZONE), null, null, null,
+				new IncidentDraftView.AiProposal(Severity.LOW, IncidentCategory.SLIP_TRIP, List.of("Elektro Novak"),
+						"Stairs dried."),
+				null, status == IncidentDraftStatus.MANAGER_REVIEW ? null : "Marko Kovacevic",
+				status == IncidentDraftStatus.MANAGER_REVIEW ? null : NOW.atZone(ZONE));
 	}
 
 	static IncidentDetails incident() {
@@ -194,7 +201,100 @@ class IncidentDraftApiControllerTests extends WebSliceTest {
 	}
 
 	@Test
-	void update_asAManager_is403() throws Exception {
+	void update_byTheManager_passesEveryField_andAnswersTheDraftWithTheAiProposal() throws Exception {
+		when(draftService.get(DRAFT_ID)).thenReturn(draft(IncidentDraftStatus.MANAGER_REVIEW));
+
+		mvc.perform(put("/api/v1/incident-drafts/50").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+			.content("""
+					{"severity":"HIGH","title":"Slip on wet stairs","occurredAt":"2026-11-15T08:30:00+01:00",
+					 "rootCause":"Leaking pipe","authorityNotified":false}"""))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("MANAGER_REVIEW"))
+			.andExpect(jsonPath("$.aiProposal.severity").value("LOW"))
+			.andExpect(jsonPath("$.submittedByName").doesNotExist());
+		ArgumentCaptor<IncidentDraftEdit> edit = ArgumentCaptor.forClass(IncidentDraftEdit.class);
+		verify(reviewService).update(eq(DRAFT_ID), edit.capture());
+		assertThat(edit.getValue().severity()).isEqualTo(Severity.HIGH);
+		assertThat(edit.getValue().title()).isEqualTo("Slip on wet stairs");
+		assertThat(edit.getValue().occurredAt()).isEqualTo(java.time.Instant.parse("2026-11-15T07:30:00Z"));
+		assertThat(edit.getValue().rootCause()).isEqualTo("Leaking pipe");
+		assertThat(edit.getValue().authorityNotified()).isFalse();
+		assertThat(edit.getValue().category()).isNull();
+	}
+
+	@Test
+	void submit_is200WithTheSentDraft() throws Exception {
+		when(draftService.get(DRAFT_ID)).thenReturn(draft(IncidentDraftStatus.PENDING_REVIEW));
+
+		mvc.perform(post("/api/v1/incident-drafts/50/submit").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+			.content(ACCEPT_LOW))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("PENDING_REVIEW"))
+			.andExpect(jsonPath("$.submittedByName").value("Marko Kovacevic"));
+		ArgumentCaptor<IncidentDraftEdit> edit = ArgumentCaptor.forClass(IncidentDraftEdit.class);
+		verify(reviewService).submit(eq(DRAFT_ID), edit.capture());
+		assertThat(edit.getValue().title()).isEqualTo("Slip on wet stairs");
+	}
+
+	@Test
+	void submit_withoutBody_sendsTheStoredValues() throws Exception {
+		when(draftService.get(DRAFT_ID)).thenReturn(draft(IncidentDraftStatus.PENDING_REVIEW));
+
+		mvc.perform(post("/api/v1/incident-drafts/50/submit").with(csrf())).andExpect(status().isOk());
+		verify(reviewService).submit(DRAFT_ID, null);
+	}
+
+	@Test
+	void submit_highWithoutTheAr2Fields_is422ListingThem() throws Exception {
+		doThrow(new MissingSeverityFieldsException("incident draft 50", List.of("rootCause", "witnesses")))
+			.when(reviewService).submit(eq(DRAFT_ID), any());
+
+		mvc.perform(post("/api/v1/incident-drafts/50/submit").with(csrf()))
+			.andExpect(status().isUnprocessableContent())
+			.andExpect(jsonPath("$.errors[0].field").value("rootCause"));
+	}
+
+	@Test
+	void submit_alreadySent_is409() throws Exception {
+		doThrow(new InvalidTransitionException(IncidentDraftReviewService.ALREADY_SENT, "x")).when(reviewService)
+			.submit(eq(DRAFT_ID), any());
+
+		mvc.perform(post("/api/v1/incident-drafts/50/submit").with(csrf()))
+			.andExpect(status().isConflict())
+			.andExpect(jsonPath("$.code").value(IncidentDraftReviewService.ALREADY_SENT));
+	}
+
+	@Test
+	void submitOrDiscard_ofAnotherSitesDraft_is403() throws Exception {
+		doThrow(denied()).when(reviewService).submit(eq(DRAFT_ID), any());
+		doThrow(denied()).when(reviewService).discard(DRAFT_ID);
+
+		mvc.perform(post("/api/v1/incident-drafts/50/submit").with(csrf())).andExpect(status().isForbidden());
+		mvc.perform(post("/api/v1/incident-drafts/50/discard").with(csrf())).andExpect(status().isForbidden());
+	}
+
+	@Test
+	void discard_is200WithTheDiscardedDraft() throws Exception {
+		when(draftService.get(DRAFT_ID)).thenReturn(draft(IncidentDraftStatus.DISCARDED));
+
+		mvc.perform(post("/api/v1/incident-drafts/50/discard").with(csrf()))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.status").value("DISCARDED"));
+		verify(reviewService).discard(DRAFT_ID);
+	}
+
+	@Test
+	@WithMockUser(roles = "SAFETY_SUPERVISOR")
+	void accept_ofAnUnsentDraft_is403() throws Exception {
+		when(reviewService.accept(eq(DRAFT_ID), any())).thenThrow(denied());
+
+		mvc.perform(post("/api/v1/incident-drafts/50/accept").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+			.content(ACCEPT_LOW))
+			.andExpect(status().isForbidden());
+	}
+
+	@Test
+	void update_ofAnotherSitesDraft_is403() throws Exception {
 		doThrow(denied()).when(reviewService).update(eq(DRAFT_ID), any());
 
 		mvc.perform(put("/api/v1/incident-drafts/50").with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{}"))
@@ -231,7 +331,7 @@ class IncidentDraftApiControllerTests extends WebSliceTest {
 	@WithMockUser(roles = "SAFETY_SUPERVISOR")
 	void accept_highWithoutTheAr2Fields_is422ListingThem() throws Exception {
 		when(reviewService.accept(eq(DRAFT_ID), any()))
-			.thenThrow(new MissingSeverityFieldsException(null, List.of("rootCause", "witnesses")));
+			.thenThrow(new MissingSeverityFieldsException((Long) null, List.of("rootCause", "witnesses")));
 
 		mvc.perform(post("/api/v1/incident-drafts/50/accept").with(csrf()).contentType(MediaType.APPLICATION_JSON)
 			.content(ACCEPT_LOW.replace("\"LOW\"", "\"HIGH\"")))

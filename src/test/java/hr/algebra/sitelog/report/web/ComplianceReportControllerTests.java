@@ -3,6 +3,7 @@ package hr.algebra.sitelog.report.web;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
@@ -19,6 +20,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.LocalDate;
 import java.util.List;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -35,6 +37,7 @@ import hr.algebra.sitelog.report.service.ReportSite;
 import hr.algebra.sitelog.site.domain.Site;
 import hr.algebra.sitelog.site.service.SiteListItem;
 import hr.algebra.sitelog.site.service.SiteService;
+import hr.algebra.sitelog.site.service.SiteTabCounts;
 import hr.algebra.sitelog.support.ComplianceReportFixtures;
 import hr.algebra.sitelog.support.WebSliceConfig;
 import hr.algebra.sitelog.support.WebSliceTest;
@@ -53,6 +56,12 @@ class ComplianceReportControllerTests extends WebSliceTest {
 
 	@MockitoBean
 	SiteService siteService;
+
+	/** Totals of the shared site tab bar (fragments/site-tabs.html). */
+	@BeforeEach
+	void siteTabCounts() {
+		when(siteService.tabCounts(anyLong())).thenReturn(new SiteTabCounts(4, 7));
+	}
 
 	@Test
 	void everySite_rendersTheAr3FiguresOfTheDefaultPeriod() throws Exception {
@@ -152,6 +161,8 @@ class ComplianceReportControllerTests extends WebSliceTest {
 			.andExpect(status().isOk())
 			.andExpect(model().attributeExists("site", "report", "actions"))
 			.andExpect(content().string(containsString("class=\"tabs\"")))
+			.andExpect(content().string(containsString("<span class=\"tabs__count\">4</span>")))
+			.andExpect(content().string(containsString("<span class=\"tabs__count\">7</span>")))
 			.andExpect(content().string(containsString("ZG-01 · Safety intelligence")))
 			.andExpect(content().string(containsString("/sites/3/compliance?from=2026-10-17&amp;to=2026-11-15&amp;actions=OPEN")));
 		// the site comes from the URL, never from the query string

@@ -66,6 +66,28 @@ class NotificationPublisherTests {
 	}
 
 	@Test
+	@SuppressWarnings("unchecked")
+	void notifyRoleExcept_skipsTheUserWhoCausedTheEvent() {
+		AppUser first = user(9L, "Ivana Babic", RoleName.SAFETY_SUPERVISOR, true);
+		AppUser second = user(10L, "Petra Horvat", RoleName.SAFETY_SUPERVISOR, true);
+		when(users.findByRole_NameAndActiveTrueOrderByFullNameAsc(RoleName.SAFETY_SUPERVISOR))
+			.thenReturn(List.of(first, second));
+
+		int count = new NotificationPublisher(notifications, users, TestEntities.fixedClock()).notifyRoleExcept(
+				RoleName.SAFETY_SUPERVISOR, 9L, NotificationType.INCIDENT_REPORTED, "/incidents/30", "ZG-01", "LOW",
+				"Slip on stairs");
+
+		assertThat(count).isEqualTo(1);
+		ArgumentCaptor<List<Notification>> saved = ArgumentCaptor.forClass(List.class);
+		verify(notifications).saveAll(saved.capture());
+		assertThat(saved.getValue()).singleElement().satisfies(n -> {
+			assertThat(n.getRecipient()).isSameAs(second);
+			assertThat(n.getBodyKey()).isEqualTo("notification.body.INCIDENT_REPORTED");
+			assertThat(n.getBodyArgs()).containsExactly("ZG-01", "LOW", "Slip on stairs");
+		});
+	}
+
+	@Test
 	void notifyUser_createsOneNotification() {
 		AppUser recipient = manager(7L);
 

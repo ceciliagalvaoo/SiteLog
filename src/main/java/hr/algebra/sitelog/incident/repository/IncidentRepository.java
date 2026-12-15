@@ -1,5 +1,6 @@
 package hr.algebra.sitelog.incident.repository;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.Optional;
 
@@ -41,7 +42,7 @@ public interface IncidentRepository extends JpaRepository<Incident, Long>, JpaSp
 
 	/**
 	 * Incident detail: site, optional daily log, reporter, signer, affected crews (Set) and
-	 * corrective actions (Set) with their optional assignee, in one SQL statement.
+	 * corrective actions (Set) with their optional assignee and completer, in one SQL statement.
 	 */
 	@Query("""
 			select distinct i from Incident i
@@ -52,6 +53,7 @@ public interface IncidentRepository extends JpaRepository<Incident, Long>, JpaSp
 			left join fetch i.affectedCrews
 			left join fetch i.correctiveActions ca
 			left join fetch ca.assignee
+			left join fetch ca.completedBy
 			where i.id = :id""")
 	Optional<Incident> findDetailById(@Param("id") Long id);
 
@@ -93,6 +95,14 @@ public interface IncidentRepository extends JpaRepository<Incident, Long>, JpaSp
 	// ---- site KPIs ----
 
 	long countBySite_Id(Long siteId);
+
+	/** When the earliest incident of a site happened (a new site period must still contain it). */
+	@Query("select min(i.occurredAt) from Incident i where i.site.id = :siteId")
+	Optional<Instant> findFirstOccurredAtBySiteId(@Param("siteId") Long siteId);
+
+	/** When the latest incident of a site happened (a new site period must still contain it). */
+	@Query("select max(i.occurredAt) from Incident i where i.site.id = :siteId")
+	Optional<Instant> findLastOccurredAtBySiteId(@Param("siteId") Long siteId);
 
 	/** Badge of the "Incidents" sidebar link: open incidents on all sites. */
 	long countByStatusIn(Collection<IncidentStatus> statuses);

@@ -13,6 +13,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.EnumSet;
 import java.util.List;
@@ -328,6 +329,79 @@ class SiteServiceTests {
 		assertThatThrownBy(() -> service.update(3L, command("ZG-9", 7L)))
 			.isInstanceOfSatisfying(InvalidFieldException.class, e -> assertThat(e.getField()).isEqualTo("code"));
 		assertThat(site.getCode()).isEqualTo("ZG-3");
+	}
+
+	// ------------------------------------------------------------------ site period vs records (week 16)
+
+	/** Site 3 from 1 Jan 2026, open-ended; a command keeping code / manager and setting the period. */
+	private Site periodSite() {
+		Site site = siteEnding(3L, null);
+		when(sites.findById(3L)).thenReturn(Optional.of(site));
+		org.mockito.Mockito.lenient().when(users.findById(7L)).thenReturn(Optional.of(manager));
+		return site;
+	}
+
+	private static SiteCommand period(LocalDate start, LocalDate end) {
+		return new SiteCommand("ZG-3", "Tower A", "Vukovarska 10", null, start, end, 7L);
+	}
+
+	@Test
+	void update_movingTheStartDateAfterTheEarliestLog_isAFieldErrorOnStartDate() {
+		Site site = periodSite();
+		when(dailyLogs.findFirstLogDateBySiteId(3L)).thenReturn(Optional.of(LocalDate.of(2026, 2, 10)));
+
+		assertThatThrownBy(() -> service.update(3L, period(LocalDate.of(2026, 2, 11), null)))
+			.isInstanceOfSatisfying(InvalidFieldException.class, e -> {
+				assertThat(e.getField()).isEqualTo("startDate");
+				assertThat(e.getMessageKey()).isEqualTo(SiteService.START_AFTER_RECORDS);
+			});
+		assertThat(site.getStartDate()).isEqualTo(LocalDate.of(2026, 1, 1));
+	}
+
+	@Test
+	void update_movingTheStartDateAfterTheEarliestIncident_inTheSitesZone_isRefused() {
+		periodSite();
+		// 31 Jan 23:30 UTC is 1 Feb 00:30 in Zagreb: the incident happened on 1 Feb, local time
+		when(incidents.findFirstOccurredAtBySiteId(3L)).thenReturn(Optional.of(Instant.parse("2026-01-31T23:30:00Z")));
+
+		service.update(3L, period(LocalDate.of(2026, 2, 1), null));
+		assertThatThrownBy(() -> service.update(3L, period(LocalDate.of(2026, 2, 2), null)))
+			.isInstanceOfSatisfying(InvalidFieldException.class,
+					e -> assertThat(e.getField()).isEqualTo("startDate"));
+	}
+
+	@Test
+	void update_settingAnEndDateBeforeTheLatestRecord_isAFieldErrorOnEndDate() {
+		periodSite();
+		when(dailyLogs.findLastLogDateBySiteId(3L)).thenReturn(Optional.of(LocalDate.of(2026, 10, 1)));
+		when(incidents.findLastOccurredAtBySiteId(3L)).thenReturn(Optional.of(Instant.parse("2026-10-20T08:00:00Z")));
+
+		assertThatThrownBy(() -> service.update(3L, period(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 10, 19))))
+			.isInstanceOfSatisfying(InvalidFieldException.class, e -> {
+				assertThat(e.getField()).isEqualTo("endDate");
+				assertThat(e.getMessageKey()).isEqualTo(SiteService.END_BEFORE_RECORDS);
+			});
+
+		service.update(3L, period(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 10, 20)));
+	}
+
+	@Test
+	void update_withAnUnchangedPeriod_doesNotLookAtTheRecords() {
+		Site site = periodSite();
+
+		service.update(3L, period(LocalDate.of(2026, 1, 1), null));
+
+		assertThat(site.getName()).isEqualTo("Tower A");
+		verify(dailyLogs, never()).findFirstLogDateBySiteId(any());
+		verify(incidents, never()).findFirstOccurredAtBySiteId(any());
+	}
+
+	@Test
+	void tabCounts_areTheTotalsOfLogsAndIncidents() {
+		when(dailyLogs.countBySite_Id(3L)).thenReturn(12L);
+		when(incidents.countBySite_Id(3L)).thenReturn(5L);
+
+		assertThat(service.tabCounts(3L)).isEqualTo(new SiteTabCounts(12, 5));
 	}
 
 	@Test

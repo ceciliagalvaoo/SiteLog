@@ -19,6 +19,10 @@ public record CorrectiveActionResponse(
 		@Schema(description = "OPEN, OVERDUE or DONE") CorrectiveActionStatus status,
 		@Schema(nullable = true) OffsetDateTime completedAt,
 		@Schema(description = "OVERDUE, or still OPEN after its due date") boolean overdue,
+		@Schema(nullable = true, description = "What was done; set exactly when the action is DONE")
+		String completionNote,
+		@Schema(nullable = true, description = "Who marked it as done; null unless DONE, and for actions completed before completion notes were recorded")
+		String completedByName,
 		@Schema(description = "Current version of the incident: send it as incidentVersion on the next change")
 		Long incidentVersion) {
 
@@ -30,7 +34,7 @@ public record CorrectiveActionResponse(
 		return new CorrectiveActionResponse(action.id(), action.description(), action.assigneeId(),
 				action.assigneeName(), action.dueDate(), action.status(),
 				action.completedAt() == null ? null : action.completedAt().toOffsetDateTime(), action.overdue(),
-				incidentVersion);
+				action.completionNote(), action.completedByName(), incidentVersion);
 	}
 
 }

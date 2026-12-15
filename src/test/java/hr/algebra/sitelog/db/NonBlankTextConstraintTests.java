@@ -121,7 +121,7 @@ class NonBlankTextConstraintTests {
 			}
 			case "ck_incident_draft_shift_note" -> jdbc.update("""
 					INSERT INTO incident_draft (site_id, shift_note, status, created_by)
-					VALUES (?, ?, 'PENDING_REVIEW', ?)""", fixtures.newSite(), text, manager());
+					VALUES (?, ?, 'MANAGER_REVIEW', ?)""", fixtures.newSite(), text, manager());
 			case "ck_notification_title" -> jdbc.update("""
 					INSERT INTO notification (recipient_id, type, title, link)
 					VALUES (?, 'REOPEN_REQUESTED', ?, '/daily-logs/1')""", manager(), text);

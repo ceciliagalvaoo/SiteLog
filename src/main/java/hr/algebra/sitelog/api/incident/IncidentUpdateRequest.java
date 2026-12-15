@@ -3,6 +3,7 @@ package hr.algebra.sitelog.api.incident;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+import hr.algebra.sitelog.api.docs.ApiDocs;
 import hr.algebra.sitelog.incident.domain.IncidentCategory;
 import hr.algebra.sitelog.incident.domain.Severity;
 import hr.algebra.sitelog.incident.service.IncidentCommand;
@@ -35,7 +36,7 @@ public record IncidentUpdateRequest(
 		String description,
 
 		@NotNull(message = "{validation.incident.severity.required}")
-		@Schema(description = "Only a safety supervisor may lower HIGH / CRITICAL")
+		@Schema(description = ApiDocs.SEVERITY_GUIDE + " Only a safety supervisor may lower HIGH / CRITICAL.")
 		Severity severity,
 
 		@NotNull(message = "{validation.incident.category.required}")

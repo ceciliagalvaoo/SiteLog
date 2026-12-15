@@ -67,9 +67,10 @@ import hr.algebra.sitelog.user.domain.RoleName;
 import hr.algebra.sitelog.user.service.CurrentUser;
 
 /**
- * Assisted reporting screens: shift note form (usage, field errors, cap), draft page (read-only
- * for the manager, review panel for the supervisor), and the review POSTs (PRG, field errors
- * from the AR2 rule, 403 before any validation for a non-supervisor).
+ * Assisted reporting screens: shift note form (usage, field errors, cap), draft page (the site
+ * manager's form while unsent, read-only once sent, review panel for the supervisor), and the POSTs
+ * (PRG, field errors from the AR2 rule, 403 before any validation for the wrong user, the 409 rule
+ * as a flash).
  */
 @WebMvcTest(AssistedReportingController.class)
 @Import(WebSliceConfig.class)
@@ -95,8 +96,11 @@ class AssistedReportingControllerTests extends WebSliceTest {
 	@BeforeEach
 	void defaults() {
 		when(draftService.usageToday()).thenReturn(new AiUsageToday(3, 20));
-		// re-rendered review form: the caller passed getForReview, so a supervisor (flags from the service)
-		when(draftService.screenOf(any())).thenAnswer(call -> new IncidentDraftScreen(call.getArgument(0), true, false));
+		// re-rendered form: the caller passed the service check (flags from the service)
+		when(draftService.screenOf(any())).thenAnswer(call -> {
+			IncidentDraftView view = call.getArgument(0);
+			return new IncidentDraftScreen(view, view.withManager(), view.withSupervisor(), false);
+		});
 		when(draftService.shiftNoteSites()).thenReturn(List.of(new DraftSiteOption(SITE_ID, "ZG-01", "Tower A")));
 		when(crewService.optionsIncluding(any())).thenReturn(List.of(new CrewOption(3L, "Elektro Novak", "Electrical", true)));
 		when(incidentService.dailyLogOptions(SITE_ID))
@@ -109,7 +113,17 @@ class AssistedReportingControllerTests extends WebSliceTest {
 				severity == null ? null : IncidentCategory.FALL_FROM_HEIGHT, List.of("Elektro Novak"),
 				List.of(new CrewOption(3L, "Elektro Novak", "Electrical", true)),
 				severity == null ? null : "First aid given.", "Fall with injury.", status, reason, "Marko Kovacevic",
-				NOW.atZone(ZONE), null, null, null);
+				NOW.atZone(ZONE), null, null, null,
+				new IncidentDraftView.AiProposal(severity, severity == null ? null : IncidentCategory.FALL_FROM_HEIGHT,
+						List.of("Elektro Novak"), severity == null ? null : "First aid given."),
+				null, status == IncidentDraftStatus.MANAGER_REVIEW ? null : "Marko Kovacevic",
+				status == IncidentDraftStatus.MANAGER_REVIEW ? null : NOW.atZone(ZONE));
+	}
+
+	private void signedInAsManager() {
+		CurrentUser manager = new CurrentUser(7L, "manager@sitelog.test", "Marko Kovacevic", RoleName.SITE_MANAGER);
+		when(currentUserProvider.findCurrentUser()).thenReturn(Optional.of(manager));
+		when(currentUserProvider.currentUser()).thenReturn(manager);
 	}
 
 	private void signedInAsSupervisor() {
@@ -166,7 +180,7 @@ class AssistedReportingControllerTests extends WebSliceTest {
 	@Test
 	void analyse_storesADraftAndRedirectsToIt() throws Exception {
 		when(draftService.createFromShiftNote(eq(SITE_ID), eq("Worker slipped."), any(Locale.class)))
-			.thenReturn(draft(IncidentDraftStatus.PENDING_REVIEW, null, Severity.LOW));
+			.thenReturn(draft(IncidentDraftStatus.MANAGER_REVIEW, null, Severity.LOW));
 
 		mvc.perform(post("/assisted-reporting").with(csrf()).param("siteId", "1").param("shiftNote", "Worker slipped."))
 			.andExpect(status().is3xxRedirection())
@@ -177,7 +191,7 @@ class AssistedReportingControllerTests extends WebSliceTest {
 	@Test
 	void analyse_needsManualInput_saysSoInTheFlash() throws Exception {
 		when(draftService.createFromShiftNote(any(), any(), any()))
-			.thenReturn(draft(IncidentDraftStatus.NEEDS_MANUAL_INPUT, ManualInputReason.TIMEOUT, null));
+			.thenReturn(draft(IncidentDraftStatus.MANAGER_REVIEW, ManualInputReason.TIMEOUT, null));
 
 		mvc.perform(post("/assisted-reporting").with(csrf()).param("siteId", "1").param("shiftNote", "x"))
 			.andExpect(flash().attribute("flashSuccess", "aiDraft.flash.createdManual"));
@@ -238,13 +252,16 @@ class AssistedReportingControllerTests extends WebSliceTest {
 	}
 
 	@Test
-	void draft_forTheManager_isReadOnly_withoutReviewForm() throws Exception {
+	void draft_sentDraftForTheManager_isReadOnly_withoutForm() throws Exception {
 		when(draftService.getScreen(DRAFT_ID))
-			.thenReturn(new IncidentDraftScreen(draft(IncidentDraftStatus.PENDING_REVIEW, null, Severity.HIGH), false, false));
+			.thenReturn(new IncidentDraftScreen(draft(IncidentDraftStatus.PENDING_REVIEW, null, Severity.HIGH), false,
+					false, false));
 
 		mvc.perform(get("/assisted-reporting/drafts/50"))
 			.andExpect(status().isOk())
 			.andExpect(model().attributeDoesNotExist("reviewForm"))
+			.andExpect(content().string(containsString("Sent by Marko Kovacevic")))
+			.andExpect(content().string(not(containsString("Send to supervisor"))))
 			.andExpect(content().string(containsString("Waiting for a safety supervisor")))
 			.andExpect(content().string(containsString("Needs supervisor signature")))
 			.andExpect(content().string(not(containsString("Sign and create incident"))));
@@ -253,26 +270,48 @@ class AssistedReportingControllerTests extends WebSliceTest {
 	@Test
 	void draft_providerUnavailable_offersTheManualFormToTheSitesManager() throws Exception {
 		when(draftService.getScreen(DRAFT_ID)).thenReturn(new IncidentDraftScreen(
-				draft(IncidentDraftStatus.NEEDS_MANUAL_INPUT, ManualInputReason.PROVIDER_UNAVAILABLE, null), false, true));
+				draft(IncidentDraftStatus.MANAGER_REVIEW, ManualInputReason.PROVIDER_UNAVAILABLE, null), true, false,
+				true));
 
 		mvc.perform(get("/assisted-reporting/drafts/50"))
 			.andExpect(status().isOk())
 			.andExpect(content().string(containsString("AI service unavailable")))
-			.andExpect(content().string(containsString("/sites/1/incidents/new")));
+			.andExpect(content().string(containsString("/sites/1/incidents/new")))
+			.andExpect(model().attributeExists("reviewForm"));
 	}
 
 	@Test
+	@WithMockUser(roles = "SITE_MANAGER") // the buttons are behind sec:authorize
+	void draft_unsentForItsManager_showsTheEditableFormWithSaveSendAndDiscard() throws Exception {
+		signedInAsManager();
+		when(draftService.getScreen(DRAFT_ID)).thenReturn(new IncidentDraftScreen(
+				draft(IncidentDraftStatus.MANAGER_REVIEW, null, Severity.HIGH), true, false, false));
+
+		mvc.perform(get("/assisted-reporting/drafts/50"))
+			.andExpect(status().isOk())
+			.andExpect(model().attributeExists("reviewForm"))
+			.andExpect(content().string(containsString("Send to supervisor")))
+			.andExpect(content().string(containsString("/assisted-reporting/drafts/50/submit")))
+			.andExpect(content().string(containsString("/assisted-reporting/drafts/50/discard")))
+			.andExpect(content().string(containsString("aria-describedby=\"severity-guide\"")))
+			.andExpect(content().string(containsString("investigation--required")))
+			.andExpect(content().string(not(containsString("Sign and create incident"))));
+	}
+
+	@Test
+	@WithMockUser(roles = "SAFETY_SUPERVISOR") // the buttons are behind sec:authorize
 	void draft_forTheSupervisor_prefillsTheReviewForm() throws Exception {
 		signedInAsSupervisor();
 		when(draftService.getScreen(DRAFT_ID))
-			.thenReturn(new IncidentDraftScreen(draft(IncidentDraftStatus.PENDING_REVIEW, null, Severity.HIGH), true, false));
+			.thenReturn(new IncidentDraftScreen(draft(IncidentDraftStatus.PENDING_REVIEW, null, Severity.HIGH), false,
+					true, false));
 
 		mvc.perform(get("/assisted-reporting/drafts/50"))
 			.andExpect(status().isOk())
 			.andExpect(model().attributeExists("reviewForm"))
 			.andExpect(content().string(containsString("Sign and create incident")))
 			.andExpect(content().string(containsString("/assisted-reporting/drafts/50/accept")))
-			.andExpect(content().string(containsString("Immediate action: First aid given.")))
+			.andExpect(content().string(containsString("Sent by Marko Kovacevic")))
 			.andExpect(content().string(containsString("value=\"Worker of Elektro Novak fell from the ladder\"")));
 	}
 
@@ -281,7 +320,7 @@ class AssistedReportingControllerTests extends WebSliceTest {
 	@Test
 	void save_correctsTheDraftAndRedirectsBackToIt() throws Exception {
 		signedInAsSupervisor();
-		when(reviewService.getForReview(DRAFT_ID)).thenReturn(draft(IncidentDraftStatus.PENDING_REVIEW, null, Severity.HIGH));
+		when(reviewService.getForUpdate(DRAFT_ID)).thenReturn(draft(IncidentDraftStatus.PENDING_REVIEW, null, Severity.HIGH));
 
 		mvc.perform(reviewForm(post("/assisted-reporting/drafts/50"), "MEDIUM"))
 			.andExpect(redirectedUrl("/assisted-reporting/drafts/50"))
@@ -290,6 +329,102 @@ class AssistedReportingControllerTests extends WebSliceTest {
 		verify(reviewService).update(eq(DRAFT_ID), edit.capture());
 		assertThat(edit.getValue().severity()).isEqualTo(Severity.MEDIUM);
 		assertThat(edit.getValue().affectedCrewIds()).containsExactly(3L);
+		assertThat(edit.getValue().title()).isEqualTo("Fall from ladder");
+	}
+
+	// ------------------------------------------------------------------ site manager (V14)
+
+	@Test
+	void save_byTheManager_partialValuesAreKept_withoutTheSendRules() throws Exception {
+		signedInAsManager();
+		when(reviewService.getForUpdate(DRAFT_ID)).thenReturn(draft(IncidentDraftStatus.MANAGER_REVIEW, null, Severity.HIGH));
+
+		mvc.perform(post("/assisted-reporting/drafts/50").with(csrf()).param("severity", "HIGH"))
+			.andExpect(redirectedUrl("/assisted-reporting/drafts/50"));
+		ArgumentCaptor<IncidentDraftEdit> edit = ArgumentCaptor.forClass(IncidentDraftEdit.class);
+		verify(reviewService).update(eq(DRAFT_ID), edit.capture());
+		assertThat(edit.getValue().title()).isNull();
+		assertThat(edit.getValue().rootCause()).isNull();
+	}
+
+	@Test
+	void save_ofAnotherSitesDraft_is403() throws Exception {
+		when(reviewService.getForUpdate(DRAFT_ID)).thenThrow(denied());
+
+		mvc.perform(reviewForm(post("/assisted-reporting/drafts/50"), "LOW")).andExpect(status().isForbidden());
+		verify(reviewService, never()).update(anyLong(), any());
+	}
+
+	@Test
+	void submit_sendsTheDraftAndRedirectsBackToIt() throws Exception {
+		signedInAsManager();
+		when(reviewService.getForManager(DRAFT_ID)).thenReturn(draft(IncidentDraftStatus.MANAGER_REVIEW, null, Severity.LOW));
+
+		mvc.perform(reviewForm(post("/assisted-reporting/drafts/50/submit"), "LOW"))
+			.andExpect(redirectedUrl("/assisted-reporting/drafts/50"))
+			.andExpect(flash().attribute("flashSuccess", "aiDraft.flash.submitted"));
+		ArgumentCaptor<IncidentDraftEdit> edit = ArgumentCaptor.forClass(IncidentDraftEdit.class);
+		verify(reviewService).submit(eq(DRAFT_ID), edit.capture());
+		assertThat(edit.getValue().occurredAt()).isEqualTo(java.time.Instant.parse("2026-11-15T07:30:00Z"));
+	}
+
+	@Test
+	@WithMockUser(roles = "SITE_MANAGER") // the buttons are behind sec:authorize
+	void submit_highWithoutInvestigationFields_reRendersTheManagersForm_andSendsNothing() throws Exception {
+		signedInAsManager();
+		when(reviewService.getForManager(DRAFT_ID)).thenReturn(draft(IncidentDraftStatus.MANAGER_REVIEW, null, Severity.HIGH));
+
+		mvc.perform(reviewForm(post("/assisted-reporting/drafts/50/submit"), "HIGH"))
+			.andExpect(status().isOk())
+			.andExpect(view().name("ai/shift-note"))
+			.andExpect(model().attributeHasFieldErrors("reviewForm", "rootCause", "witnesses", "medicalTreatment",
+					"authorityNotified"))
+			.andExpect(content().string(containsString("Send to supervisor")));
+		verify(reviewService, never()).submit(anyLong(), any());
+	}
+
+	@Test
+	void submit_serviceAr2Refusal_marksTheMissingFields() throws Exception {
+		signedInAsManager();
+		when(reviewService.getForManager(DRAFT_ID)).thenReturn(draft(IncidentDraftStatus.MANAGER_REVIEW, null, Severity.LOW));
+		doThrow(new MissingSeverityFieldsException("incident draft 50", List.of("witnesses"))).when(reviewService)
+			.submit(eq(DRAFT_ID), any());
+
+		mvc.perform(reviewForm(post("/assisted-reporting/drafts/50/submit"), "LOW"))
+			.andExpect(status().isOk())
+			.andExpect(model().attributeHasFieldErrors("reviewForm", "witnesses"));
+	}
+
+	@Test
+	void submit_byAnotherSitesManagerOrASupervisor_is403() throws Exception {
+		when(reviewService.getForManager(DRAFT_ID)).thenThrow(denied());
+
+		mvc.perform(reviewForm(post("/assisted-reporting/drafts/50/submit"), "LOW")).andExpect(status().isForbidden());
+		verify(reviewService, never()).submit(anyLong(), any());
+	}
+
+	@Test
+	void discard_redirectsToTheDraftList() throws Exception {
+		mvc.perform(post("/assisted-reporting/drafts/50/discard").with(csrf()))
+			.andExpect(redirectedUrl("/assisted-reporting/drafts"))
+			.andExpect(flash().attribute("flashSuccess", "aiDraft.flash.discarded"));
+		verify(reviewService).discard(DRAFT_ID);
+	}
+
+	@Test
+	void discard_ofAnotherSitesDraft_is403() throws Exception {
+		doThrow(denied()).when(reviewService).discard(DRAFT_ID);
+
+		mvc.perform(post("/assisted-reporting/drafts/50/discard").with(csrf())).andExpect(status().isForbidden());
+	}
+
+	@Test
+	void accept_ofAnUnsentDraftBySupervisor_is403() throws Exception {
+		signedInAsSupervisor();
+		when(reviewService.getForReview(DRAFT_ID)).thenThrow(denied());
+
+		mvc.perform(reviewForm(post("/assisted-reporting/drafts/50/accept"), "LOW")).andExpect(status().isForbidden());
+		verify(reviewService, never()).accept(anyLong(), any());
 	}
 
 	@Test
@@ -338,7 +473,7 @@ class AssistedReportingControllerTests extends WebSliceTest {
 		signedInAsSupervisor();
 		when(reviewService.getForReview(DRAFT_ID)).thenReturn(draft(IncidentDraftStatus.PENDING_REVIEW, null, Severity.LOW));
 		when(reviewService.accept(eq(DRAFT_ID), any()))
-			.thenThrow(new MissingSeverityFieldsException(null, List.of("rootCause")));
+			.thenThrow(new MissingSeverityFieldsException((Long) null, List.of("rootCause")));
 
 		mvc.perform(reviewForm(post("/assisted-reporting/drafts/50/accept"), "LOW"))
 			.andExpect(status().isOk())

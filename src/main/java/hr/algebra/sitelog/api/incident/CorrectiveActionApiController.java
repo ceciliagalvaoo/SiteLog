@@ -136,9 +136,10 @@ public class CorrectiveActionApiController {
 
 	@PostMapping("/{id}/done")
 	@Operation(summary = "Mark a corrective action as done", description = """
-			OPEN / OVERDUE -> DONE with the completion time. A safety supervisor or the action's assignee.""")
+			OPEN / OVERDUE -> DONE with a required completion note (what was done), the completion \
+			time and who completed it. A safety supervisor or the action's assignee.""")
 	@ApiResponse(responseCode = "200", description = "The completed action (with the new incidentVersion)")
-	@ApiResponse(responseCode = "400", description = "Missing incidentVersion",
+	@ApiResponse(responseCode = "400", description = "Missing incidentVersion, or completionNote missing, blank or longer than 2000 characters",
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.BAD_REQUEST)))
 	@ApiResponse(responseCode = "403", description = "Neither a safety supervisor nor the assignee",
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.FORBIDDEN)))
@@ -146,9 +147,11 @@ public class CorrectiveActionApiController {
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.NOT_FOUND)))
 	@ApiResponse(responseCode = "409", description = "Stale incidentVersion, incident closed, or already done",
 			content = @Content(mediaType = ApiDocs.PROBLEM_JSON, examples = @ExampleObject(value = ApiDocs.CONFLICT_ACTION_DONE)))
+	@ApiResponse(responseCode = "422", description = "The service refused the completion note (blank or too long after trimming)",
+			content = @Content(mediaType = ApiDocs.PROBLEM_JSON))
 	public CorrectiveActionResponse markDone(@PathVariable Long incidentId, @PathVariable Long id,
 			@Validated @RequestBody CorrectiveActionDoneRequest request) {
-		actionService.markDone(incidentId, id, request.incidentVersion());
+		actionService.markDone(incidentId, id, request.incidentVersion(), request.completionNote());
 		return response(incidentId, id);
 	}
 

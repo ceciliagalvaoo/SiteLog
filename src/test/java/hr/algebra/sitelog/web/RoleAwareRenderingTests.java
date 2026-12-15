@@ -342,7 +342,9 @@ class RoleAwareRenderingTests {
 	@Test
 	void theManualFormLinkIsOnlyForTheManagerOfTheDraftsSite() throws Exception {
 		long draft = draftId("ST-01");
-		jdbc.update("update incident_draft set manual_input_reason = 'PROVIDER_UNAVAILABLE' where id = ?", draft);
+		// V14: the manual form is offered while the draft is still with its site manager (not sent)
+		jdbc.update("update incident_draft set manual_input_reason = 'PROVIDER_UNAVAILABLE', status = 'MANAGER_REVIEW', "
+				+ "submitted_by = null, submitted_at = null where id = ?", draft);
 		String manualForm = "href=\"/sites/" + siteId("ST-01") + "/incidents/new\"";
 		assertThat(html("/assisted-reporting/drafts/" + draft, OTHER_MANAGER)).contains(manualForm, "AI service unavailable");
 		for (String email : new String[] { MANAGER, INSPECTOR }) {

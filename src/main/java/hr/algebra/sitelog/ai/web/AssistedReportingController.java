@@ -37,23 +37,27 @@ import hr.algebra.sitelog.incident.service.IncidentService;
 import hr.algebra.sitelog.incident.web.HighSeverity;
 
 /**
- * "Assisted reporting" screens (Figma 22-26): shift note -> AI draft -> supervisor review.
+ * "Assisted reporting" screens (Figma 22-26): shift note -> AI draft -> site manager's review ->
+ * supervisor's review.
  *
  * <ul>
  * <li>{@code GET /assisted-reporting} - the shift note form (site managers: their sites, the
  * daily AI usage); other roles see the page without the form and a link to the drafts.</li>
- * <li>{@code POST /assisted-reporting} - "Analyse note": stores a draft (never an incident) and
- * redirects to it. Cap reached: error flash, back to the form, nothing stored.</li>
- * <li>{@code GET /assisted-reporting/drafts} - the drafts, open ones by default (review queue).</li>
- * <li>{@code GET /assisted-reporting/drafts/{id}} - note and proposal side by side; for a
- * SAFETY_SUPERVISOR and an open draft, the review panel.</li>
- * <li>{@code POST .../drafts/{id}} "Save draft", {@code .../accept} "Sign and create incident",
- * {@code .../reject} "Reject" - supervisor only ({@code @PreAuthorize} on the service).</li>
+ * <li>{@code POST /assisted-reporting} - "Analyse note": stores a draft in MANAGER_REVIEW (never an
+ * incident) and redirects to it. Cap reached: error flash, back to the form, nothing stored.</li>
+ * <li>{@code GET /assisted-reporting/drafts} - the caller's to-do list by default (a manager's
+ * unsent drafts, the supervisors' review queue), any status with the filter.</li>
+ * <li>{@code GET /assisted-reporting/drafts/{id}} - note, AI proposal and, depending on the status
+ * and the caller, the site manager's form or the supervisor's review form.</li>
+ * <li>{@code POST .../drafts/{id}} "Save draft" - the site manager (unsent) or a supervisor (sent).</li>
+ * <li>{@code POST .../submit} "Send to supervisor", {@code .../discard} "Discard" - the site
+ * manager of the draft's site only.</li>
+ * <li>{@code POST .../accept} "Sign and create incident", {@code .../reject} "Reject" - safety
+ * supervisor only.</li>
  * </ul>
  * Thin controller: every rule is in {@link IncidentDraftService} and
- * {@link IncidentDraftReviewService} - including who sees the review panel and the manual form
- * link ({@link IncidentDraftScreen}); POSTs end in a redirect with a flash (PRG), a refused
- * form is re-rendered with its field errors.
+ * {@link IncidentDraftReviewService} - including who sees which form ({@link IncidentDraftScreen});
+ * POSTs end in a redirect with a flash (PRG), a refused form is re-rendered with its field errors.
  */
 @Controller
 public class AssistedReportingController {
@@ -113,7 +117,7 @@ public class AssistedReportingController {
 			try {
 				IncidentDraftView draft = draftService.createFromShiftNote(form.getSiteId(), form.getShiftNote(),
 						locale);
-				Flash.success(redirect, draft.status() == IncidentDraftStatus.PENDING_REVIEW ? "aiDraft.flash.created"
+				Flash.success(redirect, draft.manualInputReason() == null ? "aiDraft.flash.created"
 						: "aiDraft.flash.createdManual");
 				return "redirect:/assisted-reporting/drafts/" + draft.id();
 			}
@@ -144,24 +148,24 @@ public class AssistedReportingController {
 	@GetMapping("/assisted-reporting/drafts/{id}")
 	public String draft(@PathVariable Long id, Model model, Locale locale) {
 		IncidentDraftScreen screen = draftService.getScreen(id);
-		if (screen.canReview()) {
+		if (screen.canEdit() || screen.canReview()) {
 			IncidentDraftView draft = screen.draft();
 			model.addAttribute(REVIEW_FORM, DraftReviewForm.from(draft, immediateActionLine(draft, locale)));
 		}
 		return draftPage(model, screen);
 	}
 
-	// ------------------------------------------------------------------ review (safety supervisor)
+	// ------------------------------------------------------------------ both reviews: "Save draft"
 
 	@PostMapping("/assisted-reporting/drafts/{id}")
 	public String save(@PathVariable Long id, @ModelAttribute(REVIEW_FORM) DraftReviewForm form, BindingResult result,
 			Model model, RedirectAttributes redirect) {
 		// protected read first: a refused caller gets 403 before any validation detail
-		IncidentDraftView draft = reviewService.getForReview(id);
+		IncidentDraftView draft = reviewService.getForUpdate(id);
 		validator.validate(form, result);
 		if (!result.hasErrors()) {
 			try {
-				reviewService.update(id, form.toEdit());
+				reviewService.update(id, form.toEdit(clock.getZone()));
 				Flash.success(redirect, "aiDraft.flash.saved");
 				return "redirect:/assisted-reporting/drafts/" + id;
 			}
@@ -172,15 +176,43 @@ public class AssistedReportingController {
 		return draftPage(model, draftService.screenOf(draft));
 	}
 
+	// ------------------------------------------------------------------ site manager
+
+	@PostMapping("/assisted-reporting/drafts/{id}/submit")
+	public String submit(@PathVariable Long id, @ModelAttribute(REVIEW_FORM) DraftReviewForm form,
+			BindingResult result, Model model, RedirectAttributes redirect) {
+		IncidentDraftView draft = reviewService.getForManager(id);
+		validateComplete(form, result);
+		if (!result.hasErrors()) {
+			try {
+				reviewService.submit(id, form.toEdit(clock.getZone()));
+				Flash.success(redirect, "aiDraft.flash.submitted");
+				return "redirect:/assisted-reporting/drafts/" + id;
+			}
+			catch (InvalidFieldException e) {
+				result.rejectValue(e.getField(), e.getMessageKey());
+			}
+			catch (MissingSeverityFieldsException e) {
+				e.getFields().forEach(field -> result.rejectValue(field, "validation.incident." + field + ".required"));
+			}
+		}
+		return draftPage(model, draftService.screenOf(draft));
+	}
+
+	@PostMapping("/assisted-reporting/drafts/{id}/discard")
+	public String discard(@PathVariable Long id, RedirectAttributes redirect) {
+		reviewService.discard(id);
+		Flash.success(redirect, "aiDraft.flash.discarded");
+		return "redirect:/assisted-reporting/drafts";
+	}
+
+	// ------------------------------------------------------------------ safety supervisor
+
 	@PostMapping("/assisted-reporting/drafts/{id}/accept")
 	public String accept(@PathVariable Long id, @ModelAttribute(REVIEW_FORM) DraftReviewForm form,
 			BindingResult result, Model model, RedirectAttributes redirect) {
 		IncidentDraftView draft = reviewService.getForReview(id);
-		validator.validate(form, result);
-		validator.validate(form, result, DraftReviewForm.Accept.class);
-		if (form.requiresExtendedFields()) {
-			validator.validate(form, result, HighSeverity.class);
-		}
+		validateComplete(form, result);
 		if (!result.hasErrors()) {
 			try {
 				Long incidentId = reviewService.accept(id, form.toAcceptance(clock.getZone()));
@@ -206,17 +238,28 @@ public class AssistedReportingController {
 
 	// ------------------------------------------------------------------ helpers
 
+	/** "Send" and "Sign": every required field, and the AR2 fields for HIGH / CRITICAL (incident form rule). */
+	private void validateComplete(DraftReviewForm form, BindingResult result) {
+		validator.validate(form, result);
+		validator.validate(form, result, DraftReviewForm.Accept.class);
+		if (form.requiresExtendedFields()) {
+			validator.validate(form, result, HighSeverity.class);
+		}
+	}
+
 	private String shiftNotePage(Model model) {
 		model.addAttribute("sites", draftService.shiftNoteSites());
 		model.addAttribute("usage", draftService.usageToday());
 		return SHIFT_NOTE_VIEW;
 	}
 
-	/** The draft screen; who sees the review panel and the manual form link is decided by the service. */
+	/** The draft screen; who sees which form and the manual form link is decided by the service. */
 	private String draftPage(Model model, IncidentDraftScreen screen) {
 		IncidentDraftView draft = screen.draft();
 		model.addAttribute("draft", draft);
 		model.addAttribute("contextTitle", draft.siteName());
+		model.addAttribute("canEdit", screen.canEdit());
+		model.addAttribute("canReview", screen.canReview());
 		model.addAttribute("manualFormAllowed", screen.manualFormAllowed());
 		DraftReviewForm form = (DraftReviewForm) model.getAttribute(REVIEW_FORM);
 		if (form != null) {

@@ -11,7 +11,8 @@
     canHandle = hasRole('SAFETY_SUPERVISOR') or (hasRole('SITE_MANAGER') and @incidentAccess.isLowSeverityOnOwnSite(id))
   Only the next valid action for the status is shown (the prototype draws all three greyed out).
   Corrective actions: add / edit / remove for SAFETY_SUPERVISOR (until CLOSED); "Mark as done" also
-  for the assignee (@incidentAccess.isAssigneeOf(a): no query per row). OVERDUE is shown for an open action past
+  for the assignee (@incidentAccess.isAssigneeOf(a): no query per row). "Mark as done" opens a modal
+  with the required completion note; a DONE row shows that note and who completed it when. OVERDUE is shown for an open action past
   its due date (a.overdue) even before the nightly job marks it.
   AR2: for HIGH / CRITICAL an amber notice says a supervisor sign-off is required and lists the
   missing fields (missingSeverityFields); those fields are marked "missing" in the investigation card.
@@ -177,17 +178,24 @@
 						<tr th:each="a : ${incident.correctiveActions}"
 						    th:with="mayComplete=${incident.actionsEditable() and !a.done() and (isSupervisor or @incidentAccess.isAssigneeOf(a))},
 						             mayChange=${isSupervisor and incident.actionsEditable() and !a.done()}">
-							<td th:replace="~{fragments/table-row :: cell(#{correctiveAction.field.description}, ${a.description}, 'strong')}"></td>
+							<td class="cell--strong" th:attr="data-label=#{correctiveAction.field.description}">
+								<span th:text="${a.description}">Reinstall edge protection</span>
+								<th:block th:if="${a.done() and a.completionNote != null}">
+									<span class="cell__sub cell__note" th:text="#{correctiveAction.completionNote.shown(${a.completionNote})}">Note: Guard rail fixed and checked.</span>
+									<span class="cell__sub" th:if="${a.completedAt != null}"
+									      th:text="${a.completedByName != null}
+									               ? #{correctiveAction.completed.byOn(${a.completedByName}, ${#temporals.format(a.completedAt, #messages.msg('format.datetime'))})}
+									               : #{correctiveAction.completed.on(${#temporals.format(a.completedAt, #messages.msg('format.datetime'))})}">Done by Ivana Babić · 12 Dec 2026, 14:05</span>
+								</th:block>
+							</td>
 							<td th:replace="~{fragments/table-row :: cell(#{correctiveAction.field.assignee}, ${a.assigneeName} ?: #{correctiveAction.unassigned}, null)}"></td>
 							<td th:replace="~{fragments/table-row :: cell(#{correctiveAction.field.dueDate}, ${#temporals.format(a.dueDate, #messages.msg('format.date'))}, null)}"></td>
 							<td th:replace="~{fragments/table-row :: chipCell(#{incident.field.status}, 'action', ${a.overdue and !a.done()} ? 'OVERDUE' : ${a.status})}"></td>
 							<td class="cell--row-actions" th:attr="data-label=#{common.actions}">
 								<div class="row-actions" th:if="${mayComplete or mayChange}">
-									<form th:if="${mayComplete}" th:action="@{/incidents/{i}/corrective-actions/{a}/done(i=${incident.id}, a=${a.id})}" method="post">
-										<input type="hidden" name="version" th:value="${incident.version}">
-										<button type="submit" class="btn btn--secondary btn--sm" th:text="#{correctiveAction.markDone}"
-										        th:attr="aria-label=#{correctiveAction.markDone.label(${a.description})}">Mark as done</button>
-									</form>
+									<button th:if="${mayComplete}" type="button" class="btn btn--secondary btn--sm"
+									        th:attr="data-modal-open=${'done-modal-' + a.id}, aria-label=#{correctiveAction.markDone.label(${a.description})}"
+									        th:text="#{correctiveAction.markDone}">Mark as done</button>
 									<a th:if="${mayChange}" class="link-button" th:href="@{/incidents/{i}/corrective-actions/{a}/edit(i=${incident.id}, a=${a.id})}"
 									   th:text="#{common.edit}" th:attr="aria-label=#{correctiveAction.edit.label(${a.description})}">Edit</a>
 									<form th:if="${mayChange}" th:action="@{/incidents/{i}/corrective-actions/{a}/delete(i=${incident.id}, a=${a.id})}" method="post">
@@ -245,6 +253,38 @@
 			</section>
 		</aside>
 	</div>
+
+	<!--/* "Mark as done" (one modal per action the user may complete): the completion note is
+	     required. After an invalid POST the controller renders this page again with doneActionId
+	     (which modal to open) and doneForm (the typed note and its errors); on a normal GET both
+	     are absent, so doneForm is only read when doneOpen is true. The form is selected by its
+	     class (form.done-form): an id selector would not match th:id. */-->
+	<th:block th:each="a : ${incident.correctiveActions}"
+	          th:if="${incident.actionsEditable() and !a.done() and (isSupervisor or @incidentAccess.isAssigneeOf(a))}"
+	          th:with="doneOpen=${doneActionId != null and doneActionId == a.id}">
+		<dialog th:replace="~{fragments/modal :: modalIcon(${'done-modal-' + a.id}, 'check', ${a.description}, #{correctiveAction.done.title}, #{correctiveAction.done.subtitle}, ~{incident/detail :: form.done-form}, ${doneOpen})}">
+			<form class="form done-form" th:id="${'done-form-' + a.id}" method="post" novalidate
+			      th:action="@{/incidents/{i}/corrective-actions/{a}/done(i=${incident.id}, a=${a.id})}">
+				<input type="hidden" name="version" th:value="${incident.version}">
+				<div class="field"
+				     th:with="fid=${'completionNote-' + a.id}, hasError=${doneOpen and #fields.hasErrors('doneForm.completionNote')}"
+				     th:classappend="${hasError} ? 'field--error'">
+					<label class="field__label" th:for="${fid}">
+						<span th:text="#{correctiveAction.field.completionNote}">What was done</span><span class="field__req" aria-hidden="true">*</span>
+					</label>
+					<textarea class="control" rows="4" name="completionNote" required maxlength="2000" th:id="${fid}"
+					          th:placeholder="#{correctiveAction.field.completionNote.placeholder}"
+					          th:text="${doneOpen} ? ${doneForm.completionNote} : ''"
+					          th:attr="aria-invalid=${hasError} ? 'true', aria-describedby=${hasError} ? ${fid + '-error'}"></textarea>
+					<p class="field__error" th:if="${hasError}" th:id="${fid + '-error'}" th:errors="${doneForm.completionNote}">What was done is required</p>
+				</div>
+				<div class="form-actions">
+					<button type="button" class="btn btn--secondary" data-modal-close th:text="#{common.cancel}">Cancel</button>
+					<button type="submit" class="btn btn--primary" th:text="#{correctiveAction.done.confirm}">Mark as done</button>
+				</div>
+			</form>
+		</dialog>
+	</th:block>
 
 	<th:block th:if="${ownSite and incident.deletable()}">
 		<dialog th:replace="~{fragments/modal :: confirm('delete-incident', ${incident.siteCode}, #{incident.delete.title}, #{incident.delete.subtitle}, ~{incident/detail :: #delete-incident-form})}">

@@ -80,8 +80,12 @@ class RoleAccessMatrixTests {
 			long managerZg, long inspector, long crew, Incidents incidents, Reopens reopens, Drafts drafts) {
 	}
 
-	/** V4 seed AI drafts: the PENDING_REVIEW one on ZG-02 and the NEEDS_MANUAL_INPUT one on ST-01. */
-	record Drafts(long zgPending, long stManual) {
+	/**
+	 * AI drafts: the V4 seed's PENDING_REVIEW one on ZG-02 and NEEDS_MANUAL_INPUT one on ST-01 (both
+	 * sent, V14 backfill), and an unsent MANAGER_REVIEW one on ZG-01 inserted in the rolled-back
+	 * transaction.
+	 */
+	record Drafts(long zgPending, long stManual, long zgUnsent) {
 	}
 
 	/** Shift note text of the matrix POST, so {@link #removeCommittedShiftNoteDrafts()} finds its rows. */
@@ -115,7 +119,11 @@ class RoleAccessMatrixTests {
 				new Drafts(id("select d.id from incident_draft d join site s on s.id = d.site_id "
 						+ "where s.code = 'ZG-02' and d.status = 'PENDING_REVIEW'"),
 						id("select d.id from incident_draft d join site s on s.id = d.site_id "
-								+ "where s.code = 'ST-01' and d.status = 'NEEDS_MANUAL_INPUT'")));
+								+ "where s.code = 'ST-01' and d.status = 'NEEDS_MANUAL_INPUT'"),
+						jdbc.queryForObject("""
+								insert into incident_draft (site_id, shift_note, status, created_by, created_at)
+								select s.id, 'Matrix unsent draft: pallet tipped, nobody hurt.', 'MANAGER_REVIEW', s.manager_id, now()
+								from site s where s.code = 'ZG-01' returning id""", Long.class)));
 	}
 
 	/**
@@ -187,6 +195,8 @@ class RoleAccessMatrixTests {
 		ASSISTED_REPORTING(GET, EVERYONE, ids -> get("/assisted-reporting")),
 		AI_DRAFT_LIST(GET, EVERYONE, ids -> get("/assisted-reporting/drafts")),
 		AI_DRAFT_DETAIL(GET, EVERYONE, ids -> get("/assisted-reporting/drafts/{id}", ids.drafts().zgPending())),
+		/** Reading is open to every signed-in user, also an unsent draft (read-only "with the site manager"). */
+		AI_DRAFT_DETAIL_UNSENT(GET, EVERYONE, ids -> get("/assisted-reporting/drafts/{id}", ids.drafts().zgUnsent())),
 		/** AR3 (M4-01): every role reads the compliance report - the INSPECTOR is its main audience. */
 		COMPLIANCE_REPORT(GET, EVERYONE, ids -> get("/reports/compliance")),
 		COMPLIANCE_REPORT_FILTERED(GET, EVERYONE, ids -> get("/reports/compliance")
@@ -226,7 +236,8 @@ class RoleAccessMatrixTests {
 		/** Mark as done: the supervisor, or the action's assignee (manager@). */
 		CORRECTIVE_ACTION_DONE(POST, Set.of(SUPERVISOR, MANAGER_ZG), ids -> post(
 				"/incidents/{id}/corrective-actions/{a}/done", ids.incidents().backStrain(),
-				ids.incidents().backStrainAction()).param("version", String.valueOf(ids.incidents().backStrainVersion()))),
+				ids.incidents().backStrainAction()).param("version", String.valueOf(ids.incidents().backStrainVersion()))
+			.param("completionNote", "Matrix completion note")),
 		REOPEN_REQUEST(POST, Set.of(MANAGER_ZG), ids -> post("/daily-logs/{id}/reopen-requests", ids.reopens().zgSignedLog())
 			.param("reason", "Matrix reason").param("version", String.valueOf(ids.reopens().zgSignedLogVersion()))),
 		REOPEN_APPROVE(POST, Set.of(SUPERVISOR), ids -> post("/daily-logs/{id}/reopen-requests/{r}/approve",
@@ -236,9 +247,22 @@ class RoleAccessMatrixTests {
 		/** A shift note only on one's own site: manager.split@ (ST-01) gets 403 on ZG-01, like everybody else. */
 		AI_SHIFT_NOTE(POST, Set.of(MANAGER_ZG), ids -> post("/assisted-reporting")
 			.param("siteId", String.valueOf(ids.zg01())).param("shiftNote", MATRIX_NOTE)),
-		/** The review of an AI draft is the safety supervisor's only - even the site's own manager gets 403. */
-		AI_DRAFT_SAVE(POST, Set.of(SUPERVISOR), ids -> post("/assisted-reporting/drafts/{id}", ids.drafts().stManual())
+		/**
+		 * "Save draft" of a SENT draft: the safety supervisor. The site's own manager (manager.split@
+		 * for ST-01) is not refused by the role rule - he may save his drafts - but this one is already
+		 * sent, so he gets the "already sent" flash (the 409 rule, a redirect), never a change.
+		 */
+		AI_DRAFT_SAVE(POST, Set.of(SUPERVISOR, MANAGER_ST), ids -> post("/assisted-reporting/drafts/{id}", ids.drafts().stManual())
 			.param("severity", "LOW").param("category", "MACHINERY").param("immediateAction", "Hoist area closed.")),
+		/** An unsent draft (V14) is the site manager's only: a supervisor gets 403 too, it is not hers yet. */
+		AI_DRAFT_MANAGER_SAVE(POST, Set.of(MANAGER_ZG), ids -> post("/assisted-reporting/drafts/{id}", ids.drafts().zgUnsent())
+			.param("severity", "LOW").param("category", "NEAR_MISS")),
+		AI_DRAFT_SUBMIT(POST, Set.of(MANAGER_ZG), ids -> post("/assisted-reporting/drafts/{id}/submit",
+				ids.drafts().zgUnsent()).param("severity", "LOW").param("category", "NEAR_MISS")
+			.param("immediateAction", "Area closed and pallet restacked.").param("title", "Matrix sent draft")
+			.param("occurredAt", "2026-10-28T15:00").param("description", "Pallet of blocks tipped.")),
+		AI_DRAFT_DISCARD(POST, Set.of(MANAGER_ZG), ids -> post("/assisted-reporting/drafts/{id}/discard",
+				ids.drafts().zgUnsent())),
 		AI_DRAFT_REJECT(POST, Set.of(SUPERVISOR), ids -> post("/assisted-reporting/drafts/{id}/reject",
 				ids.drafts().zgPending())),
 		AI_DRAFT_ACCEPT(POST, Set.of(SUPERVISOR), ids -> post("/assisted-reporting/drafts/{id}/accept",
@@ -321,7 +345,10 @@ class RoleAccessMatrixTests {
 			.param("trade", "")),
 		/** Signing a draft with missing fields re-renders the review panel - for the supervisor only (403 first). */
 		AI_DRAFT_ACCEPT_INVALID(Set.of(SUPERVISOR), ids -> post("/assisted-reporting/drafts/{id}/accept",
-				ids.drafts().zgPending()).param("severity", "HIGH"));
+				ids.drafts().zgPending()).param("severity", "HIGH")),
+		/** Sending a HIGH draft without the investigation fields re-renders the manager's form (V14). */
+		AI_DRAFT_SUBMIT_INVALID(Set.of(MANAGER_ZG), ids -> post("/assisted-reporting/drafts/{id}/submit",
+				ids.drafts().zgUnsent()).param("severity", "HIGH"));
 
 		final Set<String> allowed;
 

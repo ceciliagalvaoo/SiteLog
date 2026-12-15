@@ -301,6 +301,54 @@ class DailyLogServiceTests {
 	}
 
 	@Test
+	void create_beforeTheSiteStartDate_throwsInvalidFieldOnLogDate() {
+		site.setStartDate(TODAY.minusDays(3));
+		when(sites.findById(SITE_ID)).thenReturn(Optional.of(site));
+
+		assertThatThrownBy(() -> service.create(SITE_ID, command(TODAY.minusDays(4))))
+			.isInstanceOfSatisfying(InvalidFieldException.class, e -> {
+				assertThat(e.getField()).isEqualTo("logDate");
+				assertThat(e.getMessageKey()).isEqualTo(DailyLogService.DATE_BEFORE_SITE_START);
+			});
+		verify(dailyLogs, never()).save(any());
+	}
+
+	@Test
+	void create_afterTheSiteEndDate_throwsInvalidFieldOnLogDate() {
+		site.setEndDate(TODAY.minusDays(10));
+		when(sites.findById(SITE_ID)).thenReturn(Optional.of(site));
+
+		assertThatThrownBy(() -> service.create(SITE_ID, command(TODAY.minusDays(9))))
+			.isInstanceOfSatisfying(InvalidFieldException.class,
+					e -> assertThat(e.getMessageKey()).isEqualTo(DailyLogService.DATE_AFTER_SITE_END));
+		verify(dailyLogs, never()).save(any());
+	}
+
+	@Test
+	void create_onTheFirstAndLastDayOfTheSitePeriod_isAllowed() {
+		site.setStartDate(TODAY.minusDays(10));
+		site.setEndDate(TODAY.minusDays(2));
+		when(sites.findById(SITE_ID)).thenReturn(Optional.of(site));
+		when(dailyLogs.save(any(DailyLog.class))).thenAnswer(call -> call.getArgument(0));
+
+		service.create(SITE_ID, command(TODAY.minusDays(10)));
+		service.create(SITE_ID, command(TODAY.minusDays(2)));
+
+		verify(dailyLogs, org.mockito.Mockito.times(2)).save(any(DailyLog.class));
+	}
+
+	@Test
+	void update_toADateOutsideTheSitePeriod_throwsInvalidFieldOnLogDate() {
+		DailyLog log = logWithEntry(LogStatus.DRAFT, 3L);
+		site.setStartDate(TODAY.minusDays(5));
+		when(dailyLogs.findForChildUpdateById(LOG_ID)).thenReturn(Optional.of(log));
+
+		assertThatThrownBy(() -> service.update(LOG_ID, 3L, command(TODAY.minusDays(6))))
+			.isInstanceOfSatisfying(InvalidFieldException.class,
+					e -> assertThat(e.getMessageKey()).isEqualTo(DailyLogService.DATE_BEFORE_SITE_START));
+	}
+
+	@Test
 	void create_whenSiteAlreadyHasALogForThatDate_throwsInvalidFieldOnLogDate() {
 		when(sites.findById(SITE_ID)).thenReturn(Optional.of(site));
 		when(dailyLogs.existsBySite_IdAndLogDate(SITE_ID, TODAY.minusDays(3))).thenReturn(true);
