@@ -40,7 +40,7 @@ import jakarta.persistence.Version;
 // Parent of the aggregate (Site -> DailyLog -> WorkEntry -> CrewAssignment).
 // @Entity maps the class to table daily_log (created by Flyway; ddl-auto=validate only checks it).
 // @Audited: Envers keeps every version of the row in daily_log_aud (history page).
-// BaseEntity supplies id, createdAt/createdBy and updatedAt/updatedBy.
+// BaseEntity supplies the id (IDENTITY column) and equals/hashCode by id.
 @Entity
 @Table(name = "daily_log")
 @Audited
